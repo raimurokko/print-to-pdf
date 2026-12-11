@@ -11,6 +11,8 @@ Neben jedem PDF liegt eine JSON-Datei mit Adresse, Adresse nach Weiterleitungen,
 
 **Stand:** Kernmodul, Kommandozeile und Chrome-Erweiterung funktionieren. Safari folgt später.
 
+> 📖 **[Anleitung: Einrichtung, Chrome-Erweiterung laden, Kommandozeile nutzen](docs/anleitung.md)** – Schritt für Schritt, mit Beispielen und Hilfe bei Problemen.
+
 ### Aufbau
 
 | Ordner | Inhalt |
@@ -20,6 +22,9 @@ Neben jedem PDF liegt eine JSON-Datei mit Adresse, Adresse nach Weiterleitungen,
 | `packages/extension-chrome` | Chrome-Erweiterung |
 
 ### Kommandozeile
+
+Ausführlich: [Anleitung, Abschnitt 3](docs/anleitung.md#3-kommandozeile)
+
 
 Voraussetzung: Google Chrome und Node.js 24 oder neuer. Die Liste enthält eine Adresse pro Zeile; Zeilen mit `#` sind Kommentare.
 
@@ -33,6 +38,9 @@ PDF und JSON landen in `~/Downloads` oder im gewählten Ordner. Gibt es den Name
 **Grenze:** Chrome läuft ohne Fenster, ohne Anmeldung und ohne Cookies. Cookie-Banner oder Bezahlschranken können deshalb im PDF stehen (zum Beispiel bei heise online). Für solche Seiten die Erweiterung nutzen.
 
 ### Chrome-Erweiterung
+
+Ausführlich: [Anleitung, Abschnitt 2](docs/anleitung.md#2-chrome-erweiterung)
+
 
 ```bash
 npm install
@@ -78,6 +86,8 @@ Next to each PDF there is a JSON file with the address, the address after redire
 
 **Status:** Core module, command-line tool and Chrome extension work. Safari comes later.
 
+> 📖 **[Guide: setup, loading the Chrome extension, using the command line](docs/guide.md)** – step by step, with examples and troubleshooting.
+
 ### Layout
 
 | Folder | Content |
@@ -87,6 +97,9 @@ Next to each PDF there is a JSON file with the address, the address after redire
 | `packages/extension-chrome` | Chrome extension |
 
 ### Command-line tool
+
+In detail: [Guide, section 3](docs/guide.md#3-command-line)
+
 
 Requires Google Chrome and Node.js 24 or newer. The list has one address per line; lines starting with `#` are comments.
 
@@ -100,6 +113,9 @@ PDF and JSON go to `~/Downloads` or the chosen folder. If a name exists, " (1)",
 **Limit:** Chrome runs without a window, without sign-in and without cookies. Cookie banners or paywalls may therefore appear in the PDF (for example on heise online). Use the extension for those pages.
 
 ### Chrome extension
+
+In detail: [Guide, section 2](docs/guide.md#2-chrome-extension)
+
 
 ```bash
 npm install
