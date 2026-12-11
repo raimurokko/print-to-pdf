@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Small sizes (16 and 32 px): same design without text lines and with heavier strokes. -->
+  <path d="M28 8 H76 L106 38 V108 Q106 120 94 120 H28 Q16 120 16 108 V20 Q16 8 28 8 Z" fill="#ffffff" stroke="#1f3a5f" stroke-width="12" stroke-linejoin="round"/>
+  <path d="M76 8 V30 Q76 38 84 38 H106" fill="#d6e2ef" stroke="#1f3a5f" stroke-width="12" stroke-linejoin="round"/>
+  <circle cx="90" cy="90" r="34" fill="#1a7f37" stroke="#ffffff" stroke-width="7"/>
+  <path d="M73 90 L85 102 L107 79" fill="none" stroke="#ffffff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

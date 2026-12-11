@@ -1,0 +1,9 @@
+/* Options page: plain, readable, follows the system light or dark theme. */
+:root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+body { margin: 1rem 1.25rem; min-width: 22rem; max-width: 34rem; }
+h1 { font-size: 1.15rem; margin: 0 0 1rem; }
+label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+input { box-sizing: border-box; width: 100%; padding: 0.45rem 0.5rem; font: inherit; }
+.hint { margin: 0.35rem 0 1rem; opacity: 0.8; font-size: 0.9rem; }
+button { font: inherit; padding: 0.4rem 1rem; }
+#status { min-height: 1.5em; margin-top: 0.75rem; }

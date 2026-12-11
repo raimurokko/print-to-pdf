@@ -1,0 +1,188 @@
+/**
+ * What: Builds the machine-readable evidence record (JSON sidecar) and the
+ *   values for the PDF document information (Title, Subject, CreationDate).
+ * Why: The PDFs serve as evidence for collected articles that are later
+ *   condensed into overviews by software. Each PDF therefore carries a fixed,
+ *   versioned record of what was saved, from where, when, and with which
+ *   checksum.
+ * Security/quality: All inputs are validated; URLs are restricted to http and
+ *   https and stripped of login data; the checksum must be a real SHA-256
+ *   value. Records are frozen after creation.
+ */
+
+import { cleanText, parseWebUrl, redactUrl } from './text.ts';
+import { formatIsoWithOffset, formatPdfDate } from './time.ts';
+import { TOOL_NAME, TOOL_VERSION } from './version.ts';
+
+/** Identifier of the record format; changes only with a new schema version. */
+export const EVIDENCE_SCHEMA = 'print-to-pdf/evidence';
+/** Version of the record format; raise on any incompatible change. */
+export const EVIDENCE_SCHEMA_VERSION = 1;
+
+/** Which front end captured the page. */
+export type CaptureSource = 'cli' | 'extension';
+
+/** Input for buildEvidenceRecord. */
+export interface EvidenceInput {
+  /** URL that was requested; untrusted. */
+  readonly url: string;
+  /** URL after redirects; defaults to `url`. */
+  readonly finalUrl?: string;
+  /** Page title; untrusted. */
+  readonly title?: string;
+  readonly retrievedAt: Date;
+  /** UTC offset in minutes; defaults to the machine's offset at that time. */
+  readonly offsetMinutes?: number;
+  /** File name of the saved PDF (no directory). */
+  readonly pdfFileName: string;
+  /** SHA-256 of the final PDF bytes, as 64 hexadecimal characters. */
+  readonly pdfSha256: string;
+  /** Size of the final PDF in bytes. */
+  readonly pdfSizeBytes: number;
+  readonly source: CaptureSource;
+}
+
+/** The JSON sidecar written next to each PDF. */
+export interface EvidenceRecord {
+  readonly schema: typeof EVIDENCE_SCHEMA;
+  readonly schemaVersion: typeof EVIDENCE_SCHEMA_VERSION;
+  readonly url: string;
+  readonly finalUrl: string;
+  readonly redirected: boolean;
+  readonly title: string;
+  readonly retrievedAt: string;
+  readonly pdf: {
+    readonly fileName: string;
+    readonly sha256: string;
+    readonly sizeBytes: number;
+    readonly media: 'print';
+    readonly printBackground: false;
+    readonly paper: 'A4';
+  };
+  readonly tool: {
+    readonly name: string;
+    readonly version: string;
+    readonly source: CaptureSource;
+  };
+}
+
+/** Values for the PDF document information dictionary. */
+export interface PdfDocumentInfo {
+  readonly title: string;
+  /** The page URL, so the source travels inside the PDF itself. */
+  readonly subject: string;
+  readonly keywords: readonly string[];
+  readonly creator: string;
+  readonly creationDate: Date;
+  /** CreationDate in PDF date format, for writers that take a string. */
+  readonly creationDatePdf: string;
+}
+
+/**
+ * What: Parses and redacts a URL, or throws.
+ * Why: Records must only describe web pages and must not store passwords.
+ * Security/quality: Rejects other schemes with a clear error.
+ */
+function requireWebUrl(value: string, field: string): string {
+  const url = parseWebUrl(value);
+  if (url === undefined) throw new TypeError(`${field} must be an http or https URL`);
+  return redactUrl(url);
+}
+
+/**
+ * What: Formats the retrieval time, with or without an explicit offset.
+ * Why: Keeps the optional-offset handling in one place.
+ * Security/quality: Delegates validation to the time module.
+ */
+function isoTime(date: Date, offsetMinutes: number | undefined): string {
+  return offsetMinutes === undefined ? formatIsoWithOffset(date) : formatIsoWithOffset(date, offsetMinutes);
+}
+
+/**
+ * What: Builds and validates the evidence record for one saved PDF.
+ * Why: One fixed structure lets later tools rely on field names and formats.
+ * Security/quality: Rejects non-web URLs, malformed checksums, negative or
+ *   fractional sizes and file names with path parts. The checksum is stored
+ *   in lower case so records compare reliably.
+ */
+export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
+  const url = requireWebUrl(input.url, 'url');
+  const finalUrl = requireWebUrl(input.finalUrl ?? input.url, 'finalUrl');
+  const sha256 = input.pdfSha256.toLowerCase();
+  if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new TypeError('pdfSha256 must be 64 hexadecimal characters');
+  if (!Number.isSafeInteger(input.pdfSizeBytes) || input.pdfSizeBytes < 0) {
+    throw new TypeError('pdfSizeBytes must be a non-negative integer');
+  }
+  if (input.pdfFileName === '' || /[/\\]/u.test(input.pdfFileName)) {
+    throw new TypeError('pdfFileName must be a plain file name');
+  }
+  const record: EvidenceRecord = {
+    schema: EVIDENCE_SCHEMA,
+    schemaVersion: EVIDENCE_SCHEMA_VERSION,
+    url,
+    finalUrl,
+    redirected: url !== finalUrl,
+    title: cleanText(input.title ?? ''),
+    retrievedAt: isoTime(input.retrievedAt, input.offsetMinutes),
+    pdf: Object.freeze({
+      fileName: input.pdfFileName,
+      sha256,
+      sizeBytes: input.pdfSizeBytes,
+      media: 'print',
+      printBackground: false,
+      paper: 'A4',
+    }),
+    tool: Object.freeze({ name: TOOL_NAME, version: TOOL_VERSION, source: input.source }),
+  };
+  return Object.freeze(record);
+}
+
+/**
+ * What: Serialises a record as pretty-printed JSON with a final newline.
+ * Why: Stable, diff-friendly text that both people and programs can read.
+ * Security/quality: Plain JSON.stringify; no custom serialisation hooks.
+ */
+export function evidenceToJson(record: EvidenceRecord): string {
+  return `${JSON.stringify(record, null, 2)}\n`;
+}
+
+/**
+ * What: Returns the values to write into the PDF's document information.
+ * Why: The source URL and time then travel inside the PDF even if the JSON
+ *   sidecar is lost. Subject holds the final URL, the page actually printed.
+ * Security/quality: Same URL rules as the record; title is cleaned of
+ *   invisible and bidi characters.
+ */
+export function buildPdfDocumentInfo(input: {
+  readonly url: string;
+  readonly title?: string;
+  readonly retrievedAt: Date;
+  readonly offsetMinutes?: number;
+}): PdfDocumentInfo {
+  const url = requireWebUrl(input.url, 'url');
+  const pdfDate =
+    input.offsetMinutes === undefined
+      ? formatPdfDate(input.retrievedAt)
+      : formatPdfDate(input.retrievedAt, input.offsetMinutes);
+  return Object.freeze({
+    title: cleanText(input.title ?? ''),
+    subject: url,
+    keywords: Object.freeze([url, isoTime(input.retrievedAt, input.offsetMinutes)]),
+    creator: `${TOOL_NAME} ${TOOL_VERSION}`,
+    creationDate: new Date(input.retrievedAt.getTime()),
+    creationDatePdf: pdfDate,
+  });
+}
+
+/**
+ * What: Computes the SHA-256 checksum of bytes as lower-case hexadecimal text.
+ * Why: The checksum proves later that a PDF has not changed since capture.
+ * Security/quality: Uses the standard Web Crypto API, available in Node and in
+ *   browser extensions, so no extra dependency is needed. The input is copied
+ *   into a fresh buffer, which also accepts Node buffers and views on shared
+ *   memory.
+ */
+export async function sha256Hex(data: Uint8Array): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new Uint8Array(data));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}

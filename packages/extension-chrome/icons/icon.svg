@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Evidence PDF icon: a document with a folded corner and a round seal with a tick. -->
+  <path d="M30 8 H78 L106 36 V110 Q106 118 98 118 H30 Q22 118 22 110 V16 Q22 8 30 8 Z" fill="#ffffff" stroke="#1f3a5f" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M78 8 V30 Q78 36 84 36 H106" fill="#d6e2ef" stroke="#1f3a5f" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M38 54 H86 M38 70 H86 M38 86 H62" stroke="#1f3a5f" stroke-width="7" stroke-linecap="round" opacity="0.5"/>
+  <circle cx="94" cy="96" r="27" fill="#1a7f37" stroke="#ffffff" stroke-width="6"/>
+  <path d="M81 96 L90 105 L107 87" fill="none" stroke="#ffffff" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

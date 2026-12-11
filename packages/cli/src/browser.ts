@@ -1,0 +1,89 @@
+/**
+ * What: Starts the installed Chrome without a window and captures single
+ *   pages in it.
+ * Why: Uses the browser already on the machine instead of downloading one,
+ *   and drives it through the same protocol as the browser extension.
+ * Security/quality: Each page is opened in its own, empty browser context
+ *   (no cookies, no storage shared between sites) and closed afterwards.
+ *   The temporary profile is deleted when the browser closes. Nothing of the
+ *   user's own Chrome profile is used.
+ */
+import puppeteer, { type Browser, type Page } from 'puppeteer-core';
+import { capturePage, type Capture, type CdpSend, type Locale } from '@print-to-pdf/core';
+
+/** Most scroll steps used to trigger lazy loading on long pages. */
+const MAX_SCROLL_STEPS = 40;
+
+/**
+ * Script that scrolls down one screen at a time and back to the top, so that
+ * images and blocks loaded on scrolling are present before printing.
+ */
+const SCROLL_SCRIPT = `(async (maxSteps) => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 150));
+  for (let step = 0; step < maxSteps; step += 1) {
+    const before = window.scrollY;
+    window.scrollBy(0, window.innerHeight);
+    await pause();
+    if (window.scrollY === before) break;
+  }
+  window.scrollTo(0, 0);
+  await pause();
+})(${MAX_SCROLL_STEPS})`;
+
+/**
+ * What: Launches Chrome in headless mode.
+ * Why: Without a path, puppeteer finds the installed stable Google Chrome.
+ * Security/quality: No extra command-line switches that weaken the browser
+ *   (no disabled sandbox, no disabled web security).
+ */
+export async function launchChrome(chromePath?: string): Promise<Browser> {
+  return chromePath === undefined
+    ? puppeteer.launch({ channel: 'chrome', headless: true })
+    : puppeteer.launch({ executablePath: chromePath, headless: true });
+}
+
+/** Error with a text meant for the user. */
+export class PageError extends Error {
+  override readonly name = 'PageError';
+}
+
+/**
+ * What: Waits until the page and its late network requests have settled.
+ * Why: News pages keep loading ads and trackers forever; waiting for full
+ *   network silence would often time out, so this waits a limited time.
+ * Security/quality: Never throws; the page is printed as it is when the
+ *   short wait ends.
+ */
+async function settle(page: Page): Promise<void> {
+  await page.waitForNetworkIdle({ idleTime: 500, timeout: 8_000 }).catch(() => undefined);
+}
+
+/**
+ * What: Loads one address in a fresh context and captures it.
+ * Why: One isolated run per address keeps captures independent.
+ * Security/quality: HTTP errors (4xx, 5xx) are reported instead of saving an
+ *   error page as evidence. The context is closed in every case.
+ */
+export async function capturePageAt(
+  browser: Browser,
+  url: string,
+  options: { readonly locale: Locale; readonly timeoutMs: number; readonly httpError: (status: number) => string },
+): Promise<Capture> {
+  const context = await browser.createBrowserContext();
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(options.timeoutMs);
+    page.setDefaultNavigationTimeout(options.timeoutMs);
+    const response = await page.goto(url, { waitUntil: 'load' });
+    const status = response?.status() ?? 0;
+    if (status >= 400) throw new PageError(options.httpError(status));
+    await settle(page);
+    await page.evaluate(SCROLL_SCRIPT);
+    await settle(page);
+    const session = await page.createCDPSession();
+    const send: CdpSend = (method, params) => session.send(method as never, params as never);
+    return await capturePage(send, { requestedUrl: url, locale: options.locale });
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@print-to-pdf/cli",
+  "version": "0.1.0",
+  "description": "Command-line tool: save every page of a link list as an evidence PDF.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "print-to-pdf": "./src/main.ts"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@print-to-pdf/core": "^0.1.0",
+    "puppeteer-core": "26.1.0"
+  }
+}

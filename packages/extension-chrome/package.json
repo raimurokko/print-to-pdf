@@ -1,0 +1,22 @@
+{
+  "name": "@print-to-pdf/extension-chrome",
+  "version": "0.1.0",
+  "description": "Chrome extension: save the open tab as an evidence PDF.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node build.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc -p .",
+    "icons": "node scripts/icons.ts"
+  },
+  "dependencies": {
+    "@print-to-pdf/core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.10",
+    "esbuild": "0.28.2",
+    "puppeteer-core": "26.1.0"
+  }
+}

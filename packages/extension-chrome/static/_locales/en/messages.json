@@ -1,0 +1,59 @@
+{
+  "extName": {
+    "message": "Evidence PDF"
+  },
+  "extDescription": {
+    "message": "Saves the open page as an evidence PDF with header, footer and a JSON file."
+  },
+  "actionTitle": {
+    "message": "Save page as evidence PDF"
+  },
+  "busy": {
+    "message": "Saving the page …"
+  },
+  "saved": {
+    "message": "Saved: $FILE$",
+    "placeholders": {
+      "file": {
+        "content": "$1"
+      }
+    }
+  },
+  "errorNotWeb": {
+    "message": "This page cannot be saved. Only pages with http or https work."
+  },
+  "errorAttach": {
+    "message": "No access to this page. Are developer tools already open? Please close them and try again."
+  },
+  "errorGeneric": {
+    "message": "Saving failed: $REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionsTitle": {
+    "message": "Settings: Evidence PDF"
+  },
+  "optionsFolderLabel": {
+    "message": "Subfolder in the Downloads folder"
+  },
+  "optionsFolderHint": {
+    "message": "For example: Evidence/Cyber. Leave empty to save directly in the Downloads folder. Chrome only allows folders inside the Downloads folder."
+  },
+  "optionsSave": {
+    "message": "Save"
+  },
+  "optionsSaved": {
+    "message": "Saved. New evidence goes to: $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionsSavedRoot": {
+    "message": "Saved. New evidence goes directly to the Downloads folder."
+  }
+}

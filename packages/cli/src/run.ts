@@ -1,0 +1,164 @@
+/**
+ * What: One run of the command-line tool: read the list, save every page,
+ *   print a summary.
+ * Why: Pages are saved one after the other, each with a time limit, so one
+ *   slow or broken page cannot stop the rest.
+ * Security/quality: Output goes only into the chosen folder (default:
+ *   the user's Downloads folder).
+ *   Errors are collected per address and listed at the end; the exit code
+ *   tells scripts whether everything worked.
+ */
+import { mkdir, readFile } from 'node:fs/promises';
+import { evidenceForCapture, TOOL_NAME, TOOL_VERSION } from '@print-to-pdf/core';
+import { capturePageAt, launchChrome } from './browser.ts';
+import { parseLinkList } from './link-list.ts';
+import { cliMessages } from './messages.ts';
+import { readOptions } from './options.ts';
+import { saveCapture } from './writer.ts';
+
+/** Where text output goes; replaceable in tests. */
+export interface Output {
+  readonly out: (line: string) => void;
+  readonly err: (line: string) => void;
+}
+
+/** Exit codes: everything saved, some pages failed, wrong use. */
+export const EXIT = { ok: 0, someFailed: 1, usage: 2 } as const;
+
+/**
+ * What: Reads the link list from a file or, for "-", from standard input.
+ * Why: Lists may come from other programs through a pipe.
+ * Security/quality: Reads as UTF-8 text only.
+ */
+async function readInput(input: string): Promise<string> {
+  if (input !== '-') return readFile(input, 'utf8');
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * What: Rejects a promise that takes longer than the time limit.
+ * Why: Loading has its own limit, but printing a huge page can also hang.
+ * Security/quality: The timer is always cleared, so the process can exit.
+ */
+async function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * What: Turns any error into a short, readable reason.
+ * Why: The summary should not show stack traces.
+ * Security/quality: Uses only the message text.
+ */
+function reason(error: unknown, timedOut: string): string {
+  if (error instanceof Error) {
+    return error.name === 'TimeoutError' ? timedOut : error.message.split('\n')[0] ?? error.name;
+  }
+  return String(error);
+}
+
+/**
+ * What: Runs the tool with the given arguments and returns the exit code.
+ * Why: Separate from process handling, so it can be called from tests.
+ * Security/quality: The browser is closed in every case.
+ */
+export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: Output): Promise<number> {
+  let options;
+  try {
+    options = readOptions(argv, env);
+  } catch (error) {
+    const m = cliMessages('de');
+    io.err(error instanceof RangeError ? m.badTimeout : String((error as Error).message));
+    io.err(m.usage);
+    return EXIT.usage;
+  }
+  const m = cliMessages(options.locale);
+  if (options.help) {
+    io.out(m.usage);
+    return EXIT.ok;
+  }
+  if (options.version) {
+    io.out(`${TOOL_NAME} ${TOOL_VERSION}`);
+    return EXIT.ok;
+  }
+  if (options.input === undefined) {
+    io.err(m.noInput);
+    return EXIT.usage;
+  }
+
+  let text: string;
+  try {
+    text = await readInput(options.input);
+  } catch (error) {
+    io.err(m.cannotRead(options.input, reason(error, '')));
+    return EXIT.usage;
+  }
+  const list = parseLinkList(text);
+  for (const s of list.skipped) io.err(m.skippedLine(s.line, s.text));
+  if (list.urls.length === 0) {
+    io.err(m.noUrls);
+    return EXIT.usage;
+  }
+
+  const folder = options.outDir;
+  try {
+    await mkdir(folder, { recursive: true });
+  } catch (error) {
+    io.err(m.cannotCreateFolder(folder, reason(error, '')));
+    return EXIT.usage;
+  }
+
+  let browser;
+  try {
+    browser = await launchChrome(options.chromePath);
+  } catch (error) {
+    io.err(m.chromeMissing(reason(error, '')));
+    return EXIT.usage;
+  }
+
+  const timeoutMs = options.timeoutSeconds * 1000;
+  const timedOut = m.timedOut(options.timeoutSeconds);
+  const failures: Array<{ url: string; reason: string }> = [];
+  let saved = 0;
+  try {
+    for (const [index, url] of list.urls.entries()) {
+      io.out(m.saving(index + 1, list.urls.length, url));
+      try {
+        const capture = await withTimeout(
+          capturePageAt(browser, url, { locale: options.locale, timeoutMs, httpError: m.httpError }),
+          timeoutMs * 2,
+          timedOut,
+        );
+        const files = await saveCapture(folder, capture.suggestedName, capture.pdf, (name) =>
+          evidenceForCapture(capture, name, 'cli'),
+        );
+        saved += 1;
+        io.out(m.saved(files.pdfName));
+      } catch (error) {
+        const why = reason(error, timedOut);
+        failures.push({ url, reason: why });
+        io.out(m.failed(why));
+      }
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+
+  io.out('');
+  io.out(m.summary(saved, failures.length, folder));
+  if (failures.length > 0) {
+    io.out(m.failedHeading);
+    for (const f of failures) io.out(`  - ${f.url}\n    ${f.reason}`);
+    return EXIT.someFailed;
+  }
+  return EXIT.ok;
+}

@@ -1,0 +1,143 @@
+/**
+ * What: The complete capture of one open page: print it to PDF through the
+ *   DevTools protocol, add document information, compute the checksum and
+ *   suggest a file name.
+ * Why: The command-line tool (through puppeteer) and the browser extension
+ *   (through chrome.debugger) both speak the same protocol. Passing a small
+ *   "send" function lets both run exactly this code, so their PDFs and
+ *   records cannot drift apart.
+ * Security/quality: Everything read from the page (title, address) is
+ *   treated as untrusted and checked. The print media emulation is always
+ *   reset afterwards, so a page in the user's own browser is left as it was.
+ */
+
+import { applyPdfMetadata } from './pdf-metadata.ts';
+import { buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type CaptureSource, type EvidenceRecord } from './evidence.ts';
+import { filenameFromUrl } from './filename.ts';
+import type { Locale } from './messages.ts';
+import { buildPrintSettings } from './print-options.ts';
+import { parseWebUrl } from './text.ts';
+import { localOffsetMinutes } from './time.ts';
+
+/** Sends one DevTools protocol command and resolves with its result. */
+export type CdpSend = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+
+/** Options for capturePage. */
+export interface CaptureOptions {
+  /** Address that was asked for (before redirects); defaults to the page's address. */
+  readonly requestedUrl?: string;
+  readonly locale: Locale;
+  /** Clock, replaceable in tests. */
+  readonly now?: () => Date;
+}
+
+/** Result of one capture, before it is written anywhere. */
+export interface Capture {
+  /** Final PDF bytes, including document information. */
+  readonly pdf: Uint8Array;
+  readonly sha256: string;
+  /** Suggested file name; the caller still resolves collisions. */
+  readonly suggestedName: string;
+  readonly url: string;
+  readonly finalUrl: string;
+  readonly title: string;
+  readonly retrievedAt: Date;
+  readonly offsetMinutes: number;
+}
+
+/**
+ * What: Reads title and address of the current page from the browser's
+ *   navigation history.
+ * Why: The address after redirects and the title as the reader saw it are
+ *   part of the evidence.
+ * Security/quality: The values come from the browser itself, not from a
+ *   script inside the page. A page could replace functions such as
+ *   JSON.stringify and so fake its own address; the navigation history cannot
+ *   be changed that way. The answer is type-checked; anything unexpected is
+ *   an error.
+ */
+async function readPageInfo(send: CdpSend): Promise<{ title: string; url: string }> {
+  const history = (await send('Page.getNavigationHistory')) as {
+    currentIndex?: unknown;
+    entries?: Array<{ url?: unknown; title?: unknown }>;
+  };
+  const index = history?.currentIndex;
+  const entry = typeof index === 'number' && Array.isArray(history.entries) ? history.entries[index] : undefined;
+  if (entry === undefined || typeof entry.url !== 'string' || typeof entry.title !== 'string') {
+    throw new Error('Could not read the page title and address');
+  }
+  return { title: entry.title, url: entry.url };
+}
+
+/**
+ * What: Decodes base64 text into bytes.
+ * Why: The protocol returns the PDF as base64.
+ * Security/quality: Uses the standard atob function available in Node and
+ *   browsers; invalid input throws instead of yielding corrupt bytes.
+ */
+function base64ToBytes(data: string): Uint8Array {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+/**
+ * What: Captures the page that `send` is attached to.
+ * Why: One sequence for every front end: read page info, switch to print
+ *   media, print, switch back, add document information, hash.
+ * Security/quality: Refuses pages that are not http or https (for example
+ *   browser settings pages). The media reset runs in a finally block, so it
+ *   also happens when printing fails. The hash is taken from the final bytes,
+ *   after the document information was written.
+ */
+export async function capturePage(send: CdpSend, options: CaptureOptions): Promise<Capture> {
+  const info = await readPageInfo(send);
+  if (parseWebUrl(info.url) === undefined) throw new TypeError('Only http and https pages can be saved');
+  const url = options.requestedUrl ?? info.url;
+  const retrievedAt = (options.now ?? (() => new Date()))();
+  const offsetMinutes = localOffsetMinutes(retrievedAt);
+  const settings = buildPrintSettings({ url: info.url, title: info.title, retrievedAt, offsetMinutes, locale: options.locale });
+
+  let printed: unknown;
+  await send('Emulation.setEmulatedMedia', { media: settings.media });
+  try {
+    printed = await send('Page.printToPDF', { ...settings.pdf });
+  } finally {
+    await send('Emulation.setEmulatedMedia', { media: '' }).catch(() => undefined);
+  }
+  const data = (printed as { data?: unknown } | undefined)?.data;
+  if (typeof data !== 'string' || data === '') throw new Error('The browser returned no PDF');
+
+  const docInfo = buildPdfDocumentInfo({ url: info.url, title: info.title, retrievedAt, offsetMinutes });
+  const pdf = applyPdfMetadata(base64ToBytes(data), docInfo);
+  return {
+    pdf,
+    sha256: await sha256Hex(pdf),
+    suggestedName: filenameFromUrl(info.url, info.title),
+    url,
+    finalUrl: info.url,
+    title: info.title,
+    retrievedAt,
+    offsetMinutes,
+  };
+}
+
+/**
+ * What: Builds the evidence record for a capture once its file name is final.
+ * Why: The file name is only known after the caller has resolved collisions.
+ * Security/quality: Delegates all validation to buildEvidenceRecord.
+ */
+export function evidenceForCapture(capture: Capture, fileName: string, source: CaptureSource): EvidenceRecord {
+  return buildEvidenceRecord({
+    url: capture.url,
+    finalUrl: capture.finalUrl,
+    title: capture.title,
+    retrievedAt: capture.retrievedAt,
+    offsetMinutes: capture.offsetMinutes,
+    pdfFileName: fileName,
+    pdfSha256: capture.sha256,
+    pdfSizeBytes: capture.pdf.byteLength,
+    source,
+  });
+}

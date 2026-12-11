@@ -1,0 +1,59 @@
+{
+  "extName": {
+    "message": "Beleg-PDF"
+  },
+  "extDescription": {
+    "message": "Speichert die offene Seite als Beleg-PDF mit Kopf- und Fußzeile und einer JSON-Datei."
+  },
+  "actionTitle": {
+    "message": "Seite als Beleg-PDF speichern"
+  },
+  "busy": {
+    "message": "Speichere die Seite …"
+  },
+  "saved": {
+    "message": "Gespeichert: $FILE$",
+    "placeholders": {
+      "file": {
+        "content": "$1"
+      }
+    }
+  },
+  "errorNotWeb": {
+    "message": "Diese Seite kann nicht gespeichert werden. Es gehen nur Seiten mit http oder https."
+  },
+  "errorAttach": {
+    "message": "Kein Zugriff auf diese Seite. Ist schon ein Entwicklerwerkzeug offen? Bitte schließen und erneut versuchen."
+  },
+  "errorGeneric": {
+    "message": "Speichern fehlgeschlagen: $REASON$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionsTitle": {
+    "message": "Einstellungen: Beleg-PDF"
+  },
+  "optionsFolderLabel": {
+    "message": "Unterordner im Download-Ordner"
+  },
+  "optionsFolderHint": {
+    "message": "Zum Beispiel: Belege/Cyber. Leer lassen, um direkt im Download-Ordner zu speichern. Chrome erlaubt nur Ordner innerhalb des Download-Ordners."
+  },
+  "optionsSave": {
+    "message": "Speichern"
+  },
+  "optionsSaved": {
+    "message": "Gespeichert. Neue Belege landen in: $FOLDER$",
+    "placeholders": {
+      "folder": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionsSavedRoot": {
+    "message": "Gespeichert. Neue Belege landen direkt im Download-Ordner."
+  }
+}

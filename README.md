@@ -1,0 +1,137 @@
+# print-to-pdf
+
+**Deutsch** · [English](#english)
+
+Speichert Webseiten als Beleg-PDF: in der Druckansicht der Seite, ohne Hintergründe, auf A4, mit Kopfzeile (Titel, Abrufzeit nach ISO 8601 mit Zeitzone) und Fußzeile (vollständige Adresse, „Seite x/y“). Der Dateiname kommt aus der Adresse, zum Beispiel:
+
+`https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
+→ `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
+
+Neben jedem PDF liegt eine JSON-Datei mit Adresse, Adresse nach Weiterleitungen, Titel, Abrufzeit, SHA-256-Prüfsumme des PDFs und Programmversion. So lassen sich die Belege später maschinell auswerten.
+
+**Stand:** Kernmodul, Kommandozeile und Chrome-Erweiterung funktionieren. Safari folgt später.
+
+### Aufbau
+
+| Ordner | Inhalt |
+|---|---|
+| `packages/core` | Kernmodul, von allen Teilen genutzt |
+| `packages/cli` | Kommandozeile für Linklisten |
+| `packages/extension-chrome` | Chrome-Erweiterung |
+
+### Kommandozeile
+
+Voraussetzung: Google Chrome und Node.js 24 oder neuer. Die Liste enthält eine Adresse pro Zeile; Zeilen mit `#` sind Kommentare.
+
+```bash
+npm install
+node packages/cli/src/main.ts links.txt
+```
+
+PDF und JSON landen in `~/Downloads` oder im gewählten Ordner. Gibt es den Namen schon, wird „ (1)“, „ (2)“ … angehängt, wie bei Chrome; nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--chrome <Pfad>`, `--help`.
+
+**Grenze:** Chrome läuft ohne Fenster, ohne Anmeldung und ohne Cookies. Cookie-Banner oder Bezahlschranken können deshalb im PDF stehen (zum Beispiel bei heise online). Für solche Seiten die Erweiterung nutzen.
+
+### Chrome-Erweiterung
+
+```bash
+npm install
+npm run build
+```
+
+1. In Chrome `chrome://extensions` öffnen und oben rechts den **Entwicklermodus** einschalten.
+2. **Entpackte Erweiterung laden** wählen und den Ordner `packages/extension-chrome/dist` auswählen.
+3. Auf einer Seite das Symbol „Beleg-PDF“ in der Symbolleiste klicken (ggf. über das Puzzle-Symbol anheften).
+
+Während des Speicherns zeigt Chrome kurz die gelbe Leiste „… hat begonnen, diesen Browser zu debuggen“. Das ist normal: Die Erweiterung braucht diesen Zugriff, um die Seite als PDF zu drucken. PDF und JSON landen im Download-Ordner von Chrome. In den Einstellungen der Erweiterung (Rechtsklick auf das Symbol → Optionen) lässt sich ein Unterordner wählen, zum Beispiel `Belege/Cyber`. Gibt es den Namen schon, hängt Chrome „ (1)“ an.
+
+### Kernmodul
+
+Das Modul in `packages/core/src/` hat keine Abhängigkeiten und greift weder auf einen Browser noch auf Dateien zu. PDF-Metadaten (Titel, Adresse, Zeit) werden als Anhang an das PDF geschrieben; die Bytes von Chrome bleiben dabei unverändert. Es liefert:
+
+- `filenameFromUrl(url, title?)` – Dateiname aus der Adresse; Ersatz: Seitentitel ohne Seitennamen, dann Hostname
+- `uniqueFilename(name, taken)` – hängt bei gleichen Namen „ (1)“, „ (2)“ … an
+- `buildPrintSettings(…)` – Optionen für `Page.printToPDF` samt Kopf- und Fußzeile
+- `buildEvidenceRecord(…)`, `buildPdfDocumentInfo(…)`, `sha256Hex(…)` – Beleg-Daten
+- `capturePage(send, …)` – der ganze Ablauf über das DevTools-Protokoll, gemeinsam für Kommandozeile und Erweiterung
+
+### Entwicklung
+
+Voraussetzung: Node.js 24 oder neuer.
+
+```bash
+npm install
+npm test
+npm run typecheck
+```
+
+---
+
+## English
+
+Saves web pages as evidence PDFs: using the page's print layout, without backgrounds, on A4, with a header (title, retrieval time in ISO 8601 with time zone) and a footer (full address, "Page x of y"). The file name comes from the address, for example:
+
+`https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
+→ `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
+
+Next to each PDF there is a JSON file with the address, the address after redirects, the title, the retrieval time, the SHA-256 checksum of the PDF and the program version. This makes the evidence easy to process by software later.
+
+**Status:** Core module, command-line tool and Chrome extension work. Safari comes later.
+
+### Layout
+
+| Folder | Content |
+|---|---|
+| `packages/core` | Core module, used by all parts |
+| `packages/cli` | Command-line tool for link lists |
+| `packages/extension-chrome` | Chrome extension |
+
+### Command-line tool
+
+Requires Google Chrome and Node.js 24 or newer. The list has one address per line; lines starting with `#` are comments.
+
+```bash
+npm install
+node packages/cli/src/main.ts links.txt
+```
+
+PDF and JSON go to `~/Downloads` or the chosen folder. If a name exists, " (1)", " (2)" … is added, as Chrome does; nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--chrome <path>`, `--help`.
+
+**Limit:** Chrome runs without a window, without sign-in and without cookies. Cookie banners or paywalls may therefore appear in the PDF (for example on heise online). Use the extension for those pages.
+
+### Chrome extension
+
+```bash
+npm install
+npm run build
+```
+
+1. Open `chrome://extensions` in Chrome and turn on **Developer mode** (top right).
+2. Choose **Load unpacked** and select the folder `packages/extension-chrome/dist`.
+3. On a page, click the "Evidence PDF" icon in the toolbar (pin it via the puzzle icon if needed).
+
+While saving, Chrome briefly shows the yellow bar "… started debugging this browser". This is expected: the extension needs this access to print the page as PDF. PDF and JSON go to Chrome's download folder. In the extension's settings (right-click the icon → Options) you can choose a subfolder, for example `Evidence/Cyber`. If a name exists, Chrome adds " (1)".
+
+### Core module
+
+The module in `packages/core/src/` has no dependencies and does not use a browser or files. PDF metadata (title, address, time) is appended to the PDF; the bytes from Chrome stay unchanged. It provides:
+
+- `filenameFromUrl(url, title?)` – file name from the address; fallback: page title without the site name, then the host name
+- `uniqueFilename(name, taken)` – adds " (1)", " (2)" … for duplicate names
+- `buildPrintSettings(…)` – options for `Page.printToPDF`, including header and footer
+- `buildEvidenceRecord(…)`, `buildPdfDocumentInfo(…)`, `sha256Hex(…)` – evidence data
+- `capturePage(send, …)` – the whole flow over the DevTools protocol, shared by command-line tool and extension
+
+### Development
+
+Requires Node.js 24 or newer.
+
+```bash
+npm install
+npm test
+npm run typecheck
+```
+
+---
+
+MIT-Lizenz · MIT License – siehe · see [LICENSE](LICENSE)

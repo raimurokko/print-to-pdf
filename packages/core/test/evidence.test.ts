@@ -1,0 +1,111 @@
+/**
+ * What: Tests for the evidence record, PDF document information, checksum,
+ *   language selection and version constant.
+ * Why: Later tools rely on the record's fields and formats; they must stay
+ *   stable and valid.
+ * Security/quality: Checks that bad input is rejected and that login data
+ *   never reaches a record.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+import {
+  buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, evidenceToJson, localeFromTag, sha256Hex, TOOL_NAME, TOOL_VERSION,
+} from '../src/index.ts';
+
+const HASH = 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855';
+const base = {
+  url: 'https://www.heise.de/news/x-11558144.html',
+  finalUrl: 'https://www.heise.de/news/x-11558144.html?seite=all',
+  title: ' Titel\nmit Umbruch ',
+  retrievedAt: new Date('2026-12-11T21:15:03Z'),
+  offsetMinutes: 60,
+  pdfFileName: 'x.pdf',
+  pdfSha256: HASH,
+  pdfSizeBytes: 1234,
+  source: 'cli' as const,
+};
+
+describe('sha256Hex', () => {
+  it('hashes empty input', async () => assert.equal(await sha256Hex(new Uint8Array()), HASH.toLowerCase()));
+  it('hashes "abc"', async () => {
+    assert.equal(
+      await sha256Hex(new TextEncoder().encode('abc')),
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+  });
+  it('accepts a Node buffer', async () => assert.equal(await sha256Hex(Buffer.from('')), HASH.toLowerCase()));
+});
+
+describe('buildEvidenceRecord', () => {
+  const record = buildEvidenceRecord(base);
+  it('has schema, version and all fields', () => {
+    assert.equal(record.schema, EVIDENCE_SCHEMA);
+    assert.equal(record.schemaVersion, 1);
+    assert.equal(record.url, base.url);
+    assert.equal(record.finalUrl, base.finalUrl);
+    assert.equal(record.redirected, true);
+    assert.equal(record.title, 'Titel mit Umbruch');
+    assert.equal(record.retrievedAt, '2026-12-11T22:15:03+01:00');
+    assert.deepEqual(record.pdf, {
+      fileName: 'x.pdf', sha256: HASH.toLowerCase(), sizeBytes: 1234, media: 'print', printBackground: false, paper: 'A4',
+    });
+    assert.deepEqual(record.tool, { name: TOOL_NAME, version: TOOL_VERSION, source: 'cli' });
+  });
+  it('uses url as finalUrl when no redirect is given', () => {
+    const { finalUrl: _ignored, ...withoutRedirect } = base;
+    const r = buildEvidenceRecord(withoutRedirect);
+    assert.equal(r.finalUrl, base.url);
+    assert.equal(r.redirected, false);
+  });
+  it('removes login data from URLs', () => {
+    const r = buildEvidenceRecord({ ...base, url: 'https://me:pw@example.com/a', finalUrl: 'https://me:pw@example.com/b' });
+    assert.equal(r.url, 'https://example.com/a');
+    assert.equal(r.finalUrl, 'https://example.com/b');
+  });
+  it('round-trips through JSON', () => {
+    const json = evidenceToJson(record);
+    assert.ok(json.endsWith('}\n'));
+    assert.deepEqual(JSON.parse(json), JSON.parse(JSON.stringify(record)));
+  });
+  it('is frozen', () => assert.ok(Object.isFrozen(record) && Object.isFrozen(record.pdf)));
+  it('rejects invalid input', () => {
+    assert.throws(() => buildEvidenceRecord({ ...base, url: 'file:///x' }), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, finalUrl: 'javascript:1' }), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, pdfSha256: 'abc' }), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, pdfSha256: 'g'.repeat(64) }), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, pdfSizeBytes: -1 }), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, pdfSizeBytes: 1.5 }), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, pdfFileName: '../x.pdf' }), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, pdfFileName: '' }), TypeError);
+  });
+});
+
+describe('buildPdfDocumentInfo', () => {
+  const info = buildPdfDocumentInfo({ url: 'https://u:p@example.com/a', title: 'Titel', retrievedAt: base.retrievedAt, offsetMinutes: 60 });
+  it('sets title, subject = URL and creation date', () => {
+    assert.equal(info.title, 'Titel');
+    assert.equal(info.subject, 'https://example.com/a');
+    assert.equal(info.creationDate.toISOString(), '2026-12-11T21:15:03.000Z');
+    assert.equal(info.creationDatePdf, "D:20261211221503+01'00'");
+    assert.equal(info.creator, `${TOOL_NAME} ${TOOL_VERSION}`);
+    assert.deepEqual(info.keywords, ['https://example.com/a', '2026-12-11T22:15:03+01:00']);
+  });
+  it('rejects non-web URLs', () => {
+    assert.throws(() => buildPdfDocumentInfo({ url: 'data:text/html,x', retrievedAt: new Date() }), TypeError);
+  });
+});
+
+describe('localeFromTag and version', () => {
+  it('detects English tags', () => {
+    for (const tag of ['en', 'en-US', 'EN_us.UTF-8', 'en@euro']) assert.equal(localeFromTag(tag), 'en');
+  });
+  it('defaults to German', () => {
+    for (const tag of [undefined, '', 'de-DE', 'eng', 'fr']) assert.equal(localeFromTag(tag), 'de');
+  });
+  it('keeps the version in step with the repository package.json', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { name: string; version: string };
+    assert.equal(TOOL_VERSION, pkg.version);
+    assert.equal(TOOL_NAME, pkg.name);
+  });
+});
