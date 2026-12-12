@@ -196,6 +196,23 @@ describe('run without browser', () => {
     assert.match(c.err.join('\n'), /Zeile 2 übersprungen/);
     await rm(dir, { recursive: true, force: true });
   });
+  it('writes only JSON lines to standard output with --json', async () => {
+    const bad = collect();
+    assert.equal(await run(['--json', '--tlp', 'purple', 'x'], {}, bad.io), EXIT.usage);
+    assert.deepEqual(bad.out.map((l) => (JSON.parse(l) as { event: string }).event), ['error']);
+    const none = collect();
+    assert.equal(await run(['--json'], { LANG: 'en_US' }, none.io), EXIT.usage);
+    const error = JSON.parse(none.out[0] ?? '{}') as { schema: string; schemaVersion: number; event: string; code: string };
+    assert.deepEqual([error.schema, error.schemaVersion, error.event, error.code], ['print-to-pdf/event', 1, 'error', 'usage']);
+    assert.equal(none.out.length, 1);
+    assert.match(none.err.join('\n'), /link list/u);
+    const dir = await mkdtemp(join(tmpdir(), 'ptp-json-'));
+    const index = collect();
+    assert.equal(await run(['--json', 'index', dir], {}, index.io), EXIT.ok);
+    assert.deepEqual(JSON.parse(index.out[0] ?? '{}'), { schema: 'print-to-pdf/event', schemaVersion: 1, event: 'index', folder: dir, entries: 0, incomplete: [] });
+    assert.ok(index.err.length > 0);
+    await rm(dir, { recursive: true, force: true });
+  });
 });
 
 describe('PDF/A check', () => {

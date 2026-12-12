@@ -25,7 +25,8 @@ There are two ways to use it:
 2. [Chrome extension](#2-chrome-extension)
 3. [Command line](#3-command-line)
 4. [What is saved](#4-what-is-saved)
-5. [Troubleshooting](#5-troubleshooting)
+5. [What the captures prove – and what they do not](#5-what-the-captures-prove--and-what-they-do-not)
+6. [Troubleshooting](#6-troubleshooting)
 
 ---
 
@@ -193,7 +194,24 @@ Order: `--out` before `PRINT_TO_PDF_OUT` before `~/Downloads`.
 pbpaste | node packages/cli/src/main.ts -
 ```
 
-### 3.4 Good to know
+### 3.4 For programs: `--json`
+
+With `--json` the command line writes **one JSON line per event** to **standard output** and nothing else: `start`, `saved`, `failed`, `summary`, `index` for the `index` command, and `error` for wrong use. The usual messages still appear, but on **standard error**. So another program can read the results while you watch the progress:
+
+```bash
+node packages/cli/src/main.ts --json links.txt > results.jsonl
+```
+
+```json
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.1.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
+```
+
+Every line names its format and version (`schema`, `schemaVersion`). Programs should skip unknown events or fields – more may be added later. [`schema/event-v1.schema.json`](../schema/event-v1.schema.json) describes the exact structure.
+
+### 3.5 Good to know
 
 - Chrome runs **invisibly and without your sign-ins and cookies**. Each address opens in a fresh, empty environment.
 - That is why some pages (for example heise online) may show **only the cookie banner** in the PDF. Save those pages with the extension.
@@ -299,7 +317,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `privateViewCapture` – extension only: `true` if MHTML and screenshot of your own view were saved (full capture, see 2.5)
 - `adBlocking.mode`: `filter-lists` = with ad filter (command line), `off` = no filter (`--no-adblock`), `unavailable` = filter wanted but lists could not be loaded, `browser` = printed as the page looked in your Chrome (extension)
 
-The JSON schema in [`schema/`](../schema/) describes the exact structure.
+The JSON schemas in [`schema/`](../schema/) describe the exact structure: `evidence-v2.schema.json` (evidence JSON), `manifest-v1.schema.json` (`manifest.json`) and `event-v1.schema.json` (output with `--json`).
 
 **Text version (Markdown):** The tool takes the article out of the page with *Readability* (the technology behind Firefox's reader view) and turns it into Markdown. This happens in a sealed-off area of the page: the page's scripts cannot see it or change the result, and the printed page stays unchanged. The PDF is the evidence; the text version is a working aid, for example for AI tools.
 
@@ -373,7 +391,22 @@ The **extension** uses the computer clock (`clock.method` = `system`) and does n
 
 ---
 
-## 5. Troubleshooting
+## 5. What the captures prove – and what they do not
+
+**What a capture shows:** This is how the server delivered the page **to this tool** at the stated time. Checksums (`manifest.json`) and the time-stamp (`manifest.json.tsr`) show that the files **have not been changed since then**. If even one character changes, the checksums no longer match.
+
+**What a capture does not show:**
+
+- **That others saw the same.** Pages differ by country, sign-in, cookie consent, ads and time. The command line loads without sign-in; the extension shows your own view.
+- **That the content is true.** Everything from the page (text, dates, authors, identifiers) is the publisher's statement and is not checked. This is why the Admiralty Code rating starts at F6 ("not assessed").
+- **"Audit-proof" storage as required by rules such as the German GoBD.** That is a property of the **whole archive**: storage that cannot be changed (for example WORM storage), access control, retention periods, logging and a written procedure. print-to-pdf provides good building blocks – PDF/A archive format, checksums, a time-stamp from an independent authority – but does not replace such an archive. Put the capture folders there if you must meet this requirement.
+- **Legally especially strong time statements.** The default time-stamps (DigiCert, Sectigo) are **not qualified** under eIDAS. If you need a qualified time-stamp, name a qualified provider with `--tsa` and `--tsa-qualified`.
+
+**The evidence** is the PDF/A-2 with checksums and time-stamp. Text version, page facts and identifiers are working aids.
+
+---
+
+## 6. Troubleshooting
 
 | Problem | Solution |
 |---|---|

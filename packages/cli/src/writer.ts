@@ -83,6 +83,8 @@ export interface SavedBundle {
   readonly record: EvidenceRecord;
   /** Time stated by the time-stamp, if one was received. */
   readonly timestampedAt?: Date;
+  /** Files as listed in the manifest. */
+  readonly files: readonly BundleFile[];
 }
 
 /**
@@ -129,7 +131,7 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   const stamp = content.stampManifest === undefined ? undefined : await content.stampManifest(manifestBytes);
   if (stamp !== undefined) await writeFile(join(path, TIMESTAMP_NAME), stamp.response, { flag: 'wx', mode: 0o644 });
   await appendFile(join(outDir, INDEX_NAME), indexLine(indexEntryFor(record, stamp?.genTime)), { mode: 0o644 });
-  return { id, folder: path, pdfName, record, ...(stamp === undefined ? {} : { timestampedAt: stamp.genTime }) };
+  return { id, folder: path, pdfName, record, files: manifest.files, ...(stamp === undefined ? {} : { timestampedAt: stamp.genTime }) };
 }
 
 /**

@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/event-v1.schema.json",
+  "title": "print-to-pdf command-line event (--json)",
+  "description": "One JSON object per line on standard output when the command line runs with --json. Unknown event types and fields may be added later and should be skipped.",
+  "type": "object",
+  "required": ["schema", "schemaVersion", "event"],
+  "properties": {
+    "schema": { "const": "print-to-pdf/event" },
+    "schemaVersion": { "const": 1 },
+    "event": { "enum": ["start", "saved", "failed", "summary", "index", "error"] }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "event": { "const": "start" } } },
+      "then": {
+        "required": ["tool", "version", "urls", "outDir", "clock"],
+        "properties": {
+          "tool": { "type": "string" },
+          "version": { "type": "string" },
+          "urls": { "type": "integer", "minimum": 1 },
+          "outDir": { "type": "string" },
+          "clock": { "type": "object", "description": "Same as retrieval.clock in the evidence record" },
+          "adBlocking": { "enum": ["filter-lists", "unavailable", "off"] },
+          "pdfaCheck": { "type": "string", "description": "Validator name; \"none\" if none was found, \"off\" if switched off" },
+          "timestamp": { "type": "boolean" },
+          "tlp": { "type": "string" }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event": { "const": "saved" } } },
+      "then": {
+        "required": ["url", "finalUrl", "id", "folder", "retrievedAt", "files"],
+        "properties": {
+          "url": { "type": "string" },
+          "finalUrl": { "type": "string" },
+          "title": { "type": "string" },
+          "id": { "type": "string", "description": "Folder name of the capture" },
+          "folder": { "type": "string", "description": "Absolute path of the capture folder" },
+          "retrievedAt": { "type": "string" },
+          "files": {
+            "type": "array",
+            "description": "As listed in manifest.json",
+            "items": {
+              "type": "object",
+              "required": ["path", "role", "sha256", "sizeBytes"],
+              "properties": {
+                "path": { "type": "string" },
+                "role": { "type": "string" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "sizeBytes": { "type": "integer", "minimum": 0 },
+                "pdfa": { "type": "object" }
+              }
+            }
+          },
+          "timestampedAt": { "type": "string", "description": "Time stated by the RFC 3161 time-stamp over manifest.json" },
+          "timestampProblem": { "type": "string" },
+          "identifiers": { "type": "integer", "minimum": 0, "description": "Number of identifier candidates found" },
+          "notes": { "type": "array", "items": { "enum": ["mhtml-failed", "screenshot-failed", "screenshot-cut"] } },
+          "blockedRequests": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "event": { "const": "failed" } } },
+      "then": { "required": ["url", "reason"], "properties": { "url": { "type": "string" }, "reason": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "event": { "const": "summary" } } },
+      "then": {
+        "required": ["saved", "failed", "outDir"],
+        "properties": { "saved": { "type": "integer" }, "failed": { "type": "integer" }, "outDir": { "type": "string" } }
+      }
+    },
+    {
+      "if": { "properties": { "event": { "const": "index" } } },
+      "then": {
+        "required": ["folder", "entries", "incomplete"],
+        "properties": { "folder": { "type": "string" }, "entries": { "type": "integer" }, "incomplete": { "type": "array", "items": { "type": "string" } } }
+      }
+    },
+    {
+      "if": { "properties": { "event": { "const": "error" } } },
+      "then": { "required": ["code", "message"], "properties": { "code": { "const": "usage" }, "message": { "type": "string" } } }
+    }
+  ]
+}

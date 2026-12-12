@@ -42,6 +42,8 @@ export interface CliOptions {
   readonly screenshot: boolean;
   /** Save a web archive (WACZ) of everything loaded (default true). */
   readonly wacz: boolean;
+  /** Write one JSON object per event to standard output (NDJSON). */
+  readonly json: boolean;
   /** "index": rebuild index.jsonl of the output folder instead of saving pages. */
   readonly command: 'save' | 'index';
   readonly help: boolean;
@@ -126,6 +128,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-mhtml': { type: 'boolean', default: false },
       'no-screenshot': { type: 'boolean', default: false },
       'no-wacz': { type: 'boolean', default: false },
+      json: { type: 'boolean', default: false },
       tsa: { type: 'string' },
       'tsa-qualified': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -162,6 +165,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     mhtml: values['no-mhtml'] !== true,
     screenshot: values['no-screenshot'] !== true,
     wacz: values['no-wacz'] !== true,
+    json: values.json === true,
     ...(tsa === undefined ? {} : { tsa }),
     ...(rating === undefined ? {} : { rating }),
     command,

@@ -25,7 +25,8 @@ Es gibt zwei Wege:
 2. [Chrome-Erweiterung](#2-chrome-erweiterung)
 3. [Kommandozeile](#3-kommandozeile)
 4. [Was gespeichert wird](#4-was-gespeichert-wird)
-5. [Hilfe bei Problemen](#5-hilfe-bei-problemen)
+5. [Was die Belege beweisen – und was nicht](#5-was-die-belege-beweisen--und-was-nicht)
+6. [Hilfe bei Problemen](#6-hilfe-bei-problemen)
 
 ---
 
@@ -195,7 +196,24 @@ Reihenfolge: `--out` vor `PRINT_TO_PDF_OUT` vor `~/Downloads`.
 pbpaste | node packages/cli/src/main.ts -
 ```
 
-### 3.4 Gut zu wissen
+### 3.4 Für Programme: `--json`
+
+Mit `--json` schreibt die Kommandozeile auf die **Standardausgabe** nur noch **eine JSON-Zeile je Ereignis**: `start`, `saved` (gespeichert), `failed` (fehlgeschlagen), `summary` (Zusammenfassung), bei `index` das Ereignis `index` und bei falschem Aufruf `error`. Die gewohnten Meldungen erscheinen weiter, aber auf der **Fehlerausgabe**. So kann ein anderes Programm die Ergebnisse lesen, während Sie den Fortschritt sehen:
+
+```bash
+node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
+```
+
+```json
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.1.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
+```
+
+Jede Zeile nennt Format und Version (`schema`, `schemaVersion`). Unbekannte Ereignisse oder Felder sollten Programme überspringen – sie können später dazukommen. Den genauen Aufbau beschreibt [`schema/event-v1.schema.json`](../schema/event-v1.schema.json).
+
+### 3.5 Gut zu wissen
 
 - Chrome läuft dabei **unsichtbar und ohne Ihre Anmeldungen und Cookies**. Jede Adresse wird in einer frischen, leeren Umgebung geöffnet.
 - Deshalb kann bei manchen Seiten (zum Beispiel heise online) im PDF **nur das Cookie-Banner** stehen. Solche Seiten mit der Erweiterung speichern.
@@ -301,7 +319,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `privateViewCapture` – nur Erweiterung: `true`, wenn MHTML und Bildschirmfoto Ihrer eigenen Ansicht gespeichert wurden (Vollaufnahme, siehe 2.5)
 - `adBlocking.mode`: `filter-lists` = mit Werbefilter (Kommandozeile), `off` = ohne Filter (`--no-adblock`), `unavailable` = Filter gewünscht, aber Listen nicht ladbar, `browser` = so gedruckt, wie die Seite in Ihrem Chrome aussah (Erweiterung)
 
-Den genauen Aufbau beschreibt das JSON-Schema in [`schema/`](../schema/).
+Den genauen Aufbau beschreiben die JSON-Schemas in [`schema/`](../schema/): `evidence-v2.schema.json` (Beleg-JSON), `manifest-v1.schema.json` (`manifest.json`) und `event-v1.schema.json` (Ausgabe mit `--json`).
 
 **Textfassung (Markdown):** Das Werkzeug löst den Artikel mit *Readability* (der Technik hinter der Leseansicht von Firefox) aus der Seite und wandelt ihn in Markdown um. Das geschieht in einem abgeschotteten Bereich der Seite: Skripte der Seite sehen davon nichts und können das Ergebnis nicht verändern, und die gedruckte Seite bleibt unverändert. Maßgeblich als Beleg ist das PDF; die Textfassung ist eine Arbeitshilfe, zum Beispiel für KI-Werkzeuge.
 
@@ -375,7 +393,22 @@ Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`) und h
 
 ---
 
-## 5. Hilfe bei Problemen
+## 5. Was die Belege beweisen – und was nicht
+
+**Was ein Beleg zeigt:** So hat der Server die Seite **diesem Werkzeug** zu der angegebenen Zeit geliefert. Prüfsummen (`manifest.json`) und Zeitstempel (`manifest.json.tsr`) zeigen, dass die Dateien **seit diesem Zeitpunkt nicht verändert** wurden. Wird auch nur ein Zeichen geändert, passen die Prüfsummen nicht mehr.
+
+**Was ein Beleg nicht zeigt:**
+
+- **Dass andere dasselbe gesehen haben.** Seiten unterscheiden sich je nach Land, Anmeldung, Cookie-Zustimmung, Werbung und Zeitpunkt. Die Kommandozeile lädt ohne Anmeldung; die Erweiterung zeigt Ihre eigene Ansicht.
+- **Dass der Inhalt stimmt.** Alles, was von der Seite stammt (Text, Datumsangaben, Autoren, Kennungen), ist die Aussage des Herausgebers, nicht geprüft. Die Bewertung nach Admiralty Code steht deshalb zunächst auf F6 („nicht bewertet“).
+- **„Revisionssicher“ im Sinne von Vorschriften wie den GoBD.** Das ist eine Eigenschaft des **gesamten Archivs**: unveränderbare Ablage (zum Beispiel WORM-Speicher), Zugriffsschutz, Aufbewahrungsfristen, Protokollierung und eine Verfahrensdokumentation. print-to-pdf liefert dafür gute Bausteine – Archivformat PDF/A, Prüfsummen, Zeitstempel einer unabhängigen Stelle –, ersetzt aber kein solches Archiv. Legen Sie die Beleg-Ordner dort ab, wenn Sie diese Anforderung erfüllen müssen.
+- **Rechtlich besonders starke Zeitangaben.** Die voreingestellten Zeitstempel (DigiCert, Sectigo) sind **nicht qualifiziert** nach eIDAS. Brauchen Sie einen qualifizierten Zeitstempel, geben Sie mit `--tsa` und `--tsa-qualified` einen qualifizierten Anbieter an.
+
+**Maßgeblich** ist das PDF/A-2 mit Prüfsummen und Zeitstempel. Textfassung, Seitendaten und Kennungen sind Arbeitshilfen.
+
+---
+
+## 6. Hilfe bei Problemen
 
 | Problem | Lösung |
 |---|---|

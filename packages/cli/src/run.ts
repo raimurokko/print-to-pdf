@@ -73,6 +73,21 @@ function reason(error: unknown, timedOut: string): string {
   return String(error);
 }
 
+/** Name and version of the event format written with --json. */
+export const EVENT_SCHEMA = 'print-to-pdf/event';
+export const EVENT_SCHEMA_VERSION = 1;
+
+/**
+ * What: Builds one --json event.
+ * Why: Every line names its format and type, so programs can check what
+ *   they read and skip unknown event types.
+ * Security/quality: Plain data; JSON.stringify escapes line breaks inside
+ *   values, so one event is always exactly one line.
+ */
+function event(type: string, fields: Record<string, unknown>): Record<string, unknown> {
+  return { schema: EVENT_SCHEMA, schemaVersion: EVENT_SCHEMA_VERSION, event: type, ...fields };
+}
+
 /**
  * What: Counts identifier candidates of a capture.
  * Why: Shown in the progress output as a quick hint.
@@ -103,7 +118,8 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
  * Why: Separate from process handling, so it can be called from tests.
  * Security/quality: The browser is closed in every case.
  */
-export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: Output): Promise<number> {
+export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, streams: Output): Promise<number> {
+  let io = streams;
   let options;
   try {
     options = readOptions(argv, env);
@@ -113,11 +129,18 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
       error instanceof RangeError ? m.badTimeout
       : error instanceof OptionError ? optionMessage(m, error.option)
       : String((error as Error).message);
+    if (argv.includes('--json')) streams.out(JSON.stringify(event('error', { code: 'usage', message: text })));
     io.err(text);
     io.err(m.usage);
     return EXIT.usage;
   }
   const m = cliMessages(options.locale);
+  // With --json, standard output carries only JSON lines; the readable
+  // messages move to standard error, so both can be used at once.
+  const emit = (type: string, fields: Record<string, unknown>): void => {
+    if (options.json) streams.out(JSON.stringify(event(type, fields)));
+  };
+  if (options.json) io = { out: streams.err, err: streams.err };
   if (options.help) {
     io.out(m.usage);
     return EXIT.ok;
@@ -132,14 +155,17 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
       const result = await rebuildIndex(folder);
       for (const name of result.incomplete) io.err(m.incompleteFolder(name));
       io.out(m.indexRebuilt(result.entries, folder));
+      emit('index', { folder, entries: result.entries, incomplete: result.incomplete });
       return result.incomplete.length > 0 ? EXIT.someFailed : EXIT.ok;
     } catch (error) {
       io.err(m.cannotRead(folder, reason(error, '')));
+      emit('error', { code: 'usage', message: m.cannotRead(folder, reason(error, '')) });
       return EXIT.usage;
     }
   }
   if (options.input === undefined) {
     io.err(m.noInput);
+    emit('error', { code: 'usage', message: m.noInput });
     return EXIT.usage;
   }
 
@@ -148,12 +174,14 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     text = await readInput(options.input);
   } catch (error) {
     io.err(m.cannotRead(options.input, reason(error, '')));
+    emit('error', { code: 'usage', message: m.cannotRead(options.input, reason(error, '')) });
     return EXIT.usage;
   }
   const list = parseLinkList(text);
   for (const s of list.skipped) io.err(m.skippedLine(s.line, s.text));
   if (list.urls.length === 0) {
     io.err(m.noUrls);
+    emit('error', { code: 'usage', message: m.noUrls });
     return EXIT.usage;
   }
 
@@ -162,6 +190,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     await mkdir(folder, { recursive: true });
   } catch (error) {
     io.err(m.cannotCreateFolder(folder, reason(error, '')));
+    emit('error', { code: 'usage', message: m.cannotCreateFolder(folder, reason(error, '')) });
     return EXIT.usage;
   }
 
@@ -218,9 +247,21 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     browser = await launchChrome(options.chromePath);
   } catch (error) {
     io.err(m.chromeMissing(reason(error, '')));
+    emit('error', { code: 'usage', message: m.chromeMissing(reason(error, '')) });
     return EXIT.usage;
   }
 
+  emit('start', {
+    tool: TOOL_NAME,
+    version: TOOL_VERSION,
+    urls: list.urls.length,
+    outDir: folder,
+    clock,
+    adBlocking: filters !== undefined ? 'filter-lists' : unavailable !== undefined ? 'unavailable' : 'off',
+    pdfaCheck: options.pdfaCheck === 'off' ? 'off' : validator.kind === 'none' ? 'none' : validator.label,
+    timestamp: options.timestamp,
+    tlp: options.tlp,
+  });
   const timeoutMs = options.timeoutSeconds * 1000;
   const timedOut = m.timedOut(options.timeoutSeconds);
   const failures: Array<{ url: string; reason: string }> = [];
@@ -310,6 +351,20 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
         });
         saved += 1;
         io.out(m.saved(`${bundle.id}/${bundle.pdfName}`));
+        emit('saved', {
+          url,
+          finalUrl: capture.finalUrl,
+          title: capture.title,
+          id: bundle.id,
+          folder: bundle.folder,
+          retrievedAt: bundle.record.retrieval.retrievedAt,
+          files: bundle.files.map((f) => ({ path: f.path, role: f.role, sha256: f.sha256, sizeBytes: f.sizeBytes, ...(f.pdfa === undefined ? {} : { pdfa: f.pdfa }) })),
+          ...(bundle.timestampedAt === undefined ? {} : { timestampedAt: formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt)) }),
+          ...(stampProblem === undefined ? {} : { timestampProblem: stampProblem }),
+          identifiers: countIds(capture),
+          notes: capture.notes.map((n) => n.kind),
+          ...(filters === undefined ? {} : { blockedRequests: result.blockedRequests }),
+        });
         if (main.status.validated) {
           io.out(main.status.result === 'pass' ? m.checkResult(main.status.target, copyStatus) : m.checkFailed);
         }
@@ -328,6 +383,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
         const why = reason(error, timedOut);
         failures.push({ url, reason: why });
         io.out(m.failed(why));
+        emit('failed', { url, reason: why });
       }
     }
   } finally {
@@ -336,6 +392,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
 
   io.out('');
   io.out(m.summary(saved, failures.length, folder));
+  emit('summary', { saved, failed: failures.length, outDir: folder });
   if (failures.length > 0) {
     io.out(m.failedHeading);
     for (const f of failures) io.out(`  - ${f.url}\n    ${f.reason}`);
