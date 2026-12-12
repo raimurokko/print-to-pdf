@@ -69,7 +69,7 @@ Danach gibt es den Ordner `packages/extension-chrome/dist`. Diesen Ordner lädt 
 1. In Chrome die Adresse **`chrome://extensions`** öffnen.
 2. Oben rechts den Schalter **Entwicklermodus** einschalten.
 3. Oben links auf **Entpackte Erweiterung laden** klicken.
-4. Den Ordner **`packages/extension-chrome/dist`** auswählen und bestätigen.
+4. Den Ordner **`packages/extension-chrome/dist`** auswählen und bestätigen. Wichtig: wirklich den Unterordner **`dist`** wählen, nicht `extension-chrome` selbst – sonst meldet Chrome „Manifest-Datei fehlt oder ist nicht lesbar“.
 5. Die Erweiterung **Beleg-PDF** erscheint in der Liste.
 6. Zum Anheften: in der Symbolleiste auf das **Puzzle-Symbol** klicken und bei „Beleg-PDF“ auf die **Stecknadel**. Jetzt ist das Symbol (Dokument mit grünem Haken) immer sichtbar.
 
@@ -444,6 +444,7 @@ Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); eine
 | Erweiterung: rotes **!** mit „Kein Zugriff auf diese Seite“ | Ein anderes Werkzeug greift gerade auf den Tab zu (Entwicklertools, eine andere Erweiterung). Schließen und erneut klicken; notfalls den Tab neu laden. |
 | Erweiterung: „Diese Seite kann nicht gespeichert werden“ | Nur Seiten mit `http` oder `https` gehen – nicht `chrome://…`, neue Tabs oder lokale Dateien. |
 | Erweiterung: Klick ohne Wirkung | Unter `chrome://extensions` prüfen, ob „Beleg-PDF“ eingeschaltet ist; ggf. Neu laden. |
+| Erweiterung laden: „Manifest-Datei fehlt oder ist nicht lesbar“ | Es wurde der falsche Ordner gewählt. Den Unterordner **`packages/extension-chrome/dist`** auswählen. Fehlt `dist`, zuerst im Projektordner `npm install` und `npm run build` ausführen. |
 | Kommandozeile: „Chrome konnte nicht gestartet werden“ | Ist Google Chrome installiert? Sonst den Pfad mit `--chrome` angeben. |
 | Kommandozeile: „Zeit: keine Zeitquelle erreicht“ | Eine Firewall sperrt wahrscheinlich TCP-Port 4460 und UDP-Port 123. Der Beleg wird trotzdem gespeichert, mit der Uhr des Rechners. Mit `--time-server` einen anderen Server versuchen oder die Ports freigeben lassen. |
 | Kommandozeile: „kein Zeitstempel erhalten“ | Die Zeitstempelstelle war nicht erreichbar. Der Beleg ist trotzdem vollständig; nur `manifest.json.tsr` fehlt. |

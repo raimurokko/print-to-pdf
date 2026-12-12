@@ -69,7 +69,7 @@ This creates the folder `packages/extension-chrome/dist`. Chrome loads this fold
 1. Open the address **`chrome://extensions`** in Chrome.
 2. Turn on **Developer mode** (switch in the top right corner).
 3. Click **Load unpacked** (top left).
-4. Select the folder **`packages/extension-chrome/dist`** and confirm.
+4. Select the folder **`packages/extension-chrome/dist`** and confirm. Important: really choose the **`dist`** subfolder, not `extension-chrome` itself – otherwise Chrome reports "Manifest file is missing or unreadable".
 5. The extension **Evidence PDF** appears in the list.
 6. To pin it: click the **puzzle icon** in the toolbar and the **pin** next to "Evidence PDF". The icon (a document with a green tick) is now always visible.
 
@@ -442,6 +442,7 @@ The **extension** uses the computer clock (`clock.method` = `system`); it gets a
 | Extension: red **!** with "No access to this page" | Another tool is using the tab (developer tools, another extension). Close it and click again; reload the tab if needed. |
 | Extension: "This page cannot be saved" | Only pages with `http` or `https` work – not `chrome://…`, new tabs or local files. |
 | Extension: clicking does nothing | Check at `chrome://extensions` that "Evidence PDF" is turned on; reload it if needed. |
+| Loading the extension: "Manifest file is missing or unreadable" | The wrong folder was chosen. Select the subfolder **`packages/extension-chrome/dist`**. If `dist` is missing, first run `npm install` and `npm run build` in the project folder. |
 | Command line: "Could not start Chrome" | Is Google Chrome installed? Otherwise give the path with `--chrome`. |
 | Command line: "Time: no time source reached" | A firewall probably blocks TCP port 4460 and UDP port 123. The capture is still saved, with the computer clock. Try another server with `--time-server`, or ask for the ports to be opened. |
 | Command line: "no time-stamp received" | The time-stamp authority could not be reached. The capture is still complete; only `manifest.json.tsr` is missing. |
