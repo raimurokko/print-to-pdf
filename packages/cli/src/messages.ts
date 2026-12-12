@@ -49,6 +49,7 @@ export interface CliMessages {
   readonly stampOff: string;
   readonly stampGap: (minutes: number) => string;
   readonly pageChanged: string;
+  readonly chromeSandbox: string;
   readonly articleOff: string;
   readonly articleUnavailable: (reason: string) => string;
   readonly articleSaved: (identifiers: number) => string;
@@ -187,6 +188,9 @@ const de: CliMessages = {
   stampOk: (authority, time) => `      Zeitstempel: ${authority}, ${time}`,
   stampFailed: (reasons) => `      Achtung: kein Zeitstempel erhalten (${reasons}). Der Beleg ist trotzdem gespeichert.`,
   stampOff: 'Zeitstempel: aus',
+  chromeSandbox:
+    'Chrome/Chromium konnte seine Sandbox nicht starten. Das passiert oft in Docker-Containern, weil deren Schutzprofil die nötigen ' +
+    'Linux-Funktionen sperrt. Lösung: Container mit einem passenden seccomp-Profil starten (siehe Anleitung). Die Sandbox wird nicht abgeschaltet.',
   pageChanged: 'Die Seite hat während des Speicherns ihre Adresse gewechselt. Nicht gespeichert, damit Adresse und Inhalt sicher zusammenpassen.',
   stampGap: (n) => `      Achtung: Zeitstempel und Abrufzeit liegen ${n} Minuten auseinander. Eine Uhr stimmt nicht – bitte prüfen.`,
   articleOff: 'Textfassung: aus',
@@ -294,6 +298,9 @@ const en: CliMessages = {
   stampOk: (authority, time) => `      Time-stamp: ${authority}, ${time}`,
   stampFailed: (reasons) => `      Warning: no time-stamp received (${reasons}). The capture is saved anyway.`,
   stampOff: 'Time-stamp: off',
+  chromeSandbox:
+    'Chrome/Chromium could not start its sandbox. This often happens in Docker containers, because their security profile blocks ' +
+    'the Linux features it needs. Fix: start the container with a suitable seccomp profile (see the guide). The sandbox is not switched off.',
   pageChanged: 'The page changed its address while it was being saved. Not saved, so that address and content are sure to match.',
   stampGap: (n) => `      Warning: time-stamp and retrieval time are ${n} minutes apart. One of the clocks is wrong – please check.`,
   articleOff: 'Text version: off',

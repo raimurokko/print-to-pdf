@@ -110,6 +110,11 @@ export interface EvidenceInput {
    * (signed in, with personal data) was saved after the double opt-in.
    */
   readonly privateViewCapture?: boolean;
+  /**
+   * Extension only: true if the page was loaded again so that a web archive
+   * (WACZ) could record it; the saved files show that second load.
+   */
+  readonly reloadedForArchive?: boolean;
 }
 
 /** Facts the page states about itself, plus identifiers and a note. */
@@ -147,6 +152,7 @@ export interface EvidenceRecord {
   };
   readonly adBlocking?: AdBlocking;
   readonly privateViewCapture?: boolean;
+  readonly reloadedForArchive?: boolean;
 }
 
 /** Values for the PDF document information dictionary. */
@@ -274,6 +280,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
     tool: Object.freeze({ name: TOOL_NAME, version: TOOL_VERSION, source: input.source }),
     ...(input.adBlocking === undefined ? {} : { adBlocking: freezeAdBlocking(input.adBlocking) }),
     ...(input.privateViewCapture === true ? { privateViewCapture: true } : {}),
+    ...(input.reloadedForArchive === true ? { reloadedForArchive: true } : {}),
   };
   return Object.freeze(record);
 }

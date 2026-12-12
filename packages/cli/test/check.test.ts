@@ -101,7 +101,7 @@ describe('openCapture on ZIPs', () => {
     const dir = await mkdtemp(join(tmpdir(), 'ptp-zipx-'));
     const id = '2026-12-12_103015_a__ptp';
     const path = join(dir, `${id}.zip`);
-    await writeFile(path, buildZip([
+    await writeFile(path, await buildZip([
       { name: `${id}/manifest.json`, data: new TextEncoder().encode('{}'), deflate: true },
       { name: 'other/evil.pdf', data: Uint8Array.of(1), deflate: false },
       { name: `${id}/deeper/x`, data: Uint8Array.of(1), deflate: false },

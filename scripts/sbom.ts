@@ -15,6 +15,7 @@
  */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,7 +96,17 @@ function collect(tree: LsNode): { products: Map<string, string>; components: Map
     const key = purl(name, version);
     let component = components.get(key);
     if (component === undefined) {
-      component = { name, version, license: licenceOf(node.license), homepage: node.homepage ?? `https://www.npmjs.com/package/${name}`, usedBy: new Set(), dependsOn: new Set() };
+      // Licence and website come from the installed package.json itself:
+      // "npm ls" does not always fill these fields, which made the output
+      // differ between runs.
+      let own: { license?: unknown; homepage?: unknown } = {};
+      try {
+        own = node.path === undefined ? {} : (JSON.parse(readFileSync(join(node.path, 'package.json'), 'utf8')) as typeof own);
+      } catch {
+        own = {};
+      }
+      const homepage = typeof own.homepage === 'string' && /^https:\/\//u.test(own.homepage) ? own.homepage : `https://www.npmjs.com/package/${name}`;
+      component = { name, version, license: licenceOf(own.license ?? node.license), homepage, usedBy: new Set(), dependsOn: new Set() };
       components.set(key, component);
     }
     component.usedBy.add(product);

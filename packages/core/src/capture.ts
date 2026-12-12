@@ -274,6 +274,7 @@ export function evidenceForCapture(
     /** How the retrieval time was obtained (default: computer clock). */
     readonly clock?: ClockInfo;
     readonly privateViewCapture?: boolean;
+    readonly reloadedForArchive?: boolean;
   },
 ): EvidenceRecord {
   return buildEvidenceRecord({

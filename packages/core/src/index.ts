@@ -39,3 +39,8 @@ export {
 } from './extract.ts';
 export { defang, findIdentifiers, type Identifiers } from './identifiers.ts';
 export { captureFullScreenshot, captureMhtml, MAX_MHTML_BYTES, MAX_SCREENSHOT_HEIGHT } from './archive.ts';
+export { buildZip, compress, concatBytes, crc32, safeEntryName, type ZipEntry } from './zipwrite.ts';
+export {
+  buildWacz, buildWarc, headerPairs, NetworkRecorder, surt, utf8Headers, withoutCredentials,
+  type EventSession, type Exchange, type WarcResult,
+} from './webarchive.ts';

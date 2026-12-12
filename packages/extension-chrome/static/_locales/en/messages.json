@@ -97,7 +97,7 @@
     "message": "ON"
   },
   "actionTitleFull": {
-    "message": "Save page as evidence PDF ($TLP$)\nWARNING: full capture is ON – MHTML and screenshot contain what you see.",
+    "message": "Save page as evidence PDF ($TLP$)\nWARNING: full capture is ON – MHTML, screenshot and web archive contain what you see.",
     "placeholders": {
       "tlp": {
         "content": "$1"
@@ -105,13 +105,13 @@
     }
   },
   "optionsFullHeading": {
-    "message": "Full capture: MHTML and screenshot"
+    "message": "Full capture: MHTML, screenshot and web archive"
   },
   "optionsFullSwitch": {
-    "message": "Also save MHTML and a screenshot of the whole page"
+    "message": "Also save MHTML and a screenshot of the whole page, and offer the web archive (WACZ)"
   },
   "optionsFullHint": {
-    "message": "Default: off. A web archive (WACZ) is only available on the command line, because the page would have to be loaded again for it."
+    "message": "Default: off."
   },
   "optionsFullBanner": {
     "message": "Full capture is ON. Every capture contains the page as you see it – including your name, account and subscription details."
@@ -120,7 +120,7 @@
     "message": "Warning: personal data in captures"
   },
   "optionsFullDialogText": {
-    "message": "The MHTML file and the screenshot show the page exactly as it appears in your browser. If you are signed in, they contain, for example, your name, your email address, account or subscription details and personal recommendations. The MHTML file may also contain data that is not visible. Anyone who receives the capture sees all of this."
+    "message": "The MHTML file, the screenshot and the web archive show the page exactly as it appears in your browser. If you are signed in, they contain, for example, your name, your email address, account or subscription details and personal recommendations. The MHTML file and the web archive may also contain data that is not visible. Anyone who receives the capture sees all of this. Sign-in cookies and credentials are not put into the web archive."
   },
   "optionsFullDialogText2": {
     "message": "The setting stays on until you switch it off here. While it is on, the extension icon shows \"ON\"."
@@ -145,5 +145,43 @@
   },
   "errorFolderTaken": {
     "message": "The capture folder is already in use. Please save again in a second."
+  },
+  "menuArchive": {
+    "message": "Reload page and save with web archive (WACZ)"
+  },
+  "errorArchiveNeedsFull": {
+    "message": "The web archive is only available while full capture is on (options)."
+  },
+  "errorReloadTimeout": {
+    "message": "The page did not finish loading in time after the reload."
+  },
+  "optionsFullArchiveHint": {
+    "message": "While full capture is on, right-clicking the icon also offers \"Reload page and save with web archive (WACZ)\". The page is loaded again; sign-in cookies and credentials are not put into the archive."
+  },
+  "optionsStampHeading": {
+    "message": "Time-stamp (RFC 3161)"
+  },
+  "optionsStampSwitch": {
+    "message": "Get a time-stamp for every capture"
+  },
+  "optionsStampHint": {
+    "message": "Default: off. Only the checksum of manifest.json is sent, never page content – to DigiCert, or Sectigo if DigiCert cannot be reached. When you switch this on, Chrome asks whether the extension may reach these two addresses. \"print-to-pdf validate\" checks the certificates fully later."
+  },
+  "optionsStampOn": {
+    "message": "Time-stamp switched on."
+  },
+  "optionsStampOff": {
+    "message": "Time-stamp switched off."
+  },
+  "optionsStampDenied": {
+    "message": "Not switched on: Chrome did not allow access to the time-stamp authorities."
+  },
+  "errorTimestamp": {
+    "message": "Capture saved, but no time-stamp received ($REASON$).",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
   }
 }

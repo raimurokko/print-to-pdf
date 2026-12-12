@@ -97,7 +97,7 @@
     "message": "AN"
   },
   "actionTitleFull": {
-    "message": "Seite als Beleg-PDF speichern ($TLP$)\nACHTUNG: Vollaufnahme ist AN – MHTML und Bildschirmfoto enthalten, was Sie sehen.",
+    "message": "Seite als Beleg-PDF speichern ($TLP$)\nACHTUNG: Vollaufnahme ist AN – MHTML, Bildschirmfoto und Web-Archiv enthalten, was Sie sehen.",
     "placeholders": {
       "tlp": {
         "content": "$1"
@@ -105,13 +105,13 @@
     }
   },
   "optionsFullHeading": {
-    "message": "Vollaufnahme: MHTML und Bildschirmfoto"
+    "message": "Vollaufnahme: MHTML, Bildschirmfoto und Web-Archiv"
   },
   "optionsFullSwitch": {
-    "message": "Zusätzlich MHTML und ein Bildschirmfoto der ganzen Seite speichern"
+    "message": "Zusätzlich MHTML und ein Bildschirmfoto der ganzen Seite speichern und das Web-Archiv (WACZ) anbieten"
   },
   "optionsFullHint": {
-    "message": "Standard: aus. Ein Web-Archiv (WACZ) gibt es nur in der Kommandozeile, weil die Seite dafür neu geladen werden müsste."
+    "message": "Standard: aus."
   },
   "optionsFullBanner": {
     "message": "Vollaufnahme ist AN. Jeder Beleg enthält die Seite so, wie Sie sie sehen – auch mit Ihrem Namen, Konto- und Abo-Angaben."
@@ -120,7 +120,7 @@
     "message": "Achtung: persönliche Daten im Beleg"
   },
   "optionsFullDialogText": {
-    "message": "MHTML-Datei und Bildschirmfoto zeigen die Seite genau so, wie sie in Ihrem Browser erscheint. Wenn Sie angemeldet sind, stehen darin zum Beispiel Ihr Name, Ihre E-Mail-Adresse, Konto- oder Abo-Angaben und persönliche Empfehlungen. Die MHTML-Datei kann auch Daten enthalten, die nicht sichtbar sind. Wer den Beleg bekommt, sieht all das."
+    "message": "MHTML-Datei, Bildschirmfoto und Web-Archiv zeigen die Seite genau so, wie sie in Ihrem Browser erscheint. Wenn Sie angemeldet sind, stehen darin zum Beispiel Ihr Name, Ihre E-Mail-Adresse, Konto- oder Abo-Angaben und persönliche Empfehlungen. MHTML-Datei und Web-Archiv können auch Daten enthalten, die nicht sichtbar sind. Wer den Beleg bekommt, sieht all das. Anmelde-Cookies und Zugangsdaten werden nicht ins Web-Archiv übernommen."
   },
   "optionsFullDialogText2": {
     "message": "Die Einstellung bleibt an, bis Sie sie hier ausschalten. Solange sie an ist, zeigt das Symbol der Erweiterung „AN“."
@@ -145,5 +145,43 @@
   },
   "errorFolderTaken": {
     "message": "Der Beleg-Ordner ist schon belegt. Bitte in einer Sekunde noch einmal speichern."
+  },
+  "menuArchive": {
+    "message": "Seite neu laden und mit Web-Archiv (WACZ) speichern"
+  },
+  "errorArchiveNeedsFull": {
+    "message": "Das Web-Archiv gibt es nur bei eingeschalteter Vollaufnahme (Optionen)."
+  },
+  "errorReloadTimeout": {
+    "message": "Die Seite hat nach dem Neuladen nicht rechtzeitig fertig geladen."
+  },
+  "optionsFullArchiveHint": {
+    "message": "Solange die Vollaufnahme an ist, gibt es beim Rechtsklick auf das Symbol zusätzlich „Seite neu laden und mit Web-Archiv (WACZ) speichern“. Dabei wird die Seite neu geladen; Anmelde-Cookies und Zugangsdaten werden nicht ins Archiv übernommen."
+  },
+  "optionsStampHeading": {
+    "message": "Zeitstempel (RFC 3161)"
+  },
+  "optionsStampSwitch": {
+    "message": "Für jeden Beleg einen Zeitstempel holen"
+  },
+  "optionsStampHint": {
+    "message": "Standard: aus. Gesendet wird nur die Prüfsumme von manifest.json, nie der Inhalt der Seite – an DigiCert, falls nicht erreichbar an Sectigo. Chrome fragt beim Einschalten, ob die Erweiterung diese zwei Adressen erreichen darf. Die volle Prüfung der Zertifikate macht später „print-to-pdf validate“."
+  },
+  "optionsStampOn": {
+    "message": "Zeitstempel eingeschaltet."
+  },
+  "optionsStampOff": {
+    "message": "Zeitstempel ausgeschaltet."
+  },
+  "optionsStampDenied": {
+    "message": "Nicht eingeschaltet: Chrome hat den Zugriff auf die Zeitstempelstellen nicht erlaubt."
+  },
+  "errorTimestamp": {
+    "message": "Beleg gespeichert, aber kein Zeitstempel erhalten ($REASON$).",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
   }
 }

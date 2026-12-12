@@ -48,6 +48,8 @@ Das ist nur einmal nötig – und erneut, wenn Sie eine neue Version des Projekt
 
 Das Werkzeug läuft auf **macOS, Windows, Linux und BSD**. Unterschiede gibt es nur bei Pfaden: Zwischenspeicher für Werbefilter unter macOS `~/Library/Caches/print-to-pdf`, unter Windows `%LOCALAPPDATA%\print-to-pdf\Cache`, sonst `~/.cache/print-to-pdf`. Für die PDF/A-Prüfung unter Windows bitte Docker oder Podman nutzen (ein lokal installiertes veraPDF wird dort nicht aufgerufen).
 
+**In einem Docker-Container (Linux):** Chromium braucht für seine Sandbox Linux-Funktionen (User-Namespaces), die Dockers Standard-Schutzprofil sperrt. Dann meldet das Werkzeug „Chrome/Chromium konnte seine Sandbox nicht starten“. Abhilfe: den Container mit einem seccomp-Profil starten, das diese Funktionen erlaubt – zum Testen zum Beispiel `docker run --security-opt seccomp=unconfined …` (lockert den Schutz des Containers, die Sandbox von Chromium bleibt an). print-to-pdf schaltet die Sandbox **nie** ab (`--no-sandbox` gibt es bewusst nicht). Getestet mit dem offiziellen Image `node:26-bookworm` und Chromium aus Debian, Aufruf mit `--chrome /usr/bin/chromium`.
+
 ---
 
 ## 2. Chrome-Erweiterung
@@ -97,7 +99,7 @@ Chrome erlaubt nur Ordner **innerhalb** des Download-Ordners. Feld leer lassen =
 
 Das TLP-Kennzeichen gilt für alle **neuen** Belege, bis Sie es ändern. Welches gerade eingestellt ist, sehen Sie, wenn Sie mit der Maus auf das Symbol zeigen.
 
-### 2.5 Vollaufnahme: MHTML und Bildschirmfoto (optional, standardmäßig aus)
+### 2.5 Vollaufnahme: MHTML, Bildschirmfoto und Web-Archiv (optional, standardmäßig aus)
 
 Auf Wunsch speichert die Erweiterung zusätzlich die Seite als **MHTML-Datei** (die Seite mit Bildern und Gestaltung in einer Datei) und ein **Bildschirmfoto der ganzen Seite**. Beides zeigt die Seite **so, wie Sie sie sehen** – sind Sie angemeldet, also auch mit Ihrem Namen, Ihrer E-Mail-Adresse, Konto- oder Abo-Angaben. Deshalb ist die Vollaufnahme ausgeschaltet und lässt sich nur mit doppelter Bestätigung einschalten:
 
@@ -108,9 +110,22 @@ Auf Wunsch speichert die Erweiterung zusätzlich die Seite als **MHTML-Datei** (
 
 Solange die Vollaufnahme an ist, sehen Sie das **immer**: Das Symbol der Erweiterung trägt ein orangefarbenes **AN**, der Tooltip warnt, und oben auf der Optionsseite steht ein Hinweis. In der JSON-Datei und in `manifest.json` steht dann `"privateViewCapture": true`. Ausschalten: Häkchen entfernen – das wirkt sofort.
 
-Ein **Web-Archiv (WACZ)** gibt es nur in der Kommandozeile: Dafür müsste die Seite neu geladen werden, und das würde verändern, was Sie gerade sehen.
+**Web-Archiv (WACZ):** Solange die Vollaufnahme an ist, gibt es beim **Rechtsklick auf das Symbol** den Eintrag **„Seite neu laden und mit Web-Archiv (WACZ) speichern“**. Die Erweiterung lädt die Seite dann neu und schneidet dabei alles mit, was die Server liefern. Gut zu wissen:
 
-### 2.6 Aktualisieren und entfernen
+- Die Seite wird **neu geladen**. Ungespeicherte Eingaben auf der Seite gehen verloren; der Beleg zeigt den Stand nach dem Neuladen. Im Beleg steht dann `"reloadedForArchive": true`.
+- **Anmelde-Cookies und Zugangsdaten** (Cookie, Authorization, Set-Cookie) werden **nicht** ins Archiv übernommen – sonst könnte sich jemand mit dem Archiv als Sie anmelden. Seiteninhalte, die Sie angemeldet sehen, sind aber enthalten.
+- Ein normaler Klick auf das Symbol speichert weiter ohne Neuladen und ohne Web-Archiv.
+
+### 2.6 Zeitstempel (optional, standardmäßig aus)
+
+Auch die Erweiterung kann für jeden Beleg einen **Zeitstempel** holen (wie die Kommandozeile, siehe Abschnitt 4):
+
+1. In den **Optionen** bei „Zeitstempel (RFC 3161)“ das Häkchen setzen.
+2. Chrome fragt, ob die Erweiterung `timestamp.digicert.com` und `timestamp.sectigo.com` erreichen darf – mit **Zulassen** bestätigen.
+
+Gesendet wird nur die Prüfsumme von `manifest.json`, nie der Inhalt der Seite. Die Antwort liegt als `manifest.json.tsr` im Beleg-Ordner. Die Erweiterung prüft, dass der Zeitstempel zu dieser Datei gehört; die volle Prüfung der Zertifikate machen `print-to-pdf validate` oder `openssl ts -verify` (Abschnitt 4). Ausschalten: Häkchen entfernen – die Erweiterung gibt den Zugriff dann wieder ab.
+
+### 2.7 Aktualisieren und entfernen
 
 - **Neue Version:** im Projektordner `npm install` und `npm run build`, dann unter `chrome://extensions` bei „Beleg-PDF“ auf den **Kreispfeil** (Neu laden) klicken.
 - **Entfernen:** unter `chrome://extensions` bei „Beleg-PDF“ auf **Entfernen** klicken.
@@ -209,7 +224,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.2.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.3.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -267,11 +282,11 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 | `….md` | **Textfassung** des Artikels in Markdown, mit Kopfdaten (Adresse, Zeiten, TLP). Nur vorhanden, wenn ein Artikel erkannt wurde |
 | `….mhtml` | die Seite in **Bildschirmansicht** mit Bildern und Gestaltung in einer Datei; öffnet sich in Chrome und Edge |
 | `….png` | **Bildschirmfoto** der ganzen Seite (sehr lange Seiten werden nach 20 000 Pixeln abgeschnitten) |
-| `….wacz` | **Web-Archiv**: alles, was beim Laden geliefert wurde (Seite, Skripte, Bilder), zum späteren Abspielen (nur Kommandozeile) |
+| `….wacz` | **Web-Archiv**: alles, was beim Laden geliefert wurde (Seite, Skripte, Bilder), zum späteren Abspielen (Erweiterung: nur „neu laden und mitschneiden“) |
 | `….json` | Beleg-Daten für die maschinelle Auswertung |
 | `….pdfa3.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei und der Textfassung als Anhang |
 | `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
-| `manifest.json.tsr` | **Zeitstempel** einer unabhängigen Stelle über `manifest.json` (nur Kommandozeile, siehe unten) |
+| `manifest.json.tsr` | **Zeitstempel** einer unabhängigen Stelle über `manifest.json` (Erweiterung: wenn eingeschaltet, siehe 2.6) |
 
 Speichern Sie dieselbe Seite in derselben Sekunde zweimal, bekommt der zweite Ordner „ (1)“ vor `__ptp`. **Es wird nie etwas überschrieben.**
 
@@ -322,7 +337,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.2.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.3.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -403,7 +418,7 @@ openssl ts -verify -data manifest.json -in manifest.json.tsr -CAfile /etc/ssl/ce
 
 Die Ausgabe `Verification: OK` bestätigt Zeitstempel und Datei. Auf Linux heißt die Datei mit den Wurzelzertifikaten meist `/etc/ssl/certs/ca-certificates.crt`. Die Zeit des Stempels zeigt `openssl ts -reply -in manifest.json.tsr -text`. Hinweis: Zeitstempel von Sectigo meldet OpenSSL derzeit wegen einer Eigenheit der Zertifikatsliste als fehlgeschlagen, obwohl sie gültig sind. Darum ist DigiCert die erste Wahl.
 
-Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`) und holt noch keinen Zeitstempel.
+Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); einen Zeitstempel holt sie, wenn er eingeschaltet ist (Abschnitt 2.6).
 
 ---
 

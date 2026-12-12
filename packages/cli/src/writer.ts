@@ -236,7 +236,7 @@ export async function packBundle(saved: SavedBundle): Promise<string> {
   const names = [...saved.files.map((file) => file.path), MANIFEST_NAME, ...(saved.timestampedAt === undefined ? [] : [TIMESTAMP_NAME])];
   const contents = new Map<string, Uint8Array>();
   for (const name of names) contents.set(name, new Uint8Array(await readFile(join(saved.folder, name))));
-  const zip = buildZip(
+  const zip = await buildZip(
     names.map((name) => ({ name: `${saved.id}/${name}`, data: contents.get(name) as Uint8Array, deflate: /\.(json|md|mhtml|tsr)$/u.test(name) })),
     saved.record.retrieval.retrievedAt === '' ? new Date() : new Date(saved.record.retrieval.retrievedAt),
   );

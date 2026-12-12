@@ -7,7 +7,8 @@
  *   are set with textContent, never as HTML.
  */
 import { TLP_LABELS } from '@print-to-pdf/core';
-import { loadFullCapture, loadSubfolder, loadTlp, saveFullCapture, saveSubfolder, saveTlp } from './settings.ts';
+import { loadFullCapture, loadSubfolder, loadTimestamp, loadTlp, saveFullCapture, saveSubfolder, saveTimestamp, saveTlp } from './settings.ts';
+import { AUTHORITY_ORIGINS } from './timestamp.ts';
 
 /** Message key with the plain-language meaning of each label. */
 const TLP_TEXT_KEYS = {
@@ -80,6 +81,7 @@ async function initFullCapture(t: (key: string) => string): Promise<void> {
   element('full-heading').textContent = t('optionsFullHeading');
   element('full-label').textContent = t('optionsFullSwitch');
   element('full-hint').textContent = t('optionsFullHint');
+  element('full-archive-hint').textContent = t('optionsFullArchiveHint');
   element('full-banner').textContent = t('optionsFullBanner');
   element('full-dialog-title').textContent = t('optionsFullDialogTitle');
   element('full-dialog-text').textContent = t('optionsFullDialogText');
@@ -120,4 +122,37 @@ async function initFullCapture(t: (key: string) => string): Promise<void> {
   await show();
 }
 
-void init().then(() => initFullCapture((key) => chrome.i18n.getMessage(key)));
+/**
+ * What: The switch for time-stamps.
+ * Why: Time-stamps need network access to two time-stamp authorities;
+ *   Chrome asks the user for that permission when the switch is turned on.
+ * Security/quality: Without the user's "Allow" in Chrome's own prompt the
+ *   switch stays off. Switching off also gives the permission back.
+ */
+async function initTimestamp(t: (key: string) => string): Promise<void> {
+  element('stamp-heading').textContent = t('optionsStampHeading');
+  element('stamp-label').textContent = t('optionsStampSwitch');
+  element('stamp-hint').textContent = t('optionsStampHint');
+  const toggle = element<HTMLInputElement>('stamp');
+  const status = element('stamp-status');
+  toggle.checked = await loadTimestamp(AUTHORITY_ORIGINS);
+  toggle.addEventListener('change', () => {
+    if (toggle.checked) {
+      void chrome.permissions.request({ origins: AUTHORITY_ORIGINS }).then(async (granted) => {
+        await saveTimestamp(granted);
+        toggle.checked = granted;
+        status.textContent = t(granted ? 'optionsStampOn' : 'optionsStampDenied');
+      });
+    } else {
+      void saveTimestamp(false)
+        .then(() => chrome.permissions.remove({ origins: AUTHORITY_ORIGINS }))
+        .then(() => {
+          status.textContent = t('optionsStampOff');
+        });
+    }
+  });
+}
+
+void init()
+  .then(() => initFullCapture((key) => chrome.i18n.getMessage(key)))
+  .then(() => initTimestamp((key) => chrome.i18n.getMessage(key)));

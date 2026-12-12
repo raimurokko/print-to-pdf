@@ -51,9 +51,34 @@ const EXCHANGE: Exchange = {
   date: new Date('2026-12-12T10:00:00Z'),
 };
 
+describe('crc32', () => {
+  it('matches the standard check values', async () => {
+    const { crc32 } = await import('@print-to-pdf/core');
+    assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+    assert.equal(crc32(new TextEncoder().encode('hello')), 0x3610a686);
+  });
+});
+
+describe('NetworkRecorder without credentials', () => {
+  it('drops sign-in headers when asked', async () => {
+    const handlers = new Map<string, (p: unknown) => void>();
+    const session: EventSession = {
+      on: (event, handler) => handlers.set(event, handler),
+      send: async (method) => (method === 'Network.getResponseBody' ? { body: 'x', base64Encoded: false } : {}),
+    };
+    const recorder = await NetworkRecorder.start(session, { stripCredentials: true });
+    handlers.get('Network.requestWillBeSent')?.({ requestId: 'a', request: { url: 'https://example.org/', method: 'GET', headers: { Cookie: 'sid=1', Authorization: 'Bearer x', Accept: '*/*' } } });
+    handlers.get('Network.responseReceived')?.({ requestId: 'a', response: { status: 200, headers: { 'Set-Cookie': 'sid=2', 'Content-Type': 'text/html' } } });
+    handlers.get('Network.loadingFinished')?.({ requestId: 'a' });
+    const [x] = await recorder.finish();
+    assert.deepEqual(x?.requestHeaders, [['Accept', '*/*']]);
+    assert.ok(!x?.responseHeaders.some(([n]) => /cookie/iu.test(n)));
+  });
+});
+
 describe('buildZip', () => {
-  it('writes stored and deflated entries that read back with matching CRC', () => {
-    const zip = buildZip([
+  it('writes stored and deflated entries that read back with matching CRC', async () => {
+    const zip = await buildZip([
       { name: 'a/b.txt', data: new TextEncoder().encode('hello '.repeat(100)), deflate: true },
       { name: 'c.bin', data: Uint8Array.of(1, 2, 3), deflate: false },
     ], new Date('2026-12-12T10:00:00Z'));
@@ -62,26 +87,27 @@ describe('buildZip', () => {
     assert.deepEqual([...(files.get('c.bin') ?? [])], [1, 2, 3]);
   });
 
-  it('refuses unsafe names', () => {
+  it('refuses unsafe names', async () => {
     for (const name of ['../x', 'a/../b', '.', '/abs', 'a\\b', 'a//b', '', 'c:x', 'a\u0000b', ' x']) {
-      assert.throws(() => buildZip([{ name, data: new Uint8Array(0), deflate: false }], new Date()), TypeError);
+      await assert.rejects(buildZip([{ name, data: new Uint8Array(0), deflate: false }], new Date()), TypeError);
     }
   });
 });
 
 describe('readZip', () => {
-  const zip = buildZip([
+  const zipP = buildZip([
     { name: 'f__ptp/ä b.json', data: new TextEncoder().encode('{"a":1}'.repeat(50)), deflate: true },
     { name: 'f__ptp/x.pdf', data: Uint8Array.of(1, 2, 3), deflate: false },
   ], new Date('2026-12-12T10:00:00Z'));
 
-  it('reads back what buildZip wrote, including non-ASCII names', () => {
-    const files = readZipStrict(zip);
+  it('reads back what buildZip wrote, including non-ASCII names', async () => {
+    const files = readZipStrict(await zipP);
     assert.equal(new TextDecoder().decode(files.get('f__ptp/ä b.json')), '{"a":1}'.repeat(50));
     assert.deepEqual([...(files.get('f__ptp/x.pdf') ?? [])], [1, 2, 3]);
   });
 
-  it('refuses damaged data, a lying size and bad names', () => {
+  it('refuses damaged data, a lying size and bad names', async () => {
+    const zip = await zipP;
     const damaged = Uint8Array.from(zip);
     const at = Buffer.from(damaged).indexOf(Buffer.from([1, 2, 3]));
     damaged[at] = 9;
@@ -90,7 +116,7 @@ describe('readZip', () => {
     const central = lying.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
     lying.writeUInt32LE(5, central + 24);
     assert.throws(() => readZipStrict(new Uint8Array(lying)));
-    const evil = Buffer.from(buildZip([{ name: 'aa/b', data: Uint8Array.of(1), deflate: false }], new Date()));
+    const evil = Buffer.from(await buildZip([{ name: 'aa/b', data: Uint8Array.of(1), deflate: false }], new Date()));
     for (let i = evil.indexOf(Buffer.from('aa/b')); i !== -1; i = evil.indexOf(Buffer.from('aa/b'), i + 1)) evil.write('../b', i);
     assert.throws(() => readZipStrict(new Uint8Array(evil)), /Bad entry name/u);
     assert.throws(() => readZipStrict(Uint8Array.of(1, 2, 3)), /Not a ZIP/u);
@@ -115,8 +141,8 @@ describe('WARC and WACZ', () => {
     assert.equal(surt('http://example.org:8080/'), 'org,example:8080)/');
   });
 
-  it('writes consistent records and an index that points to them', () => {
-    const { warc, cdx } = buildWarc([EXCHANGE], { software: 'test 1', date: new Date('2026-12-12T10:00:00Z') });
+  it('writes consistent records and an index that points to them', async () => {
+    const { warc, cdx } = await buildWarc([EXCHANGE], { software: 'test 1', date: new Date('2026-12-12T10:00:00Z') });
     const text = gunzipSync(warc).toString('latin1');
     assert.equal((text.match(/^WARC\/1\.1\r\n/gmu) ?? []).length, 3);
     assert.match(text, /WARC-Type: warcinfo/u);
@@ -133,8 +159,8 @@ describe('WARC and WACZ', () => {
     assert.equal(fields.digest, `sha256:${createHash('sha256').update(EXCHANGE.body).digest('hex')}`);
   });
 
-  it('packs a WACZ whose datapackage lists every file with its hash', () => {
-    const files = readZip(buildWacz([EXCHANGE], { url: EXCHANGE.url, title: 'T', date: EXCHANGE.date, software: 'test 1' }));
+  it('packs a WACZ whose datapackage lists every file with its hash', async () => {
+    const files = readZip(await buildWacz([EXCHANGE], { url: EXCHANGE.url, title: 'T', date: EXCHANGE.date, software: 'test 1' }));
     assert.deepEqual([...files.keys()].sort(), ['archive/data.warc.gz', 'datapackage-digest.json', 'datapackage.json', 'indexes/index.cdx', 'pages/pages.jsonl']);
     const dp = JSON.parse(files.get('datapackage.json')?.toString() ?? '{}') as { wacz_version: string; resources: Array<{ path: string; hash: string; bytes: number }> };
     assert.equal(dp.wacz_version, '1.1.1');

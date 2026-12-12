@@ -1,7 +1,7 @@
 /**
  * What: Reads and writes the extension's settings (the download subfolder,
- *   the TLP label printed on new captures, and the opt-in for saving the
- *   screen view as MHTML and screenshot).
+ *   the TLP label printed on new captures, the opt-in for saving the screen
+ *   view as MHTML, screenshot and web archive, and the time-stamp setting).
  * Why: The options page and the service worker share one storage key and one
  *   cleaning rule.
  * Security/quality: Stored in chrome.storage.local only (never synced to an
@@ -96,4 +96,29 @@ export async function loadFullCapture(): Promise<boolean> {
 export async function saveFullCapture(enabled: boolean): Promise<void> {
   if (enabled) await chrome.storage.local.set({ [FULL_CAPTURE_KEY]: { enabled: true, confirmedAt: new Date().toISOString() } });
   else await chrome.storage.local.remove(FULL_CAPTURE_KEY);
+}
+
+/** Storage key of the time-stamp setting. */
+export const TIMESTAMP_KEY = 'timestamp';
+
+/**
+ * What: Tells whether time-stamps are switched on and allowed.
+ * Why: Both are needed: the user's choice and Chrome's host permission for
+ *   the authorities. If the permission was taken back in Chrome's own
+ *   settings, no request is tried.
+ * Security/quality: Defaults to off.
+ */
+export async function loadTimestamp(origins: string[]): Promise<boolean> {
+  const stored = await chrome.storage.local.get(TIMESTAMP_KEY);
+  if (stored[TIMESTAMP_KEY] !== true) return false;
+  return chrome.permissions.contains({ origins });
+}
+
+/**
+ * What: Stores the time-stamp setting.
+ * Why: Called by the options page after Chrome's permission answer.
+ * Security/quality: Plain boolean.
+ */
+export async function saveTimestamp(enabled: boolean): Promise<void> {
+  await chrome.storage.local.set({ [TIMESTAMP_KEY]: enabled });
 }

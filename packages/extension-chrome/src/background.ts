@@ -10,14 +10,71 @@
  *   removes Chrome's yellow "debugging" bar. No data leaves the computer.
  */
 import {
-  articleFileFor, buildManifest, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
-  MANIFEST_NAME, mediaTypeOf, pdfa3Copy, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
+  articleFileFor, buildManifest, buildWacz, NetworkRecorder, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
+  MANIFEST_NAME, mediaTypeOf, TIMESTAMP_NAME, pdfa3Copy, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
-import { downloadPath, FULL_CAPTURE_KEY, loadFullCapture, loadSubfolder, loadTlp, TLP_KEY } from './settings.ts';
+import { downloadPath, FULL_CAPTURE_KEY, loadFullCapture, loadSubfolder, loadTimestamp, loadTlp, TLP_KEY } from './settings.ts';
+import { AUTHORITY_ORIGINS, stampManifest } from './timestamp.ts';
 
 /** Page-reading script, put in by the build (see build.ts). */
 declare const __PTP_EXTRACTOR__: string;
+
+/** Longest wait for the page to load again before archiving. */
+const RELOAD_TIMEOUT_MS = 60_000;
+/** Extra time after loading, for late requests (images, fonts). */
+const SETTLE_MS = 2500;
+
+/** Per-tab protocol events (see debuggerEvents). */
+interface TabEvents {
+  readonly on: (event: string, handler: (params: any) => void) => void;
+  readonly dispose: () => void;
+}
+
+/**
+ * What: Turns the debugger's global event stream into per-tab handlers.
+ * Why: The web archive recorder listens to protocol events by name.
+ * Security/quality: Only events of the one tab being saved are passed on;
+ *   the listener is always removed afterwards.
+ */
+function debuggerEvents(tabId: number): TabEvents {
+  const handlers = new Map<string, Array<(params: any) => void>>();
+  const listener = (source: chrome.debugger.Debuggee, method: string, params?: object) => {
+    if (source.tabId !== tabId) return;
+    for (const handler of handlers.get(method) ?? []) handler(params);
+  };
+  chrome.debugger.onEvent.addListener(listener);
+  return {
+    on: (event, handler) => {
+      handlers.set(event, [...(handlers.get(event) ?? []), handler]);
+    },
+    dispose: () => chrome.debugger.onEvent.removeListener(listener),
+  };
+}
+
+/**
+ * What: Loads the page again (bypassing the cache) and waits until it has
+ *   loaded and settled.
+ * Why: A web archive must see every answer from the start; the page the
+ *   user is looking at was loaded before recording could begin.
+ * Security/quality: Time limit, so a page that never finishes loading
+ *   cannot block the extension.
+ */
+async function reloadAndWait(send: CdpSend, events: TabEvents): Promise<void> {
+  await send('Page.enable');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const loaded = new Promise<void>((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(chrome.i18n.getMessage('errorReloadTimeout'))), RELOAD_TIMEOUT_MS);
+    events.on('Page.loadEventFired', () => resolve());
+  });
+  try {
+    await send('Page.reload', { ignoreCache: true });
+    await loaded;
+  } finally {
+    clearTimeout(timer);
+  }
+  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+}
 
 /** Protocol version requested when attaching. */
 const PROTOCOL_VERSION = '1.3';
@@ -75,6 +132,17 @@ async function download(folderPath: string, name: string, role: FileRole, bytes:
 }
 
 /**
+ * What: Downloads bytes that are not one of the listed capture files (the
+ *   time-stamp answer).
+ * Why: Same rules as for the other files of the folder.
+ * Security/quality: Fails if Chrome had to rename the file.
+ */
+async function downloadRaw(folderPath: string, name: string, mediaType: string, bytes: Uint8Array): Promise<void> {
+  const downloadId = await chrome.downloads.download({ url: dataUrl(mediaType, bytes), filename: `${folderPath}/${name}`, conflictAction: 'uniquify', saveAs: false });
+  if (baseName(await waitForDownload(downloadId)) !== name) throw new Error(chrome.i18n.getMessage('errorFolderTaken'));
+}
+
+/**
  * What: Claims a fresh capture folder by saving the PDF into it.
  * Why: The extension cannot create or test folders. If Chrome has to rename
  *   the PDF, the folder is already used (same page saved twice in one
@@ -108,25 +176,36 @@ async function claimFolder(capture: Capture, subfolder: string, pdfa: PdfAStatus
  *   that are not http or https are refused by the shared capture code before
  *   anything is printed.
  */
-export async function captureTab(tabId: number): Promise<string> {
+export async function captureTab(tabId: number, options: { readonly reloadForArchive?: boolean } = {}): Promise<string> {
   const locale = localeFromTag(chrome.i18n.getUILanguage());
   const target: chrome.debugger.Debuggee = { tabId };
+  // Read once, so the whole capture follows one decision.
+  const full = await loadFullCapture();
+  // The web archive holds the user's own view; it is only offered while
+  // the full capture (double opt-in) is on.
+  if (options.reloadForArchive === true && !full) throw new Error(chrome.i18n.getMessage('errorArchiveNeedsFull'));
+  const archive = options.reloadForArchive === true;
   try {
     await chrome.debugger.attach(target, PROTOCOL_VERSION);
   } catch {
     throw new Error(chrome.i18n.getMessage('errorAttach'));
   }
-  // Read once, so the whole capture follows one decision.
-  const full = await loadFullCapture();
   let capture;
+  let exchanges: readonly Exchange[] | undefined;
+  const events = debuggerEvents(tabId);
   try {
     const send: CdpSend = (method, params) => chrome.debugger.sendCommand(target, method, params);
+    const recorder = archive ? await NetworkRecorder.start({ on: events.on, send }, { stripCredentials: true }) : undefined;
+    // Recording starts before the second load; sign-in headers are removed.
+    if (archive) await reloadAndWait(send, events);
     capture = await capturePage(send, { locale, tlp: await loadTlp(), extractor: __PTP_EXTRACTOR__, mhtml: full, screenshot: full });
+    exchanges = await recorder?.finish();
   } catch (error) {
     if (error instanceof TypeError) throw new Error(chrome.i18n.getMessage('errorNotWeb'));
     if (error instanceof Error && error.name === 'PageChangedError') throw new Error(chrome.i18n.getMessage('errorPageChanged'));
     throw error;
   } finally {
+    events.dispose();
     await chrome.debugger.detach(target).catch(() => undefined);
   }
 
@@ -141,17 +220,21 @@ export async function captureTab(tabId: number): Promise<string> {
     extra.push(md);
     recordFiles.push({ role: 'article-markdown', fileName: md.path, sha256: md.sha256, sizeBytes: md.sizeBytes, derived: true });
   }
-  for (const [role, bytes] of [['mhtml', capture.mhtml], ['screenshot', capture.screenshot]] as const) {
+  const wacz = exchanges === undefined || exchanges.length === 0
+    ? undefined
+    : await buildWacz(exchanges, { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` });
+  for (const [role, bytes] of [['mhtml', capture.mhtml], ['screenshot', capture.screenshot], ['wacz', wacz]] as const) {
     if (bytes === undefined) continue;
     const file = await download(folderPath, bundleFileName(capture.baseName, role), role, bytes);
     extra.push(file);
     recordFiles.push({ role, fileName: file.path, sha256: file.sha256, sizeBytes: file.sizeBytes });
   }
-  const privateView = capture.mhtml !== undefined || capture.screenshot !== undefined;
+  const privateView = capture.mhtml !== undefined || capture.screenshot !== undefined || wacz !== undefined;
   const record = evidenceForCapture(capture, {
     id,
     files: recordFiles,
     ...(privateView ? { privateViewCapture: true } : {}),
+    ...(archive ? { reloadedForArchive: true } : {}),
     source: 'extension',
     adBlocking: { mode: 'browser' },
   });
@@ -176,7 +259,14 @@ export async function captureTab(tabId: number): Promise<string> {
     id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, ...extra, json, copy],
     ...(privateView ? { privateViewCapture: true } : {}),
   });
-  await download(folderPath, MANIFEST_NAME, 'evidence-json', new TextEncoder().encode(manifestToJson(manifest)));
+  const manifestBytes = new TextEncoder().encode(manifestToJson(manifest));
+  await download(folderPath, MANIFEST_NAME, 'evidence-json', manifestBytes);
+  // Time-stamp over the finished manifest, only if switched on and allowed.
+  if (await loadTimestamp(AUTHORITY_ORIGINS)) {
+    const stamp = await stampManifest(manifestBytes);
+    if (stamp.response === undefined) throw new Error(chrome.i18n.getMessage('errorTimestamp', [stamp.errors.join('; ')]));
+    await downloadRaw(folderPath, TIMESTAMP_NAME, 'application/timestamp-reply', stamp.response);
+  }
   return `${id}/${pdf.path}`;
 }
 
@@ -186,13 +276,13 @@ export async function captureTab(tabId: number): Promise<string> {
  * Security/quality: Ignores clicks while the same tab is still being saved;
  *   error texts are reduced to their first line.
  */
-async function onClick(tab: chrome.tabs.Tab): Promise<void> {
+async function onClick(tab: chrome.tabs.Tab, options: { readonly reloadForArchive?: boolean } = {}): Promise<void> {
   const tabId = tab.id;
   if (tabId === undefined || busyTabs.has(tabId)) return;
   busyTabs.add(tabId);
   try {
     await showStatus(tabId, '…', '#555555', chrome.i18n.getMessage('busy'));
-    const name = await captureTab(tabId);
+    const name = await captureTab(tabId, options);
     await showStatus(tabId, 'OK', '#1a7f37', chrome.i18n.getMessage('saved', [name]));
   } catch (error) {
     const reason = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error);
@@ -214,6 +304,27 @@ chrome.action.onClicked.addListener((tab) => {
   void onClick(tab);
 });
 
+/** Id of the menu entry "reload and save with web archive". */
+const ARCHIVE_MENU_ID = 'reload-with-archive';
+
+/**
+ * What: Shows the menu entry "reload and save with web archive" on the
+ *   toolbar button's right-click menu, only while the full capture is on.
+ * Why: The web archive holds the user's own view, like MHTML and the
+ *   screenshot; it falls under the same double opt-in. Without the
+ *   opt-in the entry does not exist at all.
+ * Security/quality: The menu is rebuilt from the stored setting, so it can
+ *   never be left over after switching off.
+ */
+async function syncArchiveMenu(full: boolean): Promise<void> {
+  await chrome.contextMenus.removeAll();
+  if (full) chrome.contextMenus.create({ id: ARCHIVE_MENU_ID, title: chrome.i18n.getMessage('menuArchive'), contexts: ['action'] });
+}
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === ARCHIVE_MENU_ID && tab !== undefined) void onClick(tab, { reloadForArchive: true });
+});
+
 /**
  * What: Shows the current settings on the toolbar button: the TLP label in
  *   the tooltip and, while the full capture is on, an orange "ON" badge and
@@ -232,6 +343,7 @@ async function showIndicator(tabId?: number): Promise<void> {
   await chrome.action.setTitle({ ...scope, title: chrome.i18n.getMessage(full ? 'actionTitleFull' : 'actionTitleTlp', [tlp]) });
   await chrome.action.setBadgeBackgroundColor({ ...scope, color: FULL_CAPTURE_COLOUR });
   await chrome.action.setBadgeText({ ...scope, text: full ? chrome.i18n.getMessage('badgeOn') : '' });
+  if (tabId === undefined) await syncArchiveMenu(full);
 }
 
 chrome.runtime.onStartup.addListener(() => void showIndicator());

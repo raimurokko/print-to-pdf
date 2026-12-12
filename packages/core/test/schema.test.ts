@@ -36,6 +36,7 @@ describe('published schemas', () => {
       tlp: 'TLP:AMBER',
       rating: { sourceReliability: 'B', informationCredibility: 2, assessedBy: 'human' },
       privateViewCapture: true,
+      reloadedForArchive: true,
       page: {
         published: { value: '2026-12-11T15:11:47+01:00', origin: 'json-ld' },
         modified: { value: '2026-12-11', origin: 'meta:article:modified_time' },

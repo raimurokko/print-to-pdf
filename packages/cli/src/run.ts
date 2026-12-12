@@ -306,7 +306,11 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   try {
     browser = await launchChrome(options.chromePath);
   } catch (error) {
-    io.err(m.chromeMissing(reason(error, '')));
+    // Chromium in a container often cannot start its sandbox; say so
+    // plainly instead of showing the launcher's bare exit code. The sandbox
+    // is never switched off by this tool.
+    const sandbox = error instanceof Error && /No usable sandbox/u.test(error.message);
+    io.err(sandbox ? m.chromeSandbox : m.chromeMissing(reason(error, '')));
     emit('error', { code: 'usage', message: m.chromeMissing(reason(error, '')) });
     return EXIT.usage;
   }
@@ -370,7 +374,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
               role: 'wacz',
               // The browser stamps answers with its own wall clock; apply the
               // same correction as for the retrieval time.
-              data: buildWacz(result.exchanges.map((x) => ({ ...x, date: new Date(x.date.getTime() - clockOffsetMs) })), { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }),
+              data: await buildWacz(result.exchanges.map((x) => ({ ...x, date: new Date(x.date.getTime() - clockOffsetMs) })), { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }),
             });
           }
         }

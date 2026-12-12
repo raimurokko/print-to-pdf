@@ -48,6 +48,8 @@ You only need to do this once – and again when you get a new version of the pr
 
 The tool runs on **macOS, Windows, Linux and BSD**. Only paths differ: the ad-filter cache is in `~/Library/Caches/print-to-pdf` on macOS, `%LOCALAPPDATA%\print-to-pdf\Cache` on Windows and `~/.cache/print-to-pdf` elsewhere. For the PDF/A check on Windows please use Docker or Podman (a locally installed veraPDF is not called there).
 
+**In a Docker container (Linux):** Chromium's sandbox needs Linux features (user namespaces) that Docker's default security profile blocks. The tool then reports "Chrome/Chromium could not start its sandbox". Fix: start the container with a seccomp profile that allows these features – for a test, for example `docker run --security-opt seccomp=unconfined …` (loosens the container's protection; Chromium's sandbox stays on). print-to-pdf **never** switches the sandbox off (there is deliberately no `--no-sandbox`). Tested with the official `node:26-bookworm` image and Debian's Chromium, run with `--chrome /usr/bin/chromium`.
+
 ---
 
 ## 2. Chrome extension
@@ -95,7 +97,7 @@ Chrome only allows folders **inside** the download folder. Leave the field empty
 
 The TLP label applies to all **new** captures until you change it. To see which one is set, point the mouse at the icon.
 
-### 2.5 Full capture: MHTML and screenshot (optional, off by default)
+### 2.5 Full capture: MHTML, screenshot and web archive (optional, off by default)
 
 If you want, the extension also saves the page as an **MHTML file** (the page with images and layout in one file) and a **screenshot of the whole page**. Both show the page **as you see it** – if you are signed in, that includes your name, your email address, account or subscription details. This is why full capture is off and can only be switched on with a double confirmation:
 
@@ -106,9 +108,22 @@ Picture: [warning window (German)](images/vollaufnahme.png)
 
 While full capture is on, you **always** see it: the extension icon shows an orange **ON**, the tooltip warns you, and the options page shows a notice at the top. The JSON file and `manifest.json` then contain `"privateViewCapture": true`. To switch off, remove the tick – this works at once.
 
-A **web archive (WACZ)** is only available on the command line: it would need the page to be loaded again, which would change what you are looking at.
+**Web archive (WACZ):** While full capture is on, **right-clicking the icon** offers **"Reload page and save with web archive (WACZ)"**. The extension then loads the page again and records everything the servers deliver. Good to know:
 
-### 2.6 Update and remove
+- The page is **loaded again**. Unsaved input on the page is lost; the capture shows the state after the reload. The record then contains `"reloadedForArchive": true`.
+- **Sign-in cookies and credentials** (Cookie, Authorization, Set-Cookie) are **not** put into the archive – otherwise someone could sign in as you with it. Page content you see while signed in is included, though.
+- A normal click on the icon still saves without reloading and without a web archive.
+
+### 2.6 Time-stamp (optional, off by default)
+
+The extension can also get a **time-stamp** for every capture (like the command line, see section 4):
+
+1. In the **Options**, tick "Time-stamp (RFC 3161)".
+2. Chrome asks whether the extension may reach `timestamp.digicert.com` and `timestamp.sectigo.com` – confirm with **Allow**.
+
+Only the checksum of `manifest.json` is sent, never page content. The answer is saved as `manifest.json.tsr` in the capture folder. The extension checks that the time-stamp belongs to this file; `print-to-pdf validate` or `openssl ts -verify` (section 4) check the certificates fully. To switch off, remove the tick – the extension then gives the access back.
+
+### 2.7 Update and remove
 
 - **New version:** run `npm install` and `npm run build` in the project folder, then click the **circular arrow** (Reload) next to "Evidence PDF" at `chrome://extensions`.
 - **Remove:** click **Remove** next to "Evidence PDF" at `chrome://extensions`.
@@ -207,7 +222,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.2.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.3.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -265,11 +280,11 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 | `….md` | **Text version** of the article in Markdown, with header data (address, times, TLP). Only there if an article was found |
 | `….mhtml` | the page in **screen view** with images and layout in one file; opens in Chrome and Edge |
 | `….png` | **Screenshot** of the whole page (very long pages are cut after 20,000 pixels) |
-| `….wacz` | **Web archive**: everything delivered while loading (page, scripts, images), for replay later (command line only) |
+| `….wacz` | **Web archive**: everything delivered while loading (page, scripts, images), for replay later (extension: only "reload and record") |
 | `….json` | Evidence data for machine processing |
 | `….pdfa3.pdf` | the same print view as **PDF/A-3**, with the JSON file and the text version attached |
 | `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
-| `manifest.json.tsr` | **Time-stamp** from an independent authority over `manifest.json` (command line only, see below) |
+| `manifest.json.tsr` | **Time-stamp** from an independent authority over `manifest.json` (extension: if switched on, see 2.6) |
 
 If you save the same page twice within one second, the second folder gets " (1)" before `__ptp`. **Nothing is ever overwritten.**
 
@@ -320,7 +335,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.2.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.3.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -401,7 +416,7 @@ openssl ts -verify -data manifest.json -in manifest.json.tsr -CAfile /etc/ssl/ce
 
 The output `Verification: OK` confirms the time-stamp and the file. On Linux the file with root certificates is usually `/etc/ssl/certs/ca-certificates.crt`. `openssl ts -reply -in manifest.json.tsr -text` shows the time of the stamp. Note: OpenSSL currently reports Sectigo time-stamps as failed because of a quirk in their certificate list, even though they are valid. That is why DigiCert is the first choice.
 
-The **extension** uses the computer clock (`clock.method` = `system`) and does not get a time-stamp yet.
+The **extension** uses the computer clock (`clock.method` = `system`); it gets a time-stamp if switched on (section 2.6).
 
 ---
 

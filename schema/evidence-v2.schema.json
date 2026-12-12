@@ -141,6 +141,7 @@
     },
     "adBlocking": { "type": "object", "description": "How adverts were filtered: off, browser, unavailable or filter-lists" },
     "privateViewCapture": { "type": "boolean", "description": "Extension only: true if MHTML/screenshot/WACZ of the user's own view were saved (double opt-in)" },
+    "reloadedForArchive": { "type": "boolean", "description": "Extension only: the page was loaded again so a web archive (WACZ) could record it; all saved files show that second load" },
     "tool": {
       "type": "object",
       "required": ["name", "version", "source"],
