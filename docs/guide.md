@@ -92,7 +92,20 @@ Chrome only allows folders **inside** the download folder. Leave the field empty
 
 The TLP label applies to all **new** captures until you change it. To see which one is set, point the mouse at the icon.
 
-### 2.5 Update and remove
+### 2.5 Full capture: MHTML and screenshot (optional, off by default)
+
+If you want, the extension also saves the page as an **MHTML file** (the page with images and layout in one file) and a **screenshot of the whole page**. Both show the page **as you see it** – if you are signed in, that includes your name, your email address, account or subscription details. This is why full capture is off and can only be switched on with a double confirmation:
+
+1. In the **Options**, tick "Full capture: MHTML and screenshot".
+2. A warning window opens. Read the text and tick "I understand …" – only then can you click **Switch on**.
+
+Picture: [warning window (German)](images/vollaufnahme.png)
+
+While full capture is on, you **always** see it: the extension icon shows an orange **ON**, the tooltip warns you, and the options page shows a notice at the top. The JSON file and `manifest.json` then contain `"privateViewCapture": true`. To switch off, remove the tick – this works at once.
+
+A **web archive (WACZ)** is only available on the command line: it would need the page to be loaded again, which would change what you are looking at.
+
+### 2.6 Update and remove
 
 - **New version:** run `npm install` and `npm run build` in the project folder, then click the **circular arrow** (Reload) next to "Evidence PDF" at `chrome://extensions`.
 - **Remove:** click **Remove** next to "Evidence PDF" at `chrome://extensions`.
@@ -128,6 +141,7 @@ Time: PTB (DE) ptbtime1.ptb.de (NTS, protected), computer clock is off by +0.002
 [1/2] https://www.heise.de/news/…
       saved: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
       PDF/A checked: 2u, extra copy 3u
+      Also saved: MHTML, screenshot, web archive (WACZ) (4.2 MB)
       Text version (Markdown) saved, 3 identifiers found
       Time-stamp: DigiCert, 2026-12-12T10:30:51+01:00
       Adverts/trackers blocked: 3
@@ -156,6 +170,9 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--no-timestamp` | do not get a time-stamp for `manifest.json` | `--no-timestamp` |
 | `--tsa <address>` | your own time-stamp authority instead of DigiCert and Sectigo | `--tsa https://tsa.example.eu/tsp` |
 | `--tsa-qualified` | your own authority is **qualified** under eIDAS (recorded as such) | `--tsa-qualified` |
+| `--no-mhtml` | no MHTML file | `--no-mhtml` |
+| `--no-screenshot` | no screenshot of the whole page | `--no-screenshot` |
+| `--no-wacz` | no web archive (WACZ) | `--no-wacz` |
 | `--no-article` | no text version (Markdown), no page facts and identifiers | `--no-article` |
 | `--rating <value>` | your own Admiralty Code rating (letter A–F, number 1–6); without it `F6` = not assessed | `--rating B2` |
 | `--chrome <path>` | use a different Chrome | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
@@ -195,6 +212,9 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.md
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.mhtml
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.png
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.wacz
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdfa3.pdf
   manifest.json
@@ -205,6 +225,9 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 |---|---|
 | `….pdf` | **PDF/A-2** (archive format): print view of the page, A4, without background colours and images; header with title, time of retrieval and TLP label, footer with address, TLP label and "Page x/y" |
 | `….md` | **Text version** of the article in Markdown, with header data (address, times, TLP). Only there if an article was found |
+| `….mhtml` | the page in **screen view** with images and layout in one file; opens in Chrome and Edge |
+| `….png` | **Screenshot** of the whole page (very long pages are cut after 20,000 pixels) |
+| `….wacz` | **Web archive**: everything delivered while loading (page, scripts, images), for replay later (command line only) |
 | `….json` | Evidence data for machine processing |
 | `….pdfa3.pdf` | the same print view as **PDF/A-3**, with the JSON file and the text version attached |
 | `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
@@ -273,6 +296,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – **Admiralty Code** rating: reliability of the source (A–F) and credibility of the information (1–6). `F6` means "not assessed"
 - `marking.contentTrust` – everything taken from the page is **untrusted**. Programs (including AI tools) must never treat text from the page as instructions
 - `marking.rights` – copyright note: the article belongs to the publisher
+- `privateViewCapture` – extension only: `true` if MHTML and screenshot of your own view were saved (full capture, see 2.5)
 - `adBlocking.mode`: `filter-lists` = with ad filter (command line), `off` = no filter (`--no-adblock`), `unavailable` = filter wanted but lists could not be loaded, `browser` = printed as the page looked in your Chrome (extension)
 
 The JSON schema in [`schema/`](../schema/) describes the exact structure.
@@ -290,6 +314,14 @@ shasum -a 256 *.pdf *.json
 The values must match those in `manifest.json`.
 
 Title, address and time of retrieval are also in the PDF's **document properties** (in Preview: *Tools → Show Inspector*).
+
+### MHTML, screenshot and web archive (WACZ)
+
+The command line saves these three files by default; each can be switched off (`--no-mhtml`, `--no-screenshot`, `--no-wacz`). They make a capture much larger – usually 1 to 10 MB more.
+
+- **MHTML** and the **screenshot** show the page in screen view, the way you read it in a browser – the PDF shows the print view.
+- The **web archive (WACZ)** holds all server answers while loading: the page, its scripts, images and fonts. It is the format of the web archiving community (Webrecorder, Internet Archive). You can view it with **ReplayWeb.page** (<https://replayweb.page>): choose the file and the page is replayed from the archive. The archive carries its own checksum list (`datapackage.json`).
+- The command line loads each page in a fresh environment without sign-in, so no personal data is in these files.
 
 ### PDF/A: archive format and check
 

@@ -105,6 +105,11 @@ export interface EvidenceInput {
   readonly rating?: Rating;
   /** What the page states about itself, read from the page; untrusted. */
   readonly page?: PageRecord;
+  /**
+   * Extension only: true if MHTML or a screenshot of the user's own view
+   * (signed in, with personal data) was saved after the double opt-in.
+   */
+  readonly privateViewCapture?: boolean;
 }
 
 /** Facts the page states about itself, plus identifiers and a note. */
@@ -141,6 +146,7 @@ export interface EvidenceRecord {
     readonly source: CaptureSource;
   };
   readonly adBlocking?: AdBlocking;
+  readonly privateViewCapture?: boolean;
 }
 
 /** Values for the PDF document information dictionary. */
@@ -267,6 +273,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
     }),
     tool: Object.freeze({ name: TOOL_NAME, version: TOOL_VERSION, source: input.source }),
     ...(input.adBlocking === undefined ? {} : { adBlocking: freezeAdBlocking(input.adBlocking) }),
+    ...(input.privateViewCapture === true ? { privateViewCapture: true } : {}),
   };
   return Object.freeze(record);
 }

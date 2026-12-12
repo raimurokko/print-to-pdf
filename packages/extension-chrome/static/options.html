@@ -6,6 +6,7 @@
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
+  <p id="full-banner" class="banner" role="alert" hidden></p>
   <h1 id="title"></h1>
   <form id="form">
     <label for="folder" id="folder-label"></label>
@@ -17,6 +18,24 @@
     <button type="submit" id="save"></button>
     <p id="status" role="status" aria-live="polite"></p>
   </form>
+  <section id="full-section" aria-labelledby="full-heading">
+    <h2 id="full-heading"></h2>
+    <label class="switch"><input id="full" type="checkbox" aria-describedby="full-hint"> <span id="full-label"></span></label>
+    <p id="full-hint" class="hint"></p>
+    <p id="full-status" role="status" aria-live="polite"></p>
+  </section>
+  <dialog id="full-dialog" aria-labelledby="full-dialog-title">
+    <form method="dialog">
+      <h2 id="full-dialog-title" class="warning-title"></h2>
+      <p id="full-dialog-text"></p>
+      <p id="full-dialog-text2"></p>
+      <label class="switch"><input id="full-ack" type="checkbox"> <span id="full-ack-label"></span></label>
+      <div class="buttons">
+        <button type="button" id="full-cancel" autofocus></button>
+        <button type="button" id="full-confirm" class="danger" disabled></button>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="options.js"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
  *   are set with textContent, never as HTML.
  */
 import { TLP_LABELS } from '@print-to-pdf/core';
-import { loadSubfolder, loadTlp, saveSubfolder, saveTlp } from './settings.ts';
+import { loadFullCapture, loadSubfolder, loadTlp, saveFullCapture, saveSubfolder, saveTlp } from './settings.ts';
 
 /** Message key with the plain-language meaning of each label. */
 const TLP_TEXT_KEYS = {
@@ -66,4 +66,58 @@ async function init(): Promise<void> {
   });
 }
 
-void init();
+/**
+ * What: The switch for MHTML and screenshot, with the confirmation dialog.
+ * Why: These files contain the user's own view of the page (name, account
+ *   and subscription details). They are only switched on after a double
+ *   opt-in: the switch, then a dialog whose button works only after the
+ *   user ticks "I understand". While on, a banner stays at the top.
+ * Security/quality: Switching off needs no confirmation and takes effect at
+ *   once. The stored state is read back after every change, so the page
+ *   always shows what is really stored.
+ */
+async function initFullCapture(t: (key: string) => string): Promise<void> {
+  element('full-heading').textContent = t('optionsFullHeading');
+  element('full-label').textContent = t('optionsFullSwitch');
+  element('full-hint').textContent = t('optionsFullHint');
+  element('full-banner').textContent = t('optionsFullBanner');
+  element('full-dialog-title').textContent = t('optionsFullDialogTitle');
+  element('full-dialog-text').textContent = t('optionsFullDialogText');
+  element('full-dialog-text2').textContent = t('optionsFullDialogText2');
+  element('full-ack-label').textContent = t('optionsFullAck');
+  element('full-confirm').textContent = t('optionsFullConfirm');
+  element('full-cancel').textContent = t('optionsFullCancel');
+  const toggle = element<HTMLInputElement>('full');
+  const dialog = element<HTMLDialogElement>('full-dialog');
+  const ack = element<HTMLInputElement>('full-ack');
+  const confirm = element<HTMLButtonElement>('full-confirm');
+  const status = element('full-status');
+  const show = async (message?: string) => {
+    const on = await loadFullCapture();
+    toggle.checked = on;
+    element('full-banner').hidden = !on;
+    if (message !== undefined) status.textContent = message;
+  };
+  toggle.addEventListener('change', () => {
+    if (toggle.checked) {
+      toggle.checked = false;
+      ack.checked = false;
+      confirm.disabled = true;
+      dialog.showModal();
+    } else {
+      void saveFullCapture(false).then(() => show(t('optionsFullOff')));
+    }
+  });
+  ack.addEventListener('change', () => {
+    confirm.disabled = !ack.checked;
+  });
+  confirm.addEventListener('click', () => {
+    if (!ack.checked) return;
+    dialog.close();
+    void saveFullCapture(true).then(() => show(t('optionsFullOn')));
+  });
+  element('full-cancel').addEventListener('click', () => dialog.close());
+  await show();
+}
+
+void init().then(() => initFullCapture((key) => chrome.i18n.getMessage(key)));

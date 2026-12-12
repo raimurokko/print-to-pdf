@@ -92,5 +92,52 @@
   },
   "tlpRed": {
     "message": "only for the direct recipients, do not share"
+  },
+  "badgeOn": {
+    "message": "ON"
+  },
+  "actionTitleFull": {
+    "message": "Save page as evidence PDF ($TLP$)\nWARNING: full capture is ON – MHTML and screenshot contain what you see.",
+    "placeholders": {
+      "tlp": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionsFullHeading": {
+    "message": "Full capture: MHTML and screenshot"
+  },
+  "optionsFullSwitch": {
+    "message": "Also save MHTML and a screenshot of the whole page"
+  },
+  "optionsFullHint": {
+    "message": "Default: off. A web archive (WACZ) is only available on the command line, because the page would have to be loaded again for it."
+  },
+  "optionsFullBanner": {
+    "message": "Full capture is ON. Every capture contains the page as you see it – including your name, account and subscription details."
+  },
+  "optionsFullDialogTitle": {
+    "message": "Warning: personal data in captures"
+  },
+  "optionsFullDialogText": {
+    "message": "The MHTML file and the screenshot show the page exactly as it appears in your browser. If you are signed in, they contain, for example, your name, your email address, account or subscription details and personal recommendations. The MHTML file may also contain data that is not visible. Anyone who receives the capture sees all of this."
+  },
+  "optionsFullDialogText2": {
+    "message": "The setting stays on until you switch it off here. While it is on, the extension icon shows \"ON\"."
+  },
+  "optionsFullAck": {
+    "message": "I understand that captures may then contain personal data."
+  },
+  "optionsFullConfirm": {
+    "message": "Switch on"
+  },
+  "optionsFullCancel": {
+    "message": "Cancel"
+  },
+  "optionsFullOn": {
+    "message": "Full capture switched on."
+  },
+  "optionsFullOff": {
+    "message": "Full capture switched off."
   }
 }

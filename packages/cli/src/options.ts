@@ -36,6 +36,12 @@ export interface CliOptions {
   readonly tsa?: Authority;
   /** Save article text (Markdown), page facts and identifiers (default true). */
   readonly article: boolean;
+  /** Save the page as MHTML (default true). */
+  readonly mhtml: boolean;
+  /** Save a screenshot of the whole page (default true). */
+  readonly screenshot: boolean;
+  /** Save a web archive (WACZ) of everything loaded (default true). */
+  readonly wacz: boolean;
   /** "index": rebuild index.jsonl of the output folder instead of saving pages. */
   readonly command: 'save' | 'index';
   readonly help: boolean;
@@ -117,6 +123,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-time-sync': { type: 'boolean', default: false },
       'no-timestamp': { type: 'boolean', default: false },
       'no-article': { type: 'boolean', default: false },
+      'no-mhtml': { type: 'boolean', default: false },
+      'no-screenshot': { type: 'boolean', default: false },
+      'no-wacz': { type: 'boolean', default: false },
       tsa: { type: 'string' },
       'tsa-qualified': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -150,6 +159,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     ...(values['no-time-sync'] === true ? {} : { timeSource }),
     timestamp: values['no-timestamp'] !== true,
     article: values['no-article'] !== true,
+    mhtml: values['no-mhtml'] !== true,
+    screenshot: values['no-screenshot'] !== true,
+    wacz: values['no-wacz'] !== true,
     ...(tsa === undefined ? {} : { tsa }),
     ...(rating === undefined ? {} : { rating }),
     command,

@@ -66,6 +66,8 @@ export interface BundleContent {
   readonly tlp: TlpLabel;
   /** Article text as a Markdown file, if one was found. */
   readonly article?: Uint8Array;
+  /** Files made by the browser besides the PDF (MHTML, screenshot, WACZ). */
+  readonly extras?: ReadonlyArray<{ readonly role: 'mhtml' | 'screenshot' | 'wacz'; readonly data: Uint8Array }>;
   readonly makeRecord: (id: string, files: readonly EvidenceFile[]) => EvidenceRecord;
   /** Builds the PDF/A-3 copy that embeds the finished JSON record. */
   readonly makePdfA3?: (recordJson: Uint8Array) => Promise<{ readonly bytes: Uint8Array; readonly pdfa: PdfAStatus }>;
@@ -106,6 +108,11 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
     const md = await addFile(path, bundleFileName(capture.baseName, 'article-markdown'), 'article-markdown', content.article);
     extra.push(md);
     recordFiles.push({ role: 'article-markdown', fileName: md.path, sha256: md.sha256, sizeBytes: md.sizeBytes, derived: true });
+  }
+  for (const file of content.extras ?? []) {
+    const added = await addFile(path, bundleFileName(capture.baseName, file.role), file.role, file.data);
+    extra.push(added);
+    recordFiles.push({ role: file.role, fileName: added.path, sha256: added.sha256, sizeBytes: added.sizeBytes });
   }
   const record = content.makeRecord(id, recordFiles);
   const jsonBytes = new TextEncoder().encode(evidenceToJson(record));

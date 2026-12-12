@@ -24,6 +24,7 @@ import { parseWebUrl } from './text.ts';
 import { formatIsoWithOffset, localOffsetMinutes } from './time.ts';
 import { articleMarkdown, extractPage } from './extract.ts';
 import { findIdentifiers } from './identifiers.ts';
+import { captureFullScreenshot, captureMhtml, MAX_SCREENSHOT_HEIGHT } from './archive.ts';
 
 /**
  * PDF/A level written when no validator decides: "U" (Unicode text). Browser
@@ -49,6 +50,10 @@ export interface CaptureOptions {
    * and identifiers are read before printing; without it, they are skipped.
    */
   readonly extractor?: string;
+  /** Also save the page as MHTML (screen view, before printing). */
+  readonly mhtml?: boolean;
+  /** Also save a PNG screenshot of the whole page (screen view). */
+  readonly screenshot?: boolean;
 }
 
 /** Result of one capture, before it is written anywhere. */
@@ -77,7 +82,18 @@ export interface Capture {
   readonly page?: PageRecord;
   /** Article text as Markdown (without front matter), if found. */
   readonly articleBody?: string;
+  /** The page as MHTML, if asked for and made. */
+  readonly mhtml?: Uint8Array;
+  /** PNG of the whole page in screen view, if asked for and made. */
+  readonly screenshot?: Uint8Array;
+  /** Why an asked-for extra file is missing or cut (front ends word it). */
+  readonly notes: readonly CaptureNote[];
 }
+
+/** A problem with an extra file; `detail` is the browser's own reason. */
+export type CaptureNote =
+  | { readonly kind: 'mhtml-failed' | 'screenshot-failed'; readonly detail: string }
+  | { readonly kind: 'screenshot-cut'; readonly heightPx: number };
 
 /**
  * What: Reads title and address of the current page from the browser's
@@ -146,6 +162,26 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     };
     articleBody = extract.markdown;
   }
+  // Screen-view files are made before the print view is switched on.
+  const notes: CaptureNote[] = [];
+  let mhtml: Uint8Array | undefined;
+  let screenshot: Uint8Array | undefined;
+  if (options.mhtml === true) {
+    try {
+      mhtml = await captureMhtml(send);
+    } catch (error) {
+      notes.push({ kind: 'mhtml-failed', detail: (error as Error).message });
+    }
+  }
+  if (options.screenshot === true) {
+    try {
+      const shot = await captureFullScreenshot(send);
+      screenshot = shot.png;
+      if (shot.cut) notes.push({ kind: 'screenshot-cut', heightPx: MAX_SCREENSHOT_HEIGHT });
+    } catch (error) {
+      notes.push({ kind: 'screenshot-failed', detail: (error as Error).message });
+    }
+  }
   const settings = buildPrintSettings({ url: info.url, title: info.title, retrievedAt, offsetMinutes, locale: options.locale, tlp });
 
   let printed: unknown;
@@ -177,6 +213,9 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     offsetMinutes,
     ...(page === undefined ? {} : { page }),
     ...(articleBody === undefined ? {} : { articleBody }),
+    ...(mhtml === undefined ? {} : { mhtml }),
+    ...(screenshot === undefined ? {} : { screenshot }),
+    notes,
   };
 }
 
@@ -221,6 +260,7 @@ export function evidenceForCapture(
     readonly rating?: Rating;
     /** How the retrieval time was obtained (default: computer clock). */
     readonly clock?: ClockInfo;
+    readonly privateViewCapture?: boolean;
   },
 ): EvidenceRecord {
   return buildEvidenceRecord({

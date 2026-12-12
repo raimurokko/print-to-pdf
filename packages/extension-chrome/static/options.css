@@ -7,3 +7,14 @@ input, select { box-sizing: border-box; width: 100%; padding: 0.45rem 0.5rem; fo
 .hint { margin: 0.35rem 0 1rem; opacity: 0.8; font-size: 0.9rem; }
 button { font: inherit; padding: 0.4rem 1rem; }
 #status { min-height: 1.5em; margin-top: 0.75rem; white-space: pre-line; }
+h2 { font-size: 1.05rem; margin: 1.75rem 0 0.5rem; }
+label.switch { display: flex; gap: 0.5rem; align-items: flex-start; font-weight: 600; }
+label.switch input { width: auto; margin-top: 0.3rem; }
+.banner { margin: 0 0 1rem; padding: 0.75rem 1rem; border: 3px solid #bc4c00; background: #fff1e5; color: #3d1d00; font-weight: 700; }
+dialog { max-width: 32rem; border: 4px solid #cf222e; padding: 1.25rem 1.5rem; }
+dialog::backdrop { background: rgb(0 0 0 / 0.6); }
+.warning-title { color: #cf222e; font-size: 1.3rem; margin-top: 0; }
+.warning-title::before { content: "⚠ "; }
+.buttons { display: flex; justify-content: flex-end; gap: 0.75rem; margin-top: 1.25rem; }
+button.danger { background: #cf222e; color: #fff; border: 1px solid #a40e26; }
+button.danger:disabled { opacity: 0.45; }

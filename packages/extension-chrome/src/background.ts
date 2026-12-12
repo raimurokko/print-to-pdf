@@ -14,7 +14,7 @@ import {
   MANIFEST_NAME, mediaTypeOf, pdfa3Copy, sha256Hex, type BundleFile, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
-import { downloadPath, loadSubfolder, loadTlp, TLP_KEY } from './settings.ts';
+import { downloadPath, FULL_CAPTURE_KEY, loadFullCapture, loadSubfolder, loadTlp, TLP_KEY } from './settings.ts';
 
 /** Page-reading script, put in by the build (see build.ts). */
 declare const __PTP_EXTRACTOR__: string;
@@ -80,10 +80,12 @@ export async function captureTab(tabId: number): Promise<string> {
   } catch {
     throw new Error(chrome.i18n.getMessage('errorAttach'));
   }
+  // Read once, so the whole capture follows one decision.
+  const full = await loadFullCapture();
   let capture;
   try {
     const send: CdpSend = (method, params) => chrome.debugger.sendCommand(target, method, params);
-    capture = await capturePage(send, { locale, tlp: await loadTlp(), extractor: __PTP_EXTRACTOR__ });
+    capture = await capturePage(send, { locale, tlp: await loadTlp(), extractor: __PTP_EXTRACTOR__, mhtml: full, screenshot: full });
   } catch (error) {
     if (error instanceof TypeError) throw new Error(chrome.i18n.getMessage('errorNotWeb'));
     throw error;
@@ -103,9 +105,17 @@ export async function captureTab(tabId: number): Promise<string> {
     extra.push(md);
     recordFiles.push({ role: 'article-markdown', fileName: md.path, sha256: md.sha256, sizeBytes: md.sizeBytes, derived: true });
   }
+  for (const [role, bytes] of [['mhtml', capture.mhtml], ['screenshot', capture.screenshot]] as const) {
+    if (bytes === undefined) continue;
+    const file = await download(folderPath, bundleFileName(capture.baseName, role), role, bytes);
+    extra.push(file);
+    recordFiles.push({ role, fileName: file.path, sha256: file.sha256, sizeBytes: file.sizeBytes });
+  }
+  const privateView = capture.mhtml !== undefined || capture.screenshot !== undefined;
   const record = evidenceForCapture(capture, {
     id,
     files: recordFiles,
+    ...(privateView ? { privateViewCapture: true } : {}),
     source: 'extension',
     adBlocking: { mode: 'browser' },
   });
@@ -114,9 +124,10 @@ export async function captureTab(tabId: number): Promise<string> {
   const attachments: PdfAttachment[] = [
     { name: json.path, mediaType: 'application/json', data: jsonBytes, description: 'Evidence record (JSON) for this capture', relationship: 'Data' },
   ];
-  if (articleBytes !== undefined && extra[0] !== undefined) {
+  const markdownFile = extra.find((file) => file.role === 'article-markdown');
+  if (articleBytes !== undefined && markdownFile !== undefined) {
     attachments.push({
-      name: extra[0].path, mediaType: 'text/markdown', data: articleBytes,
+      name: markdownFile.path, mediaType: 'text/markdown', data: articleBytes,
       description: 'Article text (Markdown), derived from the page; untrusted content', relationship: 'Alternative',
     });
   }
@@ -127,6 +138,7 @@ export async function captureTab(tabId: number): Promise<string> {
   });
   const manifest = buildManifest({
     id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, ...extra, json, copy],
+    ...(privateView ? { privateViewCapture: true } : {}),
   });
   await download(folderPath, MANIFEST_NAME, 'evidence-json', new TextEncoder().encode(manifestToJson(manifest)));
   return `${id}/${pdf.path}`;
@@ -152,24 +164,48 @@ async function onClick(tab: chrome.tabs.Tab): Promise<void> {
   } finally {
     busyTabs.delete(tabId);
   }
+  // While the full capture is on, its warning must come back on this tab
+  // after the short result display.
+  if (await loadFullCapture()) setTimeout(() => void showIndicator(tabId), RESULT_DISPLAY_MS);
 }
+
+/** How long a result stays on the button before the "ON" warning returns. */
+const RESULT_DISPLAY_MS = 6000;
+/** Badge colour of the "ON" warning. */
+const FULL_CAPTURE_COLOUR = '#bc4c00';
 
 chrome.action.onClicked.addListener((tab) => {
   void onClick(tab);
 });
 
 /**
- * What: Puts the current TLP label into the toolbar button's tooltip.
+ * What: Shows the current settings on the toolbar button: the TLP label in
+ *   the tooltip and, while the full capture is on, an orange "ON" badge and
+ *   a warning in the tooltip.
  * Why: Before saving, the user should see which label the next capture
- *   will carry, without opening the settings.
- * Security/quality: Fixed text plus one of the five known labels.
+ *   carries, and must always see that MHTML and screenshot of their own view
+ *   are switched on.
+ * Security/quality: Fixed texts plus one of the five known labels. With a
+ *   tab id, only that tab is reset (after a result was shown); without, the
+ *   default for all tabs is set.
  */
-async function showTlpInTooltip(): Promise<void> {
-  await chrome.action.setTitle({ title: chrome.i18n.getMessage('actionTitleTlp', [await loadTlp()]) });
+async function showIndicator(tabId?: number): Promise<void> {
+  const tlp = await loadTlp();
+  const full = await loadFullCapture();
+  const scope = tabId === undefined ? {} : { tabId };
+  await chrome.action.setTitle({ ...scope, title: chrome.i18n.getMessage(full ? 'actionTitleFull' : 'actionTitleTlp', [tlp]) });
+  await chrome.action.setBadgeBackgroundColor({ ...scope, color: FULL_CAPTURE_COLOUR });
+  await chrome.action.setBadgeText({ ...scope, text: full ? chrome.i18n.getMessage('badgeOn') : '' });
 }
 
-chrome.runtime.onStartup.addListener(() => void showTlpInTooltip());
-chrome.runtime.onInstalled.addListener(() => void showTlpInTooltip());
+chrome.runtime.onStartup.addListener(() => void showIndicator());
+chrome.runtime.onInstalled.addListener(() => void showIndicator());
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && TLP_KEY in changes) void showTlpInTooltip();
+  if (area === 'local' && (TLP_KEY in changes || FULL_CAPTURE_KEY in changes)) void showIndicator();
+  // Tabs that still show an old result must show the new state at once.
+  if (area === 'local' && FULL_CAPTURE_KEY in changes) {
+    void chrome.tabs.query({}).then((tabs) => {
+      for (const tab of tabs) if (tab.id !== undefined && !busyTabs.has(tab.id)) void showIndicator(tab.id);
+    });
+  }
 });

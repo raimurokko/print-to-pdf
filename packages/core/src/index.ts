@@ -15,7 +15,7 @@ export { formatIsoWithOffset, formatPdfDate, localOffsetMinutes } from './time.t
 export { localeFromTag, messagesFor, type Locale, type Messages } from './messages.ts';
 export { cleanText, parseWebUrl, redactUrl } from './text.ts';
 export { TOOL_NAME, TOOL_VERSION } from './version.ts';
-export { articleFileFor, capturePage, evidenceForCapture, pdfa3Copy, pdfaVariant, type Capture, type CaptureOptions, type CdpSend } from './capture.ts';
+export { articleFileFor, capturePage, evidenceForCapture, pdfa3Copy, pdfaVariant, type Capture, type CaptureNote, type CaptureOptions, type CdpSend } from './capture.ts';
 export {
   applyPdfMetadata, pdfTextString, toPdfA, UnsupportedPdfError, type PdfALevel, type PdfAOptions, type PdfAPart, type PdfAttachment,
 } from './pdf-metadata.ts';
@@ -38,3 +38,4 @@ export {
   type ArticleHeader, type ArticleLink, type DatedValue, type PageExtract, type PageFacts,
 } from './extract.ts';
 export { defang, findIdentifiers, type Identifiers } from './identifiers.ts';
+export { captureFullScreenshot, captureMhtml, MAX_MHTML_BYTES, MAX_SCREENSHOT_HEIGHT } from './archive.ts';

@@ -12,6 +12,7 @@ import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { capturePage, type Capture, type CdpSend, type Locale, type TlpLabel } from '@print-to-pdf/core';
 import type { FiltersEngine } from '@ghostery/adblocker';
 import { blockRequests, hideAdElements } from './adblock.ts';
+import { NetworkRecorder, type EventSession, type Exchange } from './warc.ts';
 
 /** Most scroll steps used to trigger lazy loading on long pages. */
 const MAX_SCROLL_STEPS = 40;
@@ -65,6 +66,10 @@ export interface PageResult {
   readonly capture: Capture;
   readonly blockedRequests: number;
   readonly hiddenElements: boolean;
+  /** Recorded network answers, if a web archive was asked for. */
+  readonly exchanges?: readonly Exchange[];
+  /** Answers left out of the recording (size limits, missing bodies). */
+  readonly skippedAnswers?: number;
 }
 
 /**
@@ -88,6 +93,10 @@ export async function capturePageAt(
     readonly now?: () => Date;
     /** Script that reads article text and page facts (see core). */
     readonly extractor?: string;
+    readonly mhtml?: boolean;
+    readonly screenshot?: boolean;
+    /** Record all network answers for a web archive (WACZ). */
+    readonly wacz?: boolean;
   },
 ): Promise<PageResult> {
   const context = await browser.createBrowserContext();
@@ -96,6 +105,9 @@ export async function capturePageAt(
     page.setDefaultTimeout(options.timeoutMs);
     page.setDefaultNavigationTimeout(options.timeoutMs);
     const stats = options.filters === undefined ? { blockedRequests: 0 } : await blockRequests(page, options.filters);
+    // Recording starts before the page is opened, so the main document is
+    // part of the archive.
+    const recorder = options.wacz === true ? await NetworkRecorder.start((await page.createCDPSession()) as unknown as EventSession) : undefined;
     const response = await page.goto(url, { waitUntil: 'load' });
     const status = response?.status() ?? 0;
     if (status >= 400) throw new PageError(options.httpError(status));
@@ -111,8 +123,16 @@ export async function capturePageAt(
       ...(options.tlp === undefined ? {} : { tlp: options.tlp }),
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.extractor === undefined ? {} : { extractor: options.extractor }),
+      ...(options.mhtml === true ? { mhtml: true } : {}),
+      ...(options.screenshot === true ? { screenshot: true } : {}),
     });
-    return { capture, blockedRequests: stats.blockedRequests, hiddenElements };
+    const exchanges = recorder === undefined ? undefined : await recorder.finish();
+    return {
+      capture,
+      blockedRequests: stats.blockedRequests,
+      hiddenElements,
+      ...(exchanges === undefined ? {} : { exchanges, skippedAnswers: recorder?.skipped ?? 0 }),
+    };
   } finally {
     await context.close().catch(() => undefined);
   }

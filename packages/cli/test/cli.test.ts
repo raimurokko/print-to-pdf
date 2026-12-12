@@ -95,6 +95,7 @@ describe('saveBundle and rebuildIndex', () => {
     pdfaLevel: 'U',
     tlp: 'TLP:AMBER',
     rawPdf: new Uint8Array(bytes),
+    notes: [],
     docInfo: buildPdfDocumentInfo({ url: 'https://example.com/a', title: 'Titel', retrievedAt: new Date('2026-12-12T09:30:15Z'), offsetMinutes: 60 }),
   });
   const make = (c: Capture): BundleContent => ({
@@ -113,6 +114,7 @@ describe('saveBundle and rebuildIndex', () => {
     const second = await saveBundle(folder, c2, {
       ...make(c2),
       article: new TextEncoder().encode('---\ntitle: "a"\n---\n\n# a\n'),
+      extras: [{ role: 'screenshot', data: Uint8Array.of(0x89, 0x50) }, { role: 'wacz', data: Uint8Array.of(0x50, 0x4b) }],
       makeRecord: (id, files) => evidenceForCapture(c2, { id, files, source: 'cli', clock: { method: 'nts', server: 'ptbtime1.ptb.de', offsetMs: -2.2, roundTripMs: 37.5 } }),
       makePdfA3: async (json) => ({ bytes: json, pdfa: { target: '3u', validated: false } }),
       stampManifest: async () => ({ response: stamp, genTime: new Date('2026-12-12T20:22:34Z') }),
@@ -134,12 +136,13 @@ describe('saveBundle and rebuildIndex', () => {
     assert.equal(record.files[0]?.sha256, await sha256Hex(new Uint8Array([1, 2, 3])));
     assert.equal(record.marking.tlp, 'TLP:AMBER');
     assert.deepEqual(record.files[0]?.pdfa, { target: '2u', validated: false });
-    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.md', 'a.pdf', 'a.pdfa3.pdf', 'manifest.json', 'manifest.json.tsr']);
+    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.md', 'a.pdf', 'a.pdfa3.pdf', 'a.png', 'a.wacz', 'manifest.json', 'manifest.json.tsr']);
     const manifest2 = JSON.parse(await readFile(join(folder, second.id, 'manifest.json'), 'utf8')) as Manifest;
-    assert.deepEqual(manifest2.files.map((f) => f.role), ['evidence-pdf', 'article-markdown', 'evidence-json', 'evidence-pdfa3']);
+    assert.deepEqual(manifest2.files.map((f) => f.role), ['evidence-pdf', 'article-markdown', 'screenshot', 'wacz', 'evidence-json', 'evidence-pdfa3']);
     assert.equal(manifest2.files[1]?.mediaType, 'text/markdown');
-    assert.deepEqual(second.record.files.map((f) => [f.role, f.derived]), [['evidence-pdf', undefined], ['article-markdown', true]]);
-    assert.equal(manifest2.files[3]?.pdfa?.target, '3u');
+    assert.deepEqual(second.record.files.map((f) => [f.role, f.derived]), [['evidence-pdf', undefined], ['article-markdown', true], ['screenshot', undefined], ['wacz', undefined]]);
+    assert.equal(manifest2.files[5]?.pdfa?.target, '3u');
+    assert.equal(manifest2.files[3]?.mediaType, 'application/wacz');
 
     const index = (await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n');
     assert.equal(index.length, 2);

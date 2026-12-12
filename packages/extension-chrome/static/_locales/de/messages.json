@@ -92,5 +92,52 @@
   },
   "tlpRed": {
     "message": "nur für die direkten Empfänger, nicht weitergeben"
+  },
+  "badgeOn": {
+    "message": "AN"
+  },
+  "actionTitleFull": {
+    "message": "Seite als Beleg-PDF speichern ($TLP$)\nACHTUNG: Vollaufnahme ist AN – MHTML und Bildschirmfoto enthalten, was Sie sehen.",
+    "placeholders": {
+      "tlp": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionsFullHeading": {
+    "message": "Vollaufnahme: MHTML und Bildschirmfoto"
+  },
+  "optionsFullSwitch": {
+    "message": "Zusätzlich MHTML und ein Bildschirmfoto der ganzen Seite speichern"
+  },
+  "optionsFullHint": {
+    "message": "Standard: aus. Ein Web-Archiv (WACZ) gibt es nur in der Kommandozeile, weil die Seite dafür neu geladen werden müsste."
+  },
+  "optionsFullBanner": {
+    "message": "Vollaufnahme ist AN. Jeder Beleg enthält die Seite so, wie Sie sie sehen – auch mit Ihrem Namen, Konto- und Abo-Angaben."
+  },
+  "optionsFullDialogTitle": {
+    "message": "Achtung: persönliche Daten im Beleg"
+  },
+  "optionsFullDialogText": {
+    "message": "MHTML-Datei und Bildschirmfoto zeigen die Seite genau so, wie sie in Ihrem Browser erscheint. Wenn Sie angemeldet sind, stehen darin zum Beispiel Ihr Name, Ihre E-Mail-Adresse, Konto- oder Abo-Angaben und persönliche Empfehlungen. Die MHTML-Datei kann auch Daten enthalten, die nicht sichtbar sind. Wer den Beleg bekommt, sieht all das."
+  },
+  "optionsFullDialogText2": {
+    "message": "Die Einstellung bleibt an, bis Sie sie hier ausschalten. Solange sie an ist, zeigt das Symbol der Erweiterung „AN“."
+  },
+  "optionsFullAck": {
+    "message": "Ich habe verstanden, dass Belege dann persönliche Daten enthalten können."
+  },
+  "optionsFullConfirm": {
+    "message": "Einschalten"
+  },
+  "optionsFullCancel": {
+    "message": "Abbrechen"
+  },
+  "optionsFullOn": {
+    "message": "Vollaufnahme eingeschaltet."
+  },
+  "optionsFullOff": {
+    "message": "Vollaufnahme ausgeschaltet."
   }
 }

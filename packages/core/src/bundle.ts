@@ -109,6 +109,8 @@ export interface Manifest {
   readonly createdAt: string;
   readonly tlp: TlpLabel;
   readonly files: readonly BundleFile[];
+  /** Extension only: the folder holds the user's own view (double opt-in). */
+  readonly privateViewCapture?: true;
 }
 
 /**
@@ -140,6 +142,7 @@ export function buildManifest(input: {
   readonly offsetMinutes: number;
   readonly tlp: TlpLabel;
   readonly files: readonly BundleFile[];
+  readonly privateViewCapture?: boolean;
 }): Manifest {
   if (!isBundleFolderName(input.id)) throw new TypeError('Bad folder name');
   const seen = new Set<string>();
@@ -156,6 +159,7 @@ export function buildManifest(input: {
     createdAt: formatIsoWithOffset(input.createdAt, input.offsetMinutes),
     tlp: input.tlp,
     files: Object.freeze(files),
+    ...(input.privateViewCapture === true ? { privateViewCapture: true as const } : {}),
   });
 }
 

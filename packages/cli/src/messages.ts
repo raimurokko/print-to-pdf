@@ -4,7 +4,7 @@
  * Security/quality: Values from outside (addresses, error texts) are passed in
  *   as arguments and printed as plain text; nothing is interpreted.
  */
-import type { Locale } from '@print-to-pdf/core';
+import type { CaptureNote, Locale } from '@print-to-pdf/core';
 
 /** Texts of the command-line tool. */
 export interface CliMessages {
@@ -51,6 +51,35 @@ export interface CliMessages {
   readonly articleUnavailable: (reason: string) => string;
   readonly articleSaved: (identifiers: number) => string;
   readonly articleMissing: (reason: string) => string;
+  readonly extrasSaved: (roles: readonly string[], bytes: number) => string;
+  readonly captureNote: (note: CaptureNote) => string;
+  readonly waczEmpty: string;
+  readonly waczSkipped: (count: number) => string;
+}
+
+/**
+ * What: Formats a size in megabytes with one decimal.
+ * Why: Archive files can be large; users should see it.
+ * Security/quality: Pure helper; the decimal mark follows the language.
+ */
+function megabytes(bytes: number, comma: boolean): string {
+  const text = `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return comma ? text.replace('.', ',') : text;
+}
+
+/** Names of the extra files, per language. */
+const EXTRA_NAMES = {
+  de: { mhtml: 'MHTML', screenshot: 'Bildschirmfoto', wacz: 'Web-Archiv (WACZ)' },
+  en: { mhtml: 'MHTML', screenshot: 'screenshot', wacz: 'web archive (WACZ)' },
+} as const;
+
+/**
+ * What: Lists the extra files by name.
+ * Why: Shared by both languages.
+ * Security/quality: Unknown roles are shown as given.
+ */
+function extraList(roles: readonly string[], lang: 'de' | 'en'): string {
+  return roles.map((r) => EXTRA_NAMES[lang][r as keyof (typeof EXTRA_NAMES)['de']] ?? r).join(', ');
 }
 
 /**
@@ -92,6 +121,9 @@ const de: CliMessages = {
     '  --tsa <Adresse>       eigene Zeitstempelstelle (Standard: DigiCert, dann Sectigo)',
     '  --tsa-qualified       die eigene Stelle ist qualifiziert (eIDAS)',
     '  --no-article          keine Textfassung (Markdown), keine Seitendaten',
+    '  --no-mhtml            keine MHTML-Datei',
+    '  --no-screenshot       kein Bildschirmfoto der ganzen Seite',
+    '  --no-wacz             kein Web-Archiv (WACZ)',
     '  --chrome <Pfad>       Pfad zu Chrome (Standard: installiertes Google Chrome)',
     '  --help                Diese Hilfe',
     '  --version             Version anzeigen',
@@ -143,6 +175,13 @@ const de: CliMessages = {
   articleOff: 'Textfassung: aus',
   articleUnavailable: (reason) => `Textfassung: nicht verfügbar (${reason}). Es wird ohne Textfassung gespeichert.`,
   articleSaved: (n) => `      Textfassung (Markdown) gespeichert, ${n} Kennungen gefunden`,
+  extrasSaved: (roles, bytes) => `      Zusätzlich gespeichert: ${extraList(roles, 'de')} (${megabytes(bytes, true)})`,
+  captureNote: (note) =>
+    note.kind === 'screenshot-cut'
+      ? `      Hinweis: Bildschirmfoto nach ${note.heightPx} Pixeln abgeschnitten (sehr lange Seite)`
+      : `      Hinweis: ${note.kind === 'mhtml-failed' ? 'MHTML' : 'Bildschirmfoto'} nicht möglich (${note.detail})`,
+  waczEmpty: '      Hinweis: Web-Archiv leer, es wurde nichts mitgeschnitten',
+  waczSkipped: (n) => `      Hinweis: ${n} Antworten nicht im Web-Archiv (zu groß oder ohne Inhalt)`,
   articleMissing: (reason) => `      Kein Artikeltext erkannt${reason === '' ? '' : ` (${reason})`}; Seitendaten sind im JSON`,
 };
 
@@ -175,6 +214,9 @@ const en: CliMessages = {
     '  --tsa <address>       your own time-stamp authority (default: DigiCert, then Sectigo)',
     '  --tsa-qualified       your own authority is qualified (eIDAS)',
     '  --no-article          no text version (Markdown), no page facts',
+    '  --no-mhtml            no MHTML file',
+    '  --no-screenshot       no screenshot of the whole page',
+    '  --no-wacz             no web archive (WACZ)',
     '  --chrome <path>       Path to Chrome (default: installed Google Chrome)',
     '  --help                Show this help',
     '  --version             Show the version',
@@ -226,6 +268,13 @@ const en: CliMessages = {
   articleOff: 'Text version: off',
   articleUnavailable: (reason) => `Text version: not available (${reason}). Saving without text version.`,
   articleSaved: (n) => `      Text version (Markdown) saved, ${n} identifiers found`,
+  extrasSaved: (roles, bytes) => `      Also saved: ${extraList(roles, 'en')} (${megabytes(bytes, false)})`,
+  captureNote: (note) =>
+    note.kind === 'screenshot-cut'
+      ? `      Note: screenshot cut after ${note.heightPx} pixels (very long page)`
+      : `      Note: ${note.kind === 'mhtml-failed' ? 'MHTML' : 'screenshot'} not possible (${note.detail})`,
+  waczEmpty: '      Note: web archive empty, nothing was recorded',
+  waczSkipped: (n) => `      Note: ${n} answers not in the web archive (too large or without content)`,
   articleMissing: (reason) => `      No article text found${reason === '' ? '' : ` (${reason})`}; page facts are in the JSON`,
 };
 

@@ -164,6 +164,9 @@ describe('time options', () => {
     assert.equal(o.tsa, undefined);
     assert.equal(o.article, true);
     assert.equal(readOptions(['--no-article', 'x'], {}).article, false);
+    assert.deepEqual([o.mhtml, o.screenshot, o.wacz], [true, true, true]);
+    const off = readOptions(['--no-mhtml', '--no-screenshot', '--no-wacz', 'x'], {});
+    assert.deepEqual([off.mhtml, off.screenshot, off.wacz], [false, false, false]);
   });
 
   it('switches both off and takes an own authority', () => {

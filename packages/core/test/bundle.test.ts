@@ -49,6 +49,8 @@ describe('buildManifest', () => {
   const file = { path: 'x.pdf', sha256: SHA, sizeBytes: 10, mediaType: 'application/pdf', role: 'evidence-pdf' as const };
   it('lists files with checksums and is frozen', () => {
     const m = buildManifest({ id, createdAt: date, offsetMinutes: 60, tlp: 'TLP:CLEAR', files: [file] });
+    assert.equal('privateViewCapture' in m, false);
+    assert.equal(buildManifest({ id, createdAt: date, offsetMinutes: 60, tlp: 'TLP:CLEAR', files: [file], privateViewCapture: true }).privateViewCapture, true);
     assert.equal(m.schema, 'print-to-pdf/bundle');
     assert.equal(m.createdAt, '2026-12-12T10:30:15+01:00');
     assert.equal(m.files.length, 1);

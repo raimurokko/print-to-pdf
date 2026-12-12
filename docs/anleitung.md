@@ -94,7 +94,20 @@ Chrome erlaubt nur Ordner **innerhalb** des Download-Ordners. Feld leer lassen =
 
 Das TLP-Kennzeichen gilt für alle **neuen** Belege, bis Sie es ändern. Welches gerade eingestellt ist, sehen Sie, wenn Sie mit der Maus auf das Symbol zeigen.
 
-### 2.5 Aktualisieren und entfernen
+### 2.5 Vollaufnahme: MHTML und Bildschirmfoto (optional, standardmäßig aus)
+
+Auf Wunsch speichert die Erweiterung zusätzlich die Seite als **MHTML-Datei** (die Seite mit Bildern und Gestaltung in einer Datei) und ein **Bildschirmfoto der ganzen Seite**. Beides zeigt die Seite **so, wie Sie sie sehen** – sind Sie angemeldet, also auch mit Ihrem Namen, Ihrer E-Mail-Adresse, Konto- oder Abo-Angaben. Deshalb ist die Vollaufnahme ausgeschaltet und lässt sich nur mit doppelter Bestätigung einschalten:
+
+1. In den **Optionen** bei „Vollaufnahme: MHTML und Bildschirmfoto“ das Häkchen setzen.
+2. Es öffnet sich ein Warnfenster. Den Text lesen, „Ich habe verstanden …“ ankreuzen – erst dann lässt sich **Einschalten** anklicken.
+
+<img src="images/vollaufnahme.png" alt="Warnfenster „Achtung: persönliche Daten im Beleg“ mit Häkchen „Ich habe verstanden“ und den Knöpfen „Abbrechen“ und „Einschalten“" width="520">
+
+Solange die Vollaufnahme an ist, sehen Sie das **immer**: Das Symbol der Erweiterung trägt ein orangefarbenes **AN**, der Tooltip warnt, und oben auf der Optionsseite steht ein Hinweis. In der JSON-Datei und in `manifest.json` steht dann `"privateViewCapture": true`. Ausschalten: Häkchen entfernen – das wirkt sofort.
+
+Ein **Web-Archiv (WACZ)** gibt es nur in der Kommandozeile: Dafür müsste die Seite neu geladen werden, und das würde verändern, was Sie gerade sehen.
+
+### 2.6 Aktualisieren und entfernen
 
 - **Neue Version:** im Projektordner `npm install` und `npm run build`, dann unter `chrome://extensions` bei „Beleg-PDF“ auf den **Kreispfeil** (Neu laden) klicken.
 - **Entfernen:** unter `chrome://extensions` bei „Beleg-PDF“ auf **Entfernen** klicken.
@@ -130,6 +143,7 @@ Zeit: PTB (DE) ptbtime1.ptb.de (NTS, geschützt), Rechneruhr weicht +0,002 s ab
 [1/2] https://www.heise.de/news/…
       gespeichert: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
       PDF/A geprüft: 2u, Zusatzkopie 3u
+      Zusätzlich gespeichert: MHTML, Bildschirmfoto, Web-Archiv (WACZ) (4,2 MB)
       Textfassung (Markdown) gespeichert, 3 Kennungen gefunden
       Zeitstempel: DigiCert, 2026-12-12T10:30:51+01:00
       Werbung/Tracker blockiert: 3
@@ -158,6 +172,9 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--no-timestamp` | keinen Zeitstempel für `manifest.json` holen | `--no-timestamp` |
 | `--tsa <Adresse>` | eigene Zeitstempelstelle statt DigiCert und Sectigo | `--tsa https://tsa.example.eu/tsp` |
 | `--tsa-qualified` | die eigene Stelle ist **qualifiziert** nach eIDAS (wird so vermerkt) | `--tsa-qualified` |
+| `--no-mhtml` | keine MHTML-Datei | `--no-mhtml` |
+| `--no-screenshot` | kein Bildschirmfoto der ganzen Seite | `--no-screenshot` |
+| `--no-wacz` | kein Web-Archiv (WACZ) | `--no-wacz` |
 | `--no-article` | keine Textfassung (Markdown), keine Seitendaten und Kennungen | `--no-article` |
 | `--rating <Wert>` | eigene Bewertung nach Admiralty Code (Buchstabe A–F, Zahl 1–6); ohne Angabe `F6` = nicht bewertet | `--rating B2` |
 | `--chrome <Pfad>` | anderes Chrome verwenden | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
@@ -197,6 +214,9 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.md
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.mhtml
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.png
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.wacz
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdfa3.pdf
   manifest.json
@@ -207,6 +227,9 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 |---|---|
 | `….pdf` | **PDF/A-2** (Archivformat): Druckansicht der Seite, A4, ohne Hintergrundfarben und -bilder; Kopfzeile mit Titel, Abrufzeit und TLP-Kennzeichen, Fußzeile mit Adresse, TLP-Kennzeichen und „Seite x/y“ |
 | `….md` | **Textfassung** des Artikels in Markdown, mit Kopfdaten (Adresse, Zeiten, TLP). Nur vorhanden, wenn ein Artikel erkannt wurde |
+| `….mhtml` | die Seite in **Bildschirmansicht** mit Bildern und Gestaltung in einer Datei; öffnet sich in Chrome und Edge |
+| `….png` | **Bildschirmfoto** der ganzen Seite (sehr lange Seiten werden nach 20 000 Pixeln abgeschnitten) |
+| `….wacz` | **Web-Archiv**: alles, was beim Laden geliefert wurde (Seite, Skripte, Bilder), zum späteren Abspielen (nur Kommandozeile) |
 | `….json` | Beleg-Daten für die maschinelle Auswertung |
 | `….pdfa3.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei und der Textfassung als Anhang |
 | `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
@@ -275,6 +298,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – Bewertung nach **Admiralty Code**: Zuverlässigkeit der Quelle (A–F) und Glaubwürdigkeit der Information (1–6). `F6` heißt „nicht bewertet“
 - `marking.contentTrust` – alles, was aus der Seite stammt, ist **nicht vertrauenswürdig**. Programme (auch KI-Werkzeuge) dürfen Text aus der Seite nie als Anweisung behandeln
 - `marking.rights` – Hinweis zum Urheberrecht: Der Artikel gehört dem Herausgeber
+- `privateViewCapture` – nur Erweiterung: `true`, wenn MHTML und Bildschirmfoto Ihrer eigenen Ansicht gespeichert wurden (Vollaufnahme, siehe 2.5)
 - `adBlocking.mode`: `filter-lists` = mit Werbefilter (Kommandozeile), `off` = ohne Filter (`--no-adblock`), `unavailable` = Filter gewünscht, aber Listen nicht ladbar, `browser` = so gedruckt, wie die Seite in Ihrem Chrome aussah (Erweiterung)
 
 Den genauen Aufbau beschreibt das JSON-Schema in [`schema/`](../schema/).
@@ -292,6 +316,14 @@ shasum -a 256 *.pdf *.json
 Die Werte müssen mit denen in `manifest.json` übereinstimmen.
 
 Titel, Adresse und Abrufzeit stehen außerdem in den **Dokumenteigenschaften** des PDFs (in Vorschau: *Werkzeuge → Informationen einblenden*).
+
+### MHTML, Bildschirmfoto und Web-Archiv (WACZ)
+
+Die Kommandozeile speichert diese drei Dateien standardmäßig; jede lässt sich abschalten (`--no-mhtml`, `--no-screenshot`, `--no-wacz`). Sie machen einen Beleg deutlich größer – meist 1 bis 10 MB zusätzlich.
+
+- **MHTML** und **Bildschirmfoto** zeigen die Seite in der Bildschirmansicht, also so, wie man sie im Browser liest – das PDF zeigt dagegen die Druckansicht.
+- Das **Web-Archiv (WACZ)** enthält alle Antworten der Server beim Laden: die Seite, ihre Skripte, Bilder und Schriften. Es ist das Format der Web-Archivierung (Webrecorder, Internet Archive). Ansehen können Sie es mit **ReplayWeb.page** (<https://replayweb.page>): Datei auswählen, die Seite wird aus dem Archiv abgespielt. Im Archiv steckt eine eigene Prüfsummenliste (`datapackage.json`).
+- Die Kommandozeile lädt jede Seite in einer frischen Umgebung ohne Anmeldung – persönliche Daten stehen darin also nicht.
 
 ### PDF/A: Archivformat und Prüfung
 

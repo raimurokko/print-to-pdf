@@ -1,0 +1,148 @@
+/**
+ * What: Tests for the ZIP writer, the WARC/WACZ writer and the network
+ *   recorder.
+ * Why: Archives must be readable by other tools: correct ZIP structure and
+ *   checksums, consistent WARC lengths and digests, a sorted index.
+ * Security/quality: The recorder is fed fake protocol events, including
+ *   non-web addresses and oversized or missing bodies.
+ */
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { describe, it } from 'node:test';
+import { crc32, gunzipSync, inflateRawSync } from 'node:zlib';
+import { buildZip } from '../src/zip.ts';
+import { buildWacz, buildWarc, headerPairs, NetworkRecorder, surt, type EventSession, type Exchange } from '../src/warc.ts';
+
+/** Reads all entries of a ZIP via its central directory (test helper). */
+function readZip(zip: Uint8Array): Map<string, Buffer> {
+  const buf = Buffer.from(zip);
+  const end = buf.length - 22;
+  assert.equal(buf.readUInt32LE(end), 0x06054b50);
+  const count = buf.readUInt16LE(end + 10);
+  let at = buf.readUInt32LE(end + 16);
+  const out = new Map<string, Buffer>();
+  for (let i = 0; i < count; i += 1) {
+    assert.equal(buf.readUInt32LE(at), 0x02014b50);
+    const method = buf.readUInt16LE(at + 10);
+    const crc = buf.readUInt32LE(at + 16);
+    const size = buf.readUInt32LE(at + 20);
+    const nameLength = buf.readUInt16LE(at + 28);
+    const local = buf.readUInt32LE(at + 42);
+    const name = buf.subarray(at + 46, at + 46 + nameLength).toString('utf8');
+    const start = local + 30 + buf.readUInt16LE(local + 26);
+    const raw = buf.subarray(start, start + size);
+    const data = method === 8 ? inflateRawSync(raw) : raw;
+    assert.equal(crc32(data), crc, name);
+    out.set(name, data);
+    at += 46 + nameLength;
+  }
+  return out;
+}
+
+const EXCHANGE: Exchange = {
+  url: 'https://www.example.org/a?b=2&a=1',
+  method: 'GET',
+  requestHeaders: [['User-Agent', 'test']],
+  status: 200,
+  statusText: '',
+  responseHeaders: [['content-type', 'text/html'], ['content-encoding', 'gzip'], ['content-length', '5'], ['set-cookie', 'a=1'], ['set-cookie', 'b=2']],
+  body: new TextEncoder().encode('<p>hallo</p>'),
+  mime: 'text/html',
+  date: new Date('2026-12-12T10:00:00Z'),
+};
+
+describe('buildZip', () => {
+  it('writes stored and deflated entries that read back with matching CRC', () => {
+    const zip = buildZip([
+      { name: 'a/b.txt', data: new TextEncoder().encode('hello '.repeat(100)), deflate: true },
+      { name: 'c.bin', data: Uint8Array.of(1, 2, 3), deflate: false },
+    ], new Date('2026-12-12T10:00:00Z'));
+    const files = readZip(zip);
+    assert.equal(files.get('a/b.txt')?.toString(), 'hello '.repeat(100));
+    assert.deepEqual([...(files.get('c.bin') ?? [])], [1, 2, 3]);
+  });
+
+  it('refuses unsafe names', () => {
+    for (const name of ['../x', 'a/../b', '.', '/abs', 'a\\b', 'a//b', '']) {
+      assert.throws(() => buildZip([{ name, data: new Uint8Array(0), deflate: false }], new Date()), TypeError);
+    }
+  });
+});
+
+describe('WARC and WACZ', () => {
+  it('splits repeated headers and drops bad ones', () => {
+    assert.deepEqual(headerPairs({ 'set-cookie': 'a=1\nb=2', ':status': '200', 'bad name': 'x', ok: 'v\u0007w' }), [
+      ['set-cookie', 'a=1'], ['set-cookie', 'b=2'], ['ok', 'v w'],
+    ]);
+  });
+
+  it('builds SURT keys like replay tools do', () => {
+    assert.equal(surt('https://www.Example.org/Path?b=2&a=1'), 'org,example)/path?a=1&b=2');
+    assert.equal(surt('http://example.org:8080/'), 'org,example:8080)/');
+  });
+
+  it('writes consistent records and an index that points to them', () => {
+    const { warc, cdx } = buildWarc([EXCHANGE], { software: 'test 1', date: new Date('2026-12-12T10:00:00Z') });
+    const text = gunzipSync(warc).toString('latin1');
+    assert.equal((text.match(/^WARC\/1\.1\r\n/gmu) ?? []).length, 3);
+    assert.match(text, /WARC-Type: warcinfo/u);
+    assert.match(text, /HTTP\/1\.1 200 OK\r\n/u);
+    assert.doesNotMatch(text, /content-encoding/iu);
+    assert.match(text, /set-cookie: a=1\r\nset-cookie: b=2\r\nContent-Length: 12\r\n\r\n<p>hallo<\/p>/u);
+    assert.match(text, /GET \/a\?b=2&a=1 HTTP\/1\.1\r\nHost: www\.example\.org\r\n/u);
+    const [key, stamp, json] = cdx.trim().split(' ', 3).length === 3 ? [cdx.split(' ')[0], cdx.split(' ')[1], cdx.slice(cdx.indexOf('{'))] : [];
+    assert.equal(key, 'org,example)/a?a=1&b=2');
+    assert.equal(stamp, '20261212100000');
+    const fields = JSON.parse(json ?? '{}') as { offset: string; length: string; digest: string };
+    const member = gunzipSync(Buffer.from(warc).subarray(Number(fields.offset), Number(fields.offset) + Number(fields.length))).toString('latin1');
+    assert.match(member, /^WARC\/1\.1\r\nWARC-Type: response/u);
+    assert.equal(fields.digest, `sha256:${createHash('sha256').update(EXCHANGE.body).digest('hex')}`);
+  });
+
+  it('packs a WACZ whose datapackage lists every file with its hash', () => {
+    const files = readZip(buildWacz([EXCHANGE], { url: EXCHANGE.url, title: 'T', date: EXCHANGE.date, software: 'test 1' }));
+    assert.deepEqual([...files.keys()].sort(), ['archive/data.warc.gz', 'datapackage-digest.json', 'datapackage.json', 'indexes/index.cdx', 'pages/pages.jsonl']);
+    const dp = JSON.parse(files.get('datapackage.json')?.toString() ?? '{}') as { wacz_version: string; resources: Array<{ path: string; hash: string; bytes: number }> };
+    assert.equal(dp.wacz_version, '1.1.1');
+    for (const r of dp.resources) {
+      const data = files.get(r.path) ?? Buffer.alloc(0);
+      assert.equal(r.bytes, data.length);
+      assert.equal(r.hash, `sha256:${createHash('sha256').update(data).digest('hex')}`);
+    }
+    const digest = JSON.parse(files.get('datapackage-digest.json')?.toString() ?? '{}') as { hash: string };
+    assert.equal(digest.hash, `sha256:${createHash('sha256').update(files.get('datapackage.json') ?? '').digest('hex')}`);
+    const pages = (files.get('pages/pages.jsonl')?.toString() ?? '').trim().split('\n');
+    assert.equal((JSON.parse(pages[0] ?? '{}') as { format: string }).format, 'json-pages-1.0');
+    assert.equal((JSON.parse(pages[1] ?? '{}') as { url: string }).url, EXCHANGE.url);
+  });
+});
+
+describe('NetworkRecorder', () => {
+  it('records answers and redirects, skips non-web addresses and missing bodies', async () => {
+    const handlers = new Map<string, (p: unknown) => void>();
+    const bodies: Record<string, unknown> = {
+      r1: { body: 'PGgxPmhpPC9oMT4=', base64Encoded: true },
+      r3: undefined,
+    };
+    const session: EventSession = {
+      on: (event, handler) => handlers.set(event, handler),
+      send: async (method, params) => (method === 'Network.getResponseBody' ? bodies[String(params?.['requestId'])] : {}),
+    };
+    const recorder = await NetworkRecorder.start(session);
+    const fire = (event: string, p: unknown) => handlers.get(event)?.(p);
+    fire('Network.requestWillBeSent', { requestId: 'r1', request: { url: 'http://example.org/', method: 'GET', headers: {} }, wallTime: 1_800_000_000 });
+    fire('Network.requestWillBeSent', { requestId: 'r1', request: { url: 'https://example.org/', method: 'GET', headers: {} }, wallTime: 1_800_000_001, redirectResponse: { status: 301, headers: { location: 'https://example.org/' } } });
+    fire('Network.responseReceived', { requestId: 'r1', response: { status: 200, headers: { 'content-type': 'text/html' }, mimeType: 'text/html' } });
+    fire('Network.loadingFinished', { requestId: 'r1' });
+    fire('Network.requestWillBeSent', { requestId: 'r2', request: { url: 'data:text/plain,x', method: 'GET', headers: {} } });
+    fire('Network.responseReceived', { requestId: 'r2', response: { status: 200, headers: {} } });
+    fire('Network.loadingFinished', { requestId: 'r2' });
+    fire('Network.requestWillBeSent', { requestId: 'r3', request: { url: 'https://example.org/x.js', method: 'GET', headers: {} } });
+    fire('Network.responseReceived', { requestId: 'r3', response: { status: 200, headers: {} } });
+    fire('Network.loadingFinished', { requestId: 'r3' });
+    const exchanges = await recorder.finish();
+    assert.deepEqual(exchanges.map((x) => [x.url, x.status]), [['http://example.org/', 301], ['https://example.org/', 200]]);
+    assert.equal(new TextDecoder().decode(exchanges[1]?.body), '<h1>hi</h1>');
+    assert.equal(recorder.skipped, 1);
+  });
+});

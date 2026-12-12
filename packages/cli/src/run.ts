@@ -17,6 +17,7 @@ import { buildPdfA3, settlePdfA2 } from './pdfa.ts';
 import { findValidator, type Validator } from './validate.ts';
 import { syncClock, TIME_SOURCES } from './timesync.ts';
 import { loadExtractor } from './extractor.ts';
+import { buildWacz } from './warc.ts';
 import { DEFAULT_AUTHORITIES, stampBytes } from './timestamp.ts';
 import { cliMessages } from './messages.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
@@ -236,6 +237,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
             httpError: m.httpError,
             now,
             ...(extractor === undefined ? {} : { extractor }),
+            mhtml: options.mhtml,
+            screenshot: options.screenshot,
+            wacz: options.wacz,
             ...(filters === undefined ? {} : { filters: filters.engine }),
           }),
           timeoutMs * 2,
@@ -256,6 +260,17 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
         const capture = result.capture;
         const main = await settlePdfA2(capture, validator);
         const article = articleFileFor(capture);
+        const extras: Array<{ role: 'mhtml' | 'screenshot' | 'wacz'; data: Uint8Array }> = [];
+        if (capture.mhtml !== undefined) extras.push({ role: 'mhtml', data: capture.mhtml });
+        if (capture.screenshot !== undefined) extras.push({ role: 'screenshot', data: capture.screenshot });
+        if (result.exchanges !== undefined) {
+          if (result.exchanges.length > 0) {
+            extras.push({
+              role: 'wacz',
+              data: buildWacz(result.exchanges, { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }),
+            });
+          }
+        }
         let copyStatus: string = '';
         let stampProblem: string | undefined;
         let stampAuthority = '';
@@ -264,6 +279,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
           pdfa: main.status,
           tlp: options.tlp,
           ...(article === undefined ? {} : { article }),
+          extras,
           makeRecord: (id, files) =>
             evidenceForCapture(capture, {
               id,
@@ -297,6 +313,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
         if (main.status.validated) {
           io.out(main.status.result === 'pass' ? m.checkResult(main.status.target, copyStatus) : m.checkFailed);
         }
+        if (extras.length > 0) io.out(m.extrasSaved(extras.map((e) => e.role), extras.reduce((sum, e) => sum + e.data.length, 0)));
+        for (const note of capture.notes) io.err(m.captureNote(note));
+        if (result.exchanges !== undefined && result.exchanges.length === 0) io.err(m.waczEmpty);
+        if ((result.skippedAnswers ?? 0) > 0) io.err(m.waczSkipped(result.skippedAnswers ?? 0));
         if (extractor !== undefined) io.out(article === undefined ? m.articleMissing(capture.page?.note ?? '') : m.articleSaved(countIds(capture)));
         if (bundle.timestampedAt !== undefined) {
           io.out(m.stampOk(stampAuthority, formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt))));

@@ -1,6 +1,7 @@
 /**
- * What: Reads and writes the extension's settings (the download subfolder
- *   and the TLP label printed on new captures).
+ * What: Reads and writes the extension's settings (the download subfolder,
+ *   the TLP label printed on new captures, and the opt-in for saving the
+ *   screen view as MHTML and screenshot).
  * Why: The options page and the service worker share one storage key and one
  *   cleaning rule.
  * Security/quality: Stored in chrome.storage.local only (never synced to an
@@ -68,4 +69,31 @@ export async function saveSubfolder(value: string): Promise<string> {
  */
 export function downloadPath(subfolder: string, fileName: string): string {
   return subfolder === '' ? fileName : `${subfolder}/${fileName}`;
+}
+
+/** Storage key of the opt-in for MHTML and screenshot of the user's view. */
+export const FULL_CAPTURE_KEY = 'fullCapture';
+
+/**
+ * What: Tells whether the user has switched on MHTML and screenshot.
+ * Why: Both files contain the page as the user sees it, with names and
+ *   account details; they are only made after an explicit double opt-in.
+ * Security/quality: Only a stored object with enabled === true and a
+ *   confirmation time counts; anything else means "off".
+ */
+export async function loadFullCapture(): Promise<boolean> {
+  const stored = await chrome.storage.local.get(FULL_CAPTURE_KEY);
+  const value = stored[FULL_CAPTURE_KEY] as { enabled?: unknown; confirmedAt?: unknown } | undefined;
+  return value?.enabled === true && typeof value.confirmedAt === 'string';
+}
+
+/**
+ * What: Switches the opt-in on or off.
+ * Why: Called by the options page; switching on is only offered after the
+ *   confirmation dialog.
+ * Security/quality: Records when it was confirmed; switching off removes it.
+ */
+export async function saveFullCapture(enabled: boolean): Promise<void> {
+  if (enabled) await chrome.storage.local.set({ [FULL_CAPTURE_KEY]: { enabled: true, confirmedAt: new Date().toISOString() } });
+  else await chrome.storage.local.remove(FULL_CAPTURE_KEY);
 }
