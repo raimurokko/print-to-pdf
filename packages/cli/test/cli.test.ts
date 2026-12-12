@@ -93,6 +93,7 @@ describe('saveBundle and rebuildIndex', () => {
     retrievedAt: new Date('2026-12-12T09:30:15Z'),
     offsetMinutes: 60,
     pdfaLevel: 'U',
+    tlp: 'TLP:AMBER',
     rawPdf: new Uint8Array(bytes),
     docInfo: buildPdfDocumentInfo({ url: 'https://example.com/a', title: 'Titel', retrievedAt: new Date('2026-12-12T09:30:15Z'), offsetMinutes: 60 }),
   });
@@ -100,7 +101,7 @@ describe('saveBundle and rebuildIndex', () => {
     pdf: c.pdf,
     pdfa: { target: '2u', validated: false },
     tlp: 'TLP:AMBER',
-    makeRecord: (id: string, files: readonly EvidenceFile[]) => evidenceForCapture(c, { id, files, source: 'cli', tlp: 'TLP:AMBER' }),
+    makeRecord: (id: string, files: readonly EvidenceFile[]) => evidenceForCapture(c, { id, files, source: 'cli' }),
   });
 
   it('writes a folder with PDF, JSON and manifest, never overwrites, keeps the index', async () => {

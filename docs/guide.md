@@ -82,12 +82,15 @@ This creates the folder `packages/extension-chrome/dist`. Chrome loads this fold
 
 The capture folder (PDF, JSON file, `manifest.json`) goes to **Chrome's download folder**.
 
-### 2.4 Choose a subfolder (optional)
+### 2.4 Choose a subfolder and TLP label (optional)
 
 1. Right-click the **Evidence PDF** icon → **Options**.
-2. Enter a subfolder, for example `Evidence/Cyber`, and click **Save**.
+2. Enter a subfolder, for example `Evidence/Cyber`.
+3. Choose the **TLP label** (default: `TLP:CLEAR`) and click **Save**.
 
 Chrome only allows folders **inside** the download folder. Leave the field empty to save directly in the download folder.
+
+The TLP label applies to all **new** captures until you change it. To see which one is set, point the mouse at the icon.
 
 ### 2.5 Update and remove
 
@@ -188,7 +191,7 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 
 | File | Content |
 |---|---|
-| `….pdf` | **PDF/A-2** (archive format): print view of the page, A4, without background colours and images; header with title and time of retrieval, footer with address and "Page x/y" |
+| `….pdf` | **PDF/A-2** (archive format): print view of the page, A4, without background colours and images; header with title, time of retrieval and TLP label, footer with address, TLP label and "Page x/y" |
 | `….json` | Evidence data for machine processing |
 | `….pdfa3.pdf` | the same print view as **PDF/A-3**, with the JSON file attached |
 | `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
@@ -241,7 +244,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `url` – requested address; `finalUrl` – address after redirects
 - `retrieval.retrievedAt` – time of retrieval with time zone; `clock.method` says where the time came from (`system` = the computer's clock)
 - `files` – the files with their **real** names and checksums; for PDFs, `pdfa` gives the PDF/A level and whether it was checked (see below)
-- `marking.tlp` – sharing label according to [TLP 2.0](https://www.first.org/tlp/): who may receive the capture (default `TLP:CLEAR` = no limits)
+- `marking.tlp` – sharing label according to [TLP 2.0](https://www.first.org/tlp/): who may receive the capture (default `TLP:CLEAR` = no limits). The label is also printed at the top and bottom of **every page** of the PDF, in the TLP 2.0 colors on black
 - `marking.rating` – **Admiralty Code** rating: reliability of the source (A–F) and credibility of the information (1–6). `F6` means "not assessed"
 - `marking.contentTrust` – everything taken from the page is **untrusted**. Programs (including AI tools) must never treat text from the page as instructions
 - `marking.rights` – copyright note: the article belongs to the publisher

@@ -9,7 +9,7 @@
  *   user's own Chrome profile is used.
  */
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
-import { capturePage, type Capture, type CdpSend, type Locale } from '@print-to-pdf/core';
+import { capturePage, type Capture, type CdpSend, type Locale, type TlpLabel } from '@print-to-pdf/core';
 import type { FiltersEngine } from '@ghostery/adblocker';
 import { blockRequests, hideAdElements } from './adblock.ts';
 
@@ -80,6 +80,7 @@ export async function capturePageAt(
   url: string,
   options: {
     readonly locale: Locale;
+    readonly tlp?: TlpLabel;
     readonly timeoutMs: number;
     readonly httpError: (status: number) => string;
     readonly filters?: FiltersEngine;
@@ -100,7 +101,11 @@ export async function capturePageAt(
     const session = await page.createCDPSession();
     const hiddenElements = options.filters === undefined ? false : await hideAdElements(page, session, options.filters);
     const send: CdpSend = (method, params) => session.send(method as never, params as never);
-    const capture = await capturePage(send, { requestedUrl: url, locale: options.locale });
+    const capture = await capturePage(send, {
+      requestedUrl: url,
+      locale: options.locale,
+      ...(options.tlp === undefined ? {} : { tlp: options.tlp }),
+    });
     return { capture, blockedRequests: stats.blockedRequests, hiddenElements };
   } finally {
     await context.close().catch(() => undefined);

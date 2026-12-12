@@ -14,6 +14,7 @@ import type { Locale } from './messages.ts';
 import { footerTemplate, headerTemplate } from './template.ts';
 import { parseWebUrl, redactUrl } from './text.ts';
 import { formatIsoWithOffset } from './time.ts';
+import { DEFAULT_TLP, type TlpLabel } from './marking.ts';
 
 /** Parameters for `Page.printToPDF`, as far as this tool sets them. */
 export interface PrintToPdfParams {
@@ -53,6 +54,8 @@ export interface PrintInput {
   /** UTC offset in minutes; defaults to the machine's offset at that time. */
   readonly offsetMinutes?: number;
   readonly locale: Locale;
+  /** TLP label printed on every page; defaults to TLP:CLEAR. */
+  readonly tlp?: TlpLabel;
 }
 
 /**
@@ -83,8 +86,8 @@ export function buildPrintSettings(input: PrintInput): PrintSettings {
     marginLeft: mmToInch(MARGIN_MM.left),
     marginRight: mmToInch(MARGIN_MM.right),
     preferCSSPageSize: false,
-    headerTemplate: headerTemplate({ title: input.title, retrievedAt, locale: input.locale }),
-    footerTemplate: footerTemplate({ url: redactUrl(url), locale: input.locale }),
+    headerTemplate: headerTemplate({ title: input.title, retrievedAt, locale: input.locale, tlp: input.tlp ?? DEFAULT_TLP }),
+    footerTemplate: footerTemplate({ url: redactUrl(url), locale: input.locale, tlp: input.tlp ?? DEFAULT_TLP }),
     generateTaggedPDF: true,
     generateDocumentOutline: true,
   };

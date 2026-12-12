@@ -16,7 +16,7 @@ import {
   buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type EvidenceFile, type EvidenceRecord,
   type PdfDocumentInfo,
 } from './evidence.ts';
-import type { Rating, TlpLabel } from './marking.ts';
+import { DEFAULT_TLP, type Rating, type TlpLabel } from './marking.ts';
 import { baseNameFromUrl, filenameFromUrl } from './filename.ts';
 import type { Locale } from './messages.ts';
 import { buildPrintSettings } from './print-options.ts';
@@ -38,6 +38,8 @@ export interface CaptureOptions {
   /** Address that was asked for (before redirects); defaults to the page's address. */
   readonly requestedUrl?: string;
   readonly locale: Locale;
+  /** TLP label printed on every page and stored in the record (default TLP:CLEAR). */
+  readonly tlp?: TlpLabel;
   /** Clock, replaceable in tests. */
   readonly now?: () => Date;
 }
@@ -46,6 +48,8 @@ export interface CaptureOptions {
 export interface Capture {
   /** Final PDF bytes: PDF/A-2 (level U unless rebuilt), with document information. */
   readonly pdf: Uint8Array;
+  /** TLP label printed on the pages; the record must carry the same one. */
+  readonly tlp: TlpLabel;
   /** PDF/A level claimed in `pdf`. */
   readonly pdfaLevel: PdfALevel;
   /** The browser's own bytes, kept to rebuild other PDF/A levels or PDF/A-3. */
@@ -116,7 +120,8 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   const url = options.requestedUrl ?? info.url;
   const retrievedAt = (options.now ?? (() => new Date()))();
   const offsetMinutes = localOffsetMinutes(retrievedAt);
-  const settings = buildPrintSettings({ url: info.url, title: info.title, retrievedAt, offsetMinutes, locale: options.locale });
+  const tlp = options.tlp ?? DEFAULT_TLP;
+  const settings = buildPrintSettings({ url: info.url, title: info.title, retrievedAt, offsetMinutes, locale: options.locale, tlp });
 
   let printed: unknown;
   await send('Emulation.setEmulatedMedia', { media: settings.media });
@@ -134,6 +139,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   return {
     pdf,
     pdfaLevel: DEFAULT_LEVEL,
+    tlp,
     rawPdf,
     docInfo,
     sha256: await sha256Hex(pdf),
@@ -152,7 +158,9 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
  *   names are final.
  * Why: Names are only known after the caller has resolved collisions; other
  *   files (Markdown, MHTML …) are added by the caller.
- * Security/quality: Delegates all validation to buildEvidenceRecord.
+ * Security/quality: Delegates all validation to buildEvidenceRecord. The
+ *   TLP label is taken from the capture, so the record can never differ from
+ *   what is printed on the pages.
  */
 export function evidenceForCapture(
   capture: Capture,
@@ -161,7 +169,6 @@ export function evidenceForCapture(
     readonly files: readonly EvidenceFile[];
     readonly source: CaptureSource;
     readonly adBlocking?: AdBlocking;
-    readonly tlp?: TlpLabel;
     readonly rating?: Rating;
   },
 ): EvidenceRecord {
@@ -171,6 +178,7 @@ export function evidenceForCapture(
     title: capture.title,
     retrievedAt: capture.retrievedAt,
     offsetMinutes: capture.offsetMinutes,
+    tlp: capture.tlp,
     ...options,
   });
 }

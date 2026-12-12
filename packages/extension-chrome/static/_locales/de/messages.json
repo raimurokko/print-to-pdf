@@ -55,5 +55,42 @@
   },
   "optionsSavedRoot": {
     "message": "Gespeichert. Neue Belege landen direkt im Download-Ordner."
+  },
+  "actionTitleTlp": {
+    "message": "Seite als Beleg-PDF speichern ($TLP$)",
+    "placeholders": {
+      "tlp": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionsTlpLabel": {
+    "message": "Kennzeichen für die Weitergabe (TLP)"
+  },
+  "optionsTlpHint": {
+    "message": "Sagt, wer den Beleg bekommen darf. Das Kennzeichen steht auf jeder Seite des PDFs und in der JSON-Datei. Es gilt für neue Belege."
+  },
+  "optionsSavedTlp": {
+    "message": "Kennzeichen: $TLP$.",
+    "placeholders": {
+      "tlp": {
+        "content": "$1"
+      }
+    }
+  },
+  "tlpClear": {
+    "message": "ohne Einschränkung"
+  },
+  "tlpGreen": {
+    "message": "nur in der eigenen Fach-Community, nicht öffentlich"
+  },
+  "tlpAmber": {
+    "message": "nur in der eigenen Organisation und bei deren Kunden, wenn nötig"
+  },
+  "tlpAmberStrict": {
+    "message": "nur in der eigenen Organisation"
+  },
+  "tlpRed": {
+    "message": "nur für die direkten Empfänger, nicht weitergeben"
   }
 }

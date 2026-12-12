@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildPrintSettings, escapeHtml, footerTemplate, headerTemplate } from '../src/index.ts';
+import { buildPrintSettings, escapeHtml, footerTemplate, headerTemplate, tlpBadge } from '../src/index.ts';
 
 const RLO = String.fromCodePoint(0x202e);
 const evilTitle = `<script>alert("x")</script><span class="pageNumber"></span> & 'quoted' \`tick\``;
@@ -92,5 +92,19 @@ describe('buildPrintSettings', () => {
     for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'chrome://settings', 'nonsense']) {
       assert.throws(() => buildPrintSettings({ url, title: 't', retrievedAt: new Date(), locale: 'de' }), TypeError);
     }
+  });
+});
+
+describe('TLP label', () => {
+  it('appears in header and footer in its TLP 2.0 colour on black', () => {
+    const header = headerTemplate({ title: 'T', retrievedAt: 'x', locale: 'de', tlp: 'TLP:AMBER+STRICT' });
+    const footer = footerTemplate({ url: 'https://example.com/', locale: 'de', tlp: 'TLP:RED' });
+    assert.match(header, /background:#000;color:#FFC000;[^>]*>TLP:AMBER\+STRICT<\/span>/);
+    assert.match(footer, /color:#FF2B2B;[^>]*>TLP:RED<\/span>/);
+    assert.ok(header.includes('print-color-adjust:exact'));
+  });
+  it('defaults to TLP:CLEAR and refuses unknown labels', () => {
+    assert.match(headerTemplate({ title: 'T', retrievedAt: 'x', locale: 'en' }), />TLP:CLEAR</);
+    assert.throws(() => tlpBadge('<b>x</b>' as never), TypeError);
   });
 });

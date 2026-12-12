@@ -14,7 +14,7 @@ import {
   MANIFEST_NAME, mediaTypeOf, pdfa3Copy, sha256Hex, type BundleFile, type CdpSend, type FileRole, type PdfAStatus,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
-import { downloadPath, loadSubfolder } from './settings.ts';
+import { downloadPath, loadSubfolder, loadTlp, TLP_KEY } from './settings.ts';
 
 /** Protocol version requested when attaching. */
 const PROTOCOL_VERSION = '1.3';
@@ -79,7 +79,7 @@ export async function captureTab(tabId: number): Promise<string> {
   let capture;
   try {
     const send: CdpSend = (method, params) => chrome.debugger.sendCommand(target, method, params);
-    capture = await capturePage(send, { locale });
+    capture = await capturePage(send, { locale, tlp: await loadTlp() });
   } catch (error) {
     if (error instanceof TypeError) throw new Error(chrome.i18n.getMessage('errorNotWeb'));
     throw error;
@@ -137,4 +137,20 @@ async function onClick(tab: chrome.tabs.Tab): Promise<void> {
 
 chrome.action.onClicked.addListener((tab) => {
   void onClick(tab);
+});
+
+/**
+ * What: Puts the current TLP label into the toolbar button's tooltip.
+ * Why: Before saving, the user should see which label the next capture
+ *   will carry, without opening the settings.
+ * Security/quality: Fixed text plus one of the five known labels.
+ */
+async function showTlpInTooltip(): Promise<void> {
+  await chrome.action.setTitle({ title: chrome.i18n.getMessage('actionTitleTlp', [await loadTlp()]) });
+}
+
+chrome.runtime.onStartup.addListener(() => void showTlpInTooltip());
+chrome.runtime.onInstalled.addListener(() => void showTlpInTooltip());
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && TLP_KEY in changes) void showTlpInTooltip();
 });

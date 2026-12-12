@@ -55,5 +55,42 @@
   },
   "optionsSavedRoot": {
     "message": "Saved. New evidence goes directly to the Downloads folder."
+  },
+  "actionTitleTlp": {
+    "message": "Save page as evidence PDF ($TLP$)",
+    "placeholders": {
+      "tlp": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionsTlpLabel": {
+    "message": "Sharing label (TLP)"
+  },
+  "optionsTlpHint": {
+    "message": "Says who may receive the evidence. The label is printed on every page of the PDF and stored in the JSON file. It applies to new captures."
+  },
+  "optionsSavedTlp": {
+    "message": "Label: $TLP$.",
+    "placeholders": {
+      "tlp": {
+        "content": "$1"
+      }
+    }
+  },
+  "tlpClear": {
+    "message": "no limits"
+  },
+  "tlpGreen": {
+    "message": "only within your community, not public"
+  },
+  "tlpAmber": {
+    "message": "only within your organization and its clients, if needed"
+  },
+  "tlpAmberStrict": {
+    "message": "only within your organization"
+  },
+  "tlpRed": {
+    "message": "only for the direct recipients, do not share"
   }
 }

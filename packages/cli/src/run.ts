@@ -178,6 +178,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
         const result = await withTimeout(
           capturePageAt(browser, url, {
             locale: options.locale,
+            tlp: options.tlp,
             timeoutMs,
             httpError: m.httpError,
             ...(filters === undefined ? {} : { filters: filters.engine }),
@@ -210,7 +211,6 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
               files,
               source: 'cli',
               adBlocking,
-              tlp: options.tlp,
               ...(options.rating === undefined ? {} : { rating: options.rating }),
             }),
           makePdfA3: async (json) => {

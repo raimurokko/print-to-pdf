@@ -1,15 +1,42 @@
 /**
- * What: Reads and writes the extension's settings (the download subfolder).
+ * What: Reads and writes the extension's settings (the download subfolder
+ *   and the TLP label printed on new captures).
  * Why: The options page and the service worker share one storage key and one
  *   cleaning rule.
  * Security/quality: Stored in chrome.storage.local only (never synced to an
  *   account). Every value is cleaned on read and on write, so a tampered or
  *   outdated value can never point outside the Downloads folder.
  */
-import { sanitizeSubfolder } from '@print-to-pdf/core';
+import { DEFAULT_TLP, parseTlp, sanitizeSubfolder, type TlpLabel } from '@print-to-pdf/core';
 
 /** Storage key of the subfolder setting. */
 const SUBFOLDER_KEY = 'subfolder';
+/** Storage key of the TLP setting. */
+export const TLP_KEY = 'tlp';
+
+/**
+ * What: Returns the stored TLP label, or TLP:CLEAR.
+ * Why: Used before every capture and for the toolbar tooltip.
+ * Security/quality: Only one of the five known labels can come back; any
+ *   other stored value falls back to the default.
+ */
+export async function loadTlp(): Promise<TlpLabel> {
+  const stored = await chrome.storage.local.get(TLP_KEY);
+  const value: unknown = stored[TLP_KEY];
+  return (typeof value === 'string' ? parseTlp(value) : undefined) ?? DEFAULT_TLP;
+}
+
+/**
+ * What: Stores a TLP label and returns what was stored.
+ * Why: Called by the options page.
+ * Security/quality: Unknown values are replaced by the default before
+ *   storing.
+ */
+export async function saveTlp(value: string): Promise<TlpLabel> {
+  const label = parseTlp(value) ?? DEFAULT_TLP;
+  await chrome.storage.local.set({ [TLP_KEY]: label });
+  return label;
+}
 
 /**
  * What: Returns the cleaned subfolder, or "" for none.
