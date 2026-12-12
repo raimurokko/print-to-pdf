@@ -13,6 +13,8 @@ import { evidenceForCapture, TOOL_NAME, TOOL_VERSION, type AdBlocking } from '@p
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
+import { buildPdfA3, settlePdfA2 } from './pdfa.ts';
+import { findValidator, type Validator } from './validate.ts';
 import { cliMessages } from './messages.ts';
 import { OptionError, readOptions, resolveOutDir } from './options.ts';
 import { rebuildIndex, saveBundle } from './writer.ts';
@@ -80,7 +82,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     const m = cliMessages('de');
     const text =
       error instanceof RangeError ? m.badTimeout
-      : error instanceof OptionError ? (error.option === 'tlp' ? m.badTlp : m.badRating)
+      : error instanceof OptionError ? (error.option === 'tlp' ? m.badTlp : error.option === 'rating' ? m.badRating : m.badCheck)
       : String((error as Error).message);
     io.err(text);
     io.err(m.usage);
@@ -149,6 +151,14 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     io.out(m.filtersOff);
   }
 
+  let validator: Validator = { kind: 'none', label: '', check: () => Promise.resolve(false) };
+  if (options.pdfaCheck === 'off') {
+    io.out(m.checkOff);
+  } else {
+    validator = await findValidator(options.pdfaCheck);
+    io.out(validator.kind === 'none' ? m.checkMissing : m.checkReady(validator.label));
+  }
+
   let browser;
   try {
     browser = await launchChrome(options.chromePath);
@@ -188,18 +198,32 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
               ? { mode: 'unavailable', reason: unavailable }
               : { mode: 'off' };
         const capture = result.capture;
-        const bundle = await saveBundle(folder, capture, options.tlp, (id, files) =>
-          evidenceForCapture(capture, {
-            id,
-            files,
-            source: 'cli',
-            adBlocking,
-            tlp: options.tlp,
-            ...(options.rating === undefined ? {} : { rating: options.rating }),
-          }),
-        );
+        const main = await settlePdfA2(capture, validator);
+        let copyStatus: string = '';
+        const bundle = await saveBundle(folder, capture, {
+          pdf: main.bytes,
+          pdfa: main.status,
+          tlp: options.tlp,
+          makeRecord: (id, files) =>
+            evidenceForCapture(capture, {
+              id,
+              files,
+              source: 'cli',
+              adBlocking,
+              tlp: options.tlp,
+              ...(options.rating === undefined ? {} : { rating: options.rating }),
+            }),
+          makePdfA3: async (json) => {
+            const copy = await buildPdfA3(capture, main.level, json, validator);
+            copyStatus = copy.status.result === 'pass' ? copy.status.target : '–';
+            return { bytes: copy.bytes, pdfa: copy.status };
+          },
+        });
         saved += 1;
         io.out(m.saved(`${bundle.id}/${bundle.pdfName}`));
+        if (main.status.validated) {
+          io.out(main.status.result === 'pass' ? m.checkResult(main.status.target, copyStatus) : m.checkFailed);
+        }
         if (filters !== undefined) io.out(m.blockedCount(result.blockedRequests));
       } catch (error) {
         const why = reason(error, timedOut);

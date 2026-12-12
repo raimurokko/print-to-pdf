@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { PDFDocument } from 'pdf-lib';
-import { applyPdfMetadata, buildPdfDocumentInfo, pdfTextString, UnsupportedPdfError } from '../src/index.ts';
+import { applyPdfMetadata, buildPdfDocumentInfo, buildSrgbIcc, pdfTextString, toPdfA, UnsupportedPdfError } from '../src/index.ts';
 
 /** Builds a tiny PDF in the shape the browser writes: classic xref, Info as object 1. */
 function browserLikePdf(): Uint8Array {
@@ -87,5 +87,78 @@ describe('applyPdfMetadata', () => {
 describe('pdfTextString', () => {
   it('writes UTF-16BE hex with byte order mark', () => {
     assert.equal(pdfTextString('Aü'), '<FEFF004100FC>');
+  });
+});
+
+describe('toPdfA', () => {
+  it('adds XMP, output intent and file ID, keeps the original as a prefix', async () => {
+    const original = browserLikePdf();
+    const out = await toPdfA(original, info('Leck <&> "München"'), { part: 2, level: 'U' });
+    assert.deepEqual(out.subarray(0, original.length), original);
+    const text = Buffer.from(out).toString('latin1');
+    const xmp = Buffer.from(out).toString('utf8');
+    assert.match(xmp, /<pdfaid:part>2<\/pdfaid:part>\n<pdfaid:conformance>U<\/pdfaid:conformance>/);
+    assert.match(xmp, /Leck &lt;&amp;&gt; &quot;München&quot;/);
+    assert.match(xmp, /<xmp:CreateDate>2026-12-11T22:15:03\+01:00<\/xmp:CreateDate>/);
+    assert.match(xmp, /<pdf:Producer>Skia\/PDF m158<\/pdf:Producer>/);
+    assert.match(text, /\/OutputIntents \[\d+ 0 R\]/);
+    assert.match(text, /\/S \/GTS_PDFA1/);
+    assert.match(text, /\/ID \[<[0-9a-f]{32}> <[0-9a-f]{32}>\]/);
+    assert.match(text, /\/Type \/Pages \/Kids/);
+    const doc = await PDFDocument.load(out, { updateMetadata: false });
+    assert.equal(doc.getPageCount(), 1);
+    assert.equal(doc.getTitle(), 'Leck <&> "München"');
+  });
+
+  it('gives the same file ID for the same input', async () => {
+    const id = (b: Uint8Array) => /\/ID \[<([0-9a-f]+)>/.exec(Buffer.from(b).toString('latin1'))?.[1];
+    const a = await toPdfA(browserLikePdf(), info('T'), { part: 2, level: 'B' });
+    const b = await toPdfA(browserLikePdf(), info('T'), { part: 2, level: 'A' });
+    assert.equal(id(a), id(b));
+  });
+
+  it('embeds files only in PDF/A-3', async () => {
+    const file = { name: 'a.json', mediaType: 'application/json', data: new TextEncoder().encode('{"x":1}'), description: 'Record', relationship: 'Data' as const };
+    await assert.rejects(toPdfA(browserLikePdf(), info('T'), { part: 2, level: 'U', attachments: [file] }), TypeError);
+    const out = await toPdfA(browserLikePdf(), info('T'), { part: 3, level: 'U', attachments: [file] });
+    const text = Buffer.from(out).toString('latin1');
+    assert.match(text, /\/AFRelationship \/Data/);
+    assert.match(text, /\/Subtype \/application#2fjson/);
+    assert.match(text, /\/AF \[\d+ 0 R\]/);
+    assert.match(text, /\/EmbeddedFiles <<\/Names \[<FEFF/);
+    assert.ok(text.includes('{"x":1}'));
+    const doc = await PDFDocument.load(out, { updateMetadata: false });
+    assert.equal(doc.getPageCount(), 1);
+  });
+
+  it('refuses a catalogue that already has PDF/A entries', async () => {
+    const once = await toPdfA(browserLikePdf(), info('T'), { part: 2, level: 'U' });
+    await assert.rejects(toPdfA(once, info('T'), { part: 2, level: 'U' }), UnsupportedPdfError);
+  });
+});
+
+describe('buildSrgbIcc', () => {
+  it('writes a well-formed version 2 RGB display profile', () => {
+    const icc = buildSrgbIcc();
+    const view = new DataView(icc.buffer, icc.byteOffset, icc.byteLength);
+    const sig = (at: number) => String.fromCharCode(...icc.subarray(at, at + 4));
+    assert.equal(view.getUint32(0), icc.length);
+    assert.equal(icc[8], 2);
+    assert.equal(sig(12), 'mntr');
+    assert.equal(sig(16), 'RGB ');
+    assert.equal(sig(20), 'XYZ ');
+    assert.equal(sig(36), 'acsp');
+    const count = view.getUint32(128);
+    assert.equal(count, 9);
+    const tags = new Set<string>();
+    for (let i = 0; i < count; i += 1) {
+      const at = 132 + i * 12;
+      const offset = view.getUint32(at + 4);
+      const size = view.getUint32(at + 8);
+      assert.ok(offset % 4 === 0 && offset + size <= icc.length, sig(at));
+      tags.add(sig(at));
+    }
+    assert.deepEqual([...tags].sort(), ['bTRC', 'bXYZ', 'cprt', 'desc', 'gTRC', 'gXYZ', 'rTRC', 'rXYZ', 'wtpt']);
+    assert.deepEqual(buildSrgbIcc(), icc);
   });
 });

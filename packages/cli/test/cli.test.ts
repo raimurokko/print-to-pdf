@@ -12,13 +12,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import {
-  evidenceForCapture, sha256Hex, type Capture, type EvidenceFile, type EvidenceRecord, type Manifest,
+  buildPdfDocumentInfo, evidenceForCapture, sha256Hex, type Capture, type EvidenceFile, type EvidenceRecord, type Manifest,
 } from '@print-to-pdf/core';
 import { parseLinkList } from '../src/link-list.ts';
 import { homedir } from 'node:os';
 import { OptionError, readOptions, resolveOutDir } from '../src/options.ts';
 import { EXIT, run } from '../src/run.ts';
-import { rebuildIndex, saveBundle } from '../src/writer.ts';
+import { buildPdfA3, settlePdfA2 } from '../src/pdfa.ts';
+import { containerArgs, reportIsCompliant, VERAPDF_IMAGE, type Validator } from '../src/validate.ts';
+import { rebuildIndex, saveBundle, type BundleContent } from '../src/writer.ts';
 
 describe('parseLinkList', () => {
   it('reads addresses, skips comments and blank lines, reports bad lines', () => {
@@ -90,16 +92,23 @@ describe('saveBundle and rebuildIndex', () => {
     title: 'Titel\nzwei',
     retrievedAt: new Date('2026-12-12T09:30:15Z'),
     offsetMinutes: 60,
+    pdfaLevel: 'U',
+    rawPdf: new Uint8Array(bytes),
+    docInfo: buildPdfDocumentInfo({ url: 'https://example.com/a', title: 'Titel', retrievedAt: new Date('2026-12-12T09:30:15Z'), offsetMinutes: 60 }),
   });
-  const make = (c: Capture) => (id: string, files: readonly EvidenceFile[]) =>
-    evidenceForCapture(c, { id, files, source: 'cli', tlp: 'TLP:AMBER' });
+  const make = (c: Capture): BundleContent => ({
+    pdf: c.pdf,
+    pdfa: { target: '2u', validated: false },
+    tlp: 'TLP:AMBER',
+    makeRecord: (id: string, files: readonly EvidenceFile[]) => evidenceForCapture(c, { id, files, source: 'cli', tlp: 'TLP:AMBER' }),
+  });
 
   it('writes a folder with PDF, JSON and manifest, never overwrites, keeps the index', async () => {
     folder = await mkdtemp(join(tmpdir(), 'ptp-test-'));
     const c1 = capture([1, 2, 3]);
     const c2 = capture([4, 5, 6]);
-    const first = await saveBundle(folder, c1, 'TLP:AMBER', make(c1));
-    const second = await saveBundle(folder, c2, 'TLP:AMBER', make(c2));
+    const first = await saveBundle(folder, c1, make(c1));
+    const second = await saveBundle(folder, c2, { ...make(c2), makePdfA3: async (json) => ({ bytes: json, pdfa: { target: '3u', validated: false } }) });
     assert.equal(first.id, '2026-12-12_103015_a__ptp');
     assert.equal(second.id, '2026-12-12_103015_a (1)__ptp');
     assert.deepEqual((await readdir(join(folder, first.id))).sort(), ['a.json', 'a.pdf', 'manifest.json']);
@@ -113,6 +122,11 @@ describe('saveBundle and rebuildIndex', () => {
     const record = JSON.parse(jsonBytes.toString('utf8')) as EvidenceRecord;
     assert.equal(record.files[0]?.sha256, await sha256Hex(new Uint8Array([1, 2, 3])));
     assert.equal(record.marking.tlp, 'TLP:AMBER');
+    assert.deepEqual(record.files[0]?.pdfa, { target: '2u', validated: false });
+    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.pdf', 'a.pdfa3.pdf', 'manifest.json']);
+    const manifest2 = JSON.parse(await readFile(join(folder, second.id, 'manifest.json'), 'utf8')) as Manifest;
+    assert.deepEqual(manifest2.files.map((f) => f.role), ['evidence-pdf', 'evidence-json', 'evidence-pdfa3']);
+    assert.equal(manifest2.files[2]?.pdfa?.target, '3u');
 
     const index = (await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n');
     assert.equal(index.length, 2);
@@ -160,3 +174,65 @@ describe('run without browser', () => {
     await rm(dir, { recursive: true, force: true });
   });
 });
+
+describe('PDF/A check', () => {
+  it('reads the --pdfa-check option', () => {
+    assert.equal(readOptions(['x'], {}).pdfaCheck, 'auto');
+    assert.equal(readOptions(['--pdfa-check', 'Docker', 'x'], {}).pdfaCheck, 'docker');
+    assert.throws(() => readOptions(['--pdfa-check', 'java', 'x'], {}), OptionError);
+  });
+  it('builds a hardened container command', () => {
+    const args = containerArgs('/tmp/abc', '2u');
+    for (const flag of ['--network', 'none', '--read-only', '--cap-drop', 'ALL', 'no-new-privileges', '/tmp/abc:/data:ro']) {
+      assert.ok(args.includes(flag), flag);
+    }
+    assert.ok(args.includes(VERAPDF_IMAGE));
+    assert.match(VERAPDF_IMAGE, /@sha256:[0-9a-f]{64}$/u);
+  });
+  it('reads veraPDF reports strictly', () => {
+    const job = (compliant: unknown) => JSON.stringify({ report: { jobs: [{ validationResult: [{ compliant }] }] } });
+    assert.equal(reportIsCompliant(job(true)), true);
+    assert.equal(reportIsCompliant(job(false)), false);
+    assert.equal(reportIsCompliant(job('true')), false);
+    assert.equal(reportIsCompliant('{"report":{"jobs":[]}}'), false);
+    assert.equal(reportIsCompliant('nicht json'), false);
+  });
+  it('falls back from level A to U and records the validator', async () => {
+    const raw = new TextEncoder().encode(MINI_PDF);
+    const docInfo = buildPdfDocumentInfo({ url: 'https://example.com/a', title: 'T', retrievedAt: new Date('2026-12-12T09:30:15Z'), offsetMinutes: 60 });
+    const c = { pdf: raw, rawPdf: raw, pdfaLevel: 'U', docInfo, baseName: 'a' } as unknown as Capture;
+    const seen: string[] = [];
+    const validator: Validator = {
+      kind: 'docker',
+      label: 'veraPDF test',
+      check: (_pdf, flavour) => {
+        seen.push(flavour);
+        return Promise.resolve(flavour !== '2a' && flavour !== '3a');
+      },
+    };
+    const main = await settlePdfA2(c, validator);
+    assert.deepEqual(main.status, { target: '2u', validated: true, validator: 'veraPDF test', result: 'pass' });
+    const copy = await buildPdfA3(c, main.level, new TextEncoder().encode('{}'), validator);
+    assert.equal(copy.status.target, '3u');
+    assert.deepEqual(seen, ['2a', '2u', '3u']);
+    const none = await settlePdfA2(c, { kind: 'none', label: '', check: () => Promise.resolve(false) });
+    assert.deepEqual(none.status, { target: '2u', validated: false });
+  });
+});
+
+/** Smallest PDF with a classic cross-reference table, for PDF/A building. */
+const MINI_PDF = [
+  '%PDF-1.4',
+  '1 0 obj <</Type /Catalog /Pages 2 0 R>> endobj',
+  '2 0 obj <</Type /Pages /Kids [] /Count 0>> endobj',
+  'xref',
+  '0 3',
+  '0000000000 65535 f ',
+  '0000000009 00000 n ',
+  '0000000056 00000 n ',
+  'trailer <</Size 3 /Root 1 0 R>>',
+  'startxref',
+  '106',
+  '%%EOF',
+  '',
+].join('\n');

@@ -24,16 +24,22 @@ export interface CliOptions {
   readonly tlp: TlpLabel;
   /** Admiralty Code rating given by the user, if any. */
   readonly rating?: Rating;
+  /** How to reach the PDF/A validator (default "auto"). */
+  readonly pdfaCheck: PdfaCheck;
   /** "index": rebuild index.jsonl of the output folder instead of saving pages. */
   readonly command: 'save' | 'index';
   readonly help: boolean;
   readonly version: boolean;
 }
 
+/** Ways to reach veraPDF; "off" skips the check. */
+export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
+const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
+
 /** A value given for an option that is not allowed; `option` names it. */
 export class OptionError extends Error {
-  readonly option: 'tlp' | 'rating';
-  constructor(option: 'tlp' | 'rating') {
+  readonly option: 'tlp' | 'rating' | 'pdfa-check';
+  constructor(option: 'tlp' | 'rating' | 'pdfa-check') {
     super(option);
     this.name = 'OptionError';
     this.option = option;
@@ -76,6 +82,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-adblock': { type: 'boolean', default: false },
       tlp: { type: 'string' },
       rating: { type: 'string' },
+      'pdfa-check': { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -89,6 +96,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   if (tlp === undefined) throw new OptionError('tlp');
   const rating = values.rating === undefined ? undefined : parseRating(values.rating);
   if (values.rating !== undefined && rating === undefined) throw new OptionError('rating');
+  const pdfaCheck = (values['pdfa-check'] ?? 'auto').toLowerCase() as PdfaCheck;
+  if (!PDFA_CHECKS.includes(pdfaCheck)) throw new OptionError('pdfa-check');
   const command = positionals[0] === 'index' ? 'index' : 'save';
   const input = command === 'index' ? positionals[1] : positionals[0];
   const outValue = values.out ?? env[OUT_DIR_ENV];
@@ -97,6 +106,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     outDir,
     adblock: values['no-adblock'] !== true,
     tlp,
+    pdfaCheck,
     ...(rating === undefined ? {} : { rating }),
     command,
     ...(input === undefined ? {} : { input }),

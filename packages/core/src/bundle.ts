@@ -10,6 +10,7 @@
  *   entries are validated (plain names, real checksums, no duplicates).
  */
 import { truncateUtf8 } from './filename.ts';
+import type { PdfAStatus } from './evidence.ts';
 import type { TlpLabel } from './marking.ts';
 import { formatIsoWithOffset } from './time.ts';
 
@@ -96,6 +97,8 @@ export interface BundleFile {
   readonly sizeBytes: number;
   readonly mediaType: string;
   readonly role: FileRole;
+  /** For PDF files: PDF/A claim and validation result. */
+  readonly pdfa?: PdfAStatus;
 }
 
 /** The manifest of one folder. */

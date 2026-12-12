@@ -32,6 +32,12 @@ export interface CliMessages {
   readonly badTlp: string;
   readonly badRating: string;
   readonly indexRebuilt: (entries: number, folder: string) => string;
+  readonly badCheck: string;
+  readonly checkReady: (label: string) => string;
+  readonly checkMissing: string;
+  readonly checkOff: string;
+  readonly checkResult: (pdf: string, pdfa3: string) => string;
+  readonly checkFailed: string;
   readonly incompleteFolder: (name: string) => string;
 }
 
@@ -42,7 +48,7 @@ const de: CliMessages = {
     '        print-to-pdf index [Ordner]      (index.jsonl neu aufbauen)',
     '',
     'Speichert jede Adresse der Liste in einem eigenen Beleg-Ordner',
-    '(Datum_Uhrzeit_Name__ptp) mit PDF, JSON-Datei und manifest.json.',
+    '(Datum_Uhrzeit_Name__ptp) mit PDF/A-2, JSON-Datei, PDF/A-3 und manifest.json.',
     'Eine Adresse pro Zeile. Leere Zeilen und Zeilen mit # werden übersprungen.',
     '',
     'Optionen:',
@@ -55,6 +61,8 @@ const de: CliMessages = {
     '                        (Standard: clear)',
     '  --rating <Wert>       eigene Bewertung nach Admiralty Code, z. B. B2',
     '                        (Standard: F6 = nicht bewertet)',
+    '  --pdfa-check <Weg>    PDF/A mit veraPDF prüfen: auto, local, docker, podman, off',
+    '                        (Standard: auto = was installiert ist)',
     '  --chrome <Pfad>       Pfad zu Chrome (Standard: installiertes Google Chrome)',
     '  --help                Diese Hilfe',
     '  --version             Version anzeigen',
@@ -86,6 +94,14 @@ const de: CliMessages = {
   badRating: 'Unbekannte Bewertung. Erlaubt: Buchstabe A–F und Zahl 1–6, z. B. B2.',
   indexRebuilt: (n, folder) => `index.jsonl neu aufgebaut: ${n} Belege in ${folder}`,
   incompleteFolder: (name) => `Unvollständig (keine manifest.json oder JSON-Datei): ${name}`,
+  badCheck: 'Unbekannter Wert für --pdfa-check. Erlaubt: auto, local, docker, podman, off.',
+  checkReady: (label) => `PDF/A-Prüfung: an (${label})`,
+  checkMissing:
+    'PDF/A-Prüfung: nicht verfügbar. Die Dateien werden als PDF/A-2u geschrieben, aber nicht geprüft. ' +
+    'Anleitung zur Prüfung: siehe docs/anleitung.md, Abschnitt PDF/A.',
+  checkOff: 'PDF/A-Prüfung: aus',
+  checkResult: (pdf, pdfa3) => `      PDF/A geprüft: ${pdf}, Zusatzkopie ${pdfa3}`,
+  checkFailed: '      Achtung: Die PDF/A-Prüfung ist fehlgeschlagen. Die Datei ist gespeichert, aber nicht als PDF/A bestätigt.',
 };
 
 const en: CliMessages = {
@@ -95,7 +111,7 @@ const en: CliMessages = {
     '       print-to-pdf index [folder]       (rebuild index.jsonl)',
     '',
     'Saves every address in the list in its own evidence folder',
-    '(date_time_name__ptp) with PDF, JSON file and manifest.json.',
+    '(date_time_name__ptp) with PDF/A-2, JSON file, PDF/A-3 and manifest.json.',
     'One address per line. Empty lines and lines starting with # are skipped.',
     '',
     'Options:',
@@ -108,6 +124,8 @@ const en: CliMessages = {
     '                        (default: clear)',
     '  --rating <value>      your own Admiralty Code rating, e.g. B2',
     '                        (default: F6 = not assessed)',
+    '  --pdfa-check <how>    check PDF/A with veraPDF: auto, local, docker, podman, off',
+    '                        (default: auto = whatever is installed)',
     '  --chrome <path>       Path to Chrome (default: installed Google Chrome)',
     '  --help                Show this help',
     '  --version             Show the version',
@@ -139,6 +157,14 @@ const en: CliMessages = {
   badRating: 'Unknown rating. Allowed: a letter A–F and a number 1–6, e.g. B2.',
   indexRebuilt: (n, folder) => `index.jsonl rebuilt: ${n} captures in ${folder}`,
   incompleteFolder: (name) => `Incomplete (no manifest.json or JSON file): ${name}`,
+  badCheck: 'Unknown value for --pdfa-check. Allowed: auto, local, docker, podman, off.',
+  checkReady: (label) => `PDF/A check: on (${label})`,
+  checkMissing:
+    'PDF/A check: not available. Files are written as PDF/A-2u but not checked. ' +
+    'How to set up the check: see docs/guide.md, section PDF/A.',
+  checkOff: 'PDF/A check: off',
+  checkResult: (pdf, pdfa3) => `      PDF/A checked: ${pdf}, extra copy ${pdfa3}`,
+  checkFailed: '      Warning: the PDF/A check failed. The file is saved but not confirmed as PDF/A.',
 };
 
 /**

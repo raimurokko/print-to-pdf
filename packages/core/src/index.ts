@@ -9,14 +9,17 @@ export { escapeHtml, footerTemplate, headerTemplate, type FooterInput, type Head
 export { buildPrintSettings, type PrintInput, type PrintSettings, type PrintToPdfParams } from './print-options.ts';
 export {
   buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, EVIDENCE_SCHEMA_VERSION, evidenceToJson, sha256Hex,
-  type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type EvidenceInput, type EvidenceRecord, type PdfDocumentInfo,
+  type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type PdfAStatus, type EvidenceInput, type EvidenceRecord, type PdfDocumentInfo,
 } from './evidence.ts';
 export { formatIsoWithOffset, formatPdfDate, localOffsetMinutes } from './time.ts';
 export { localeFromTag, messagesFor, type Locale, type Messages } from './messages.ts';
 export { cleanText, parseWebUrl, redactUrl } from './text.ts';
 export { TOOL_NAME, TOOL_VERSION } from './version.ts';
-export { capturePage, evidenceForCapture, type Capture, type CaptureOptions, type CdpSend } from './capture.ts';
-export { applyPdfMetadata, pdfTextString, UnsupportedPdfError } from './pdf-metadata.ts';
+export { capturePage, evidenceForCapture, pdfa3Copy, pdfaVariant, type Capture, type CaptureOptions, type CdpSend } from './capture.ts';
+export {
+  applyPdfMetadata, pdfTextString, toPdfA, UnsupportedPdfError, type PdfALevel, type PdfAOptions, type PdfAPart, type PdfAttachment,
+} from './pdf-metadata.ts';
+export { buildSrgbIcc, SRGB_DESCRIPTION } from './icc.ts';
 export {
   BUNDLE_SUFFIX, buildManifest, bundleFileName, bundleFolderName, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
   MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, validateBundleFile,

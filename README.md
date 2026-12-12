@@ -7,7 +7,7 @@ Speichert Webseiten als Beleg-PDF: in der Druckansicht der Seite, ohne Hintergr�
 `https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
 → `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
 
-Jede Seite bekommt einen eigenen Ordner `Datum_Uhrzeit_Name__ptp` mit dem PDF, einer JSON-Datei (Adresse, Abrufzeit, Prüfsumme, TLP-Kennzeichen, Bewertung nach Admiralty Code, Hinweis „nicht vertrauenswürdiger Inhalt“) und einer `manifest.json` mit den Prüfsummen aller Dateien. So lassen sich die Belege später maschinell auswerten; der Aufbau ist als JSON-Schema in [`schema/`](schema/) beschrieben.
+Jede Seite bekommt einen eigenen Ordner `Datum_Uhrzeit_Name__ptp` mit dem PDF als **PDF/A-2** (Archivformat), einer PDF/A-3-Kopie mit eingebetteter JSON-Datei, einer JSON-Datei (Adresse, Abrufzeit, Prüfsumme, TLP-Kennzeichen, Bewertung nach Admiralty Code, Hinweis „nicht vertrauenswürdiger Inhalt“) und einer `manifest.json` mit den Prüfsummen aller Dateien. So lassen sich die Belege später maschinell auswerten; der Aufbau ist als JSON-Schema in [`schema/`](schema/) beschrieben.
 
 **Stand:** Kernmodul, Kommandozeile und Chrome-Erweiterung funktionieren. Safari folgt später.
 
@@ -36,6 +36,8 @@ node packages/cli/src/main.ts links.txt
 Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt das Werkzeug zusätzlich `index.jsonl` (eine Zeile je Beleg, neu aufbauen mit `print-to-pdf index <Ordner>`). Nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--tlp <Stufe>`, `--rating <Wert>`, `--chrome <Pfad>`, `--help`.
 
 **Werbefilter:** Standardmäßig werden Werbung und Tracker mit öffentlichen Filterlisten (EasyList, EasyPrivacy, uBlock-Origin-Listen) blockiert und Werbeflächen ausgeblendet. Die Listen werden höchstens einmal pro Woche geladen; der Filter fügt keine Skripte in die Seite ein und stimmt nichts zu. Die JSON-Datei vermerkt unter `adBlocking`, ob gefiltert wurde. `--no-adblock` speichert die Seite wie geliefert.
+
+**PDF/A-Prüfung:** Ist das Prüfprogramm veraPDF vorhanden – am besten abgeschottet über Docker oder Podman, ohne Java auf dem Rechner –, prüft die Kommandozeile jedes PDF und trägt das Ergebnis in die JSON-Datei ein. Einrichtung: [Anleitung, Abschnitt 4](docs/anleitung.md#pdfa-archivformat-und-prüfung).
 
 **Grenze:** Chrome läuft ohne Fenster, ohne Anmeldung und ohne Cookies. Zustimmungs- oder Abo-Auswahl und Bezahlschranken können deshalb im PDF stehen (zum Beispiel bei Spiegel oder heise online). Für solche Seiten die Erweiterung nutzen.
 
@@ -84,7 +86,7 @@ Saves web pages as evidence PDFs: using the page's print layout, without backgro
 `https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
 → `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
 
-Each page gets its own folder `date_time_name__ptp` with the PDF, a JSON file (address, time of retrieval, checksum, TLP label, Admiralty Code rating, note "untrusted content") and a `manifest.json` with the checksums of all files. This makes the evidence easy to process by software later; the structure is described as JSON schema in [`schema/`](schema/).
+Each page gets its own folder `date_time_name__ptp` with the PDF as **PDF/A-2** (archive format), a PDF/A-3 copy with the JSON file embedded, a JSON file (address, time of retrieval, checksum, TLP label, Admiralty Code rating, note "untrusted content") and a `manifest.json` with the checksums of all files. This makes the evidence easy to process by software later; the structure is described as JSON schema in [`schema/`](schema/).
 
 **Status:** Core module, command-line tool and Chrome extension work. Safari comes later.
 
@@ -113,6 +115,8 @@ node packages/cli/src/main.ts links.txt
 The capture folders go to `~/Downloads` or the chosen folder; there the tool also keeps `index.jsonl` (one line per capture; rebuild with `print-to-pdf index <folder>`). Nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--tlp <level>`, `--rating <value>`, `--chrome <path>`, `--help`.
 
 **Ad filter:** By default, adverts and trackers are blocked with public filter lists (EasyList, EasyPrivacy, uBlock Origin lists) and ad boxes are hidden. The lists are downloaded at most once a week; the filter adds no scripts to the page and accepts nothing. The JSON file notes under `adBlocking` whether the page was filtered. `--no-adblock` saves the page as delivered.
+
+**PDF/A check:** If the veraPDF checker is available – best sealed off through Docker or Podman, without Java on your computer – the command line checks every PDF and writes the result into the JSON file. Setup: [guide, section 4](docs/guide.md#pdfa-archive-format-and-check).
 
 **Limit:** Chrome runs without a window, without sign-in and without cookies. Consent or subscription choices and paywalls may therefore appear in the PDF (for example on Spiegel or heise online). Use the extension for those pages.
 

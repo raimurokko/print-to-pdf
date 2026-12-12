@@ -66,6 +66,17 @@ export interface EvidenceFile {
   readonly sizeBytes: number;
   /** True if made by our own processing (e.g. Markdown), not by the browser. */
   readonly derived?: boolean;
+  /** PDF/A level claimed in the file and whether a validator confirmed it. */
+  readonly pdfa?: PdfAStatus;
+}
+
+/** PDF/A claim of a file and the validation result. */
+export interface PdfAStatus {
+  readonly target: '2a' | '2u' | '2b' | '3a' | '3u' | '3b';
+  readonly validated: boolean;
+  /** Validator name and version, e.g. "veraPDF 1.30.4". */
+  readonly validator?: string;
+  readonly result?: 'pass' | 'fail';
 }
 
 /** Input for buildEvidenceRecord. */
@@ -183,6 +194,17 @@ function freezeAdBlocking(value: AdBlocking): AdBlocking {
 }
 
 /**
+ * What: Checks and copies a PDF/A status.
+ * Why: A record must never claim a validation that did not happen.
+ * Security/quality: "result" is only allowed together with validated: true.
+ */
+function freezePdfA(value: PdfAStatus): PdfAStatus {
+  if (!/^[23][abu]$/u.test(value.target)) throw new TypeError('Unknown PDF/A target');
+  if (!value.validated && value.result !== undefined) throw new TypeError('A result needs a validation');
+  return Object.freeze({ ...value });
+}
+
+/**
  * What: Builds and validates the evidence record for one capture.
  * Why: One fixed structure lets later tools rely on field names and formats.
  * Security/quality: Rejects non-web URLs, malformed checksums, bad sizes,
@@ -208,6 +230,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
       sizeBytes: checked.sizeBytes,
       mediaType: checked.mediaType,
       ...(file.derived === undefined ? {} : { derived: file.derived }),
+      ...(file.pdfa === undefined ? {} : { pdfa: freezePdfA(file.pdfa) }),
     });
   });
   if (!files.some((file) => file.role === 'evidence-pdf')) throw new TypeError('The record needs the evidence PDF');

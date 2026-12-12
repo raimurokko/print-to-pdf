@@ -15,7 +15,8 @@ import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs
 import { join } from 'node:path';
 import {
   buildManifest, bundleFileName, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
-  mediaTypeOf, sha256Hex, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type TlpLabel,
+  mediaTypeOf, sha256Hex, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
+  type TlpLabel,
 } from '@print-to-pdf/core';
 
 /** Most counters tried for one folder name before giving up. */
@@ -49,9 +50,23 @@ async function claimFolder(outDir: string, capture: Capture): Promise<{ id: stri
  * Security/quality: Flag "wx" refuses to overwrite; the checksum is taken
  *   from the bytes that were written.
  */
-async function addFile(folder: string, name: string, role: BundleFile['role'], data: Uint8Array): Promise<BundleFile> {
+async function addFile(folder: string, name: string, role: BundleFile['role'], data: Uint8Array, pdfa?: PdfAStatus): Promise<BundleFile> {
   await writeFile(join(folder, name), data, { flag: 'wx', mode: 0o644 });
-  return { path: name, sha256: await sha256Hex(data), sizeBytes: data.byteLength, mediaType: mediaTypeOf(role), role };
+  return {
+    path: name, sha256: await sha256Hex(data), sizeBytes: data.byteLength, mediaType: mediaTypeOf(role), role,
+    ...(pdfa === undefined ? {} : { pdfa }),
+  };
+}
+
+/** What goes into one capture folder besides what the capture itself holds. */
+export interface BundleContent {
+  /** The PDF/A-2 bytes to save (possibly rebuilt at another level). */
+  readonly pdf: Uint8Array;
+  readonly pdfa: PdfAStatus;
+  readonly tlp: TlpLabel;
+  readonly makeRecord: (id: string, files: readonly EvidenceFile[]) => EvidenceRecord;
+  /** Builds the PDF/A-3 copy that embeds the finished JSON record. */
+  readonly makePdfA3?: (recordJson: Uint8Array) => Promise<{ readonly bytes: Uint8Array; readonly pdfa: PdfAStatus }>;
 }
 
 /** Result of saving one capture. */
@@ -63,25 +78,30 @@ export interface SavedBundle {
 }
 
 /**
- * What: Saves a capture as a folder: PDF, JSON record, manifest; then adds a
- *   line to index.jsonl.
- * Why: Order matters: the record lists the PDF's checksum, the manifest
- *   lists both, and the index points to the finished folder.
+ * What: Saves a capture as a folder: PDF/A-2, JSON record, PDF/A-3 copy
+ *   (which embeds the record), manifest; then adds a line to index.jsonl.
+ * Why: Order matters: the record lists the PDF's checksum, the PDF/A-3 copy
+ *   embeds the finished record, the manifest lists all of them, and the
+ *   index points to the finished folder.
  * Security/quality: `makeRecord` receives the final folder name and file
  *   list, so the record always describes the files that really exist.
  */
-export async function saveBundle(
-  outDir: string,
-  capture: Capture,
-  tlp: TlpLabel,
-  makeRecord: (id: string, files: readonly EvidenceFile[]) => EvidenceRecord,
-): Promise<SavedBundle> {
+export async function saveBundle(outDir: string, capture: Capture, content: BundleContent): Promise<SavedBundle> {
   const { id, path } = await claimFolder(outDir, capture);
   const pdfName = bundleFileName(capture.baseName, 'evidence-pdf');
-  const pdf = await addFile(path, pdfName, 'evidence-pdf', capture.pdf);
-  const record = makeRecord(id, [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes }]);
-  const json = await addFile(path, bundleFileName(capture.baseName, 'evidence-json'), 'evidence-json', new TextEncoder().encode(evidenceToJson(record)));
-  const manifest = buildManifest({ id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp, files: [pdf, json] });
+  const pdf = await addFile(path, pdfName, 'evidence-pdf', content.pdf, content.pdfa);
+  const record = content.makeRecord(id, [
+    { role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa: content.pdfa },
+  ]);
+  const jsonBytes = new TextEncoder().encode(evidenceToJson(record));
+  const json = await addFile(path, bundleFileName(capture.baseName, 'evidence-json'), 'evidence-json', jsonBytes);
+  const files = [pdf, json];
+  if (content.makePdfA3 !== undefined) {
+    const copy = await content.makePdfA3(jsonBytes);
+    files.push(await addFile(path, bundleFileName(capture.baseName, 'evidence-pdfa3'), 'evidence-pdfa3', copy.bytes, copy.pdfa));
+  }
+  const tlp = content.tlp;
+  const manifest = buildManifest({ id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp, files });
   await writeFile(join(path, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
   await appendFile(join(outDir, INDEX_NAME), indexLine(indexEntryFor(record)), { mode: 0o644 });
   return { id, folder: path, pdfName, record };

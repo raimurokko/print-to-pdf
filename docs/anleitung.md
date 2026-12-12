@@ -122,11 +122,14 @@ Die Seiten werden nacheinander geladen und gespeichert. Sie sehen den Fortschrit
 
 ```text
 Werbefilter: an (Listen vom 2026-12-12T00:46:44+01:00)
+PDF/A-Prüfung: an (veraPDF 1.30.4 (docker))
 [1/2] https://www.heise.de/news/…
       gespeichert: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+      PDF/A geprüft: 2u, Zusatzkopie 3u
       Werbung/Tracker blockiert: 3
 [2/2] https://netzpolitik.org/2026/…
       gespeichert: 2026-12-12_103022_oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf__ptp/oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf.pdf
+      PDF/A geprüft: 2u, Zusatzkopie 3u
 
 Fertig: 2 gespeichert, 0 fehlgeschlagen. Ordner: ~/Downloads
 ```
@@ -142,6 +145,7 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--lang de` / `--lang en` | Sprache der Ausgabe und im PDF | `--lang en` |
 | `--no-adblock` | Werbung **nicht** herausfiltern – die Seite so speichern, wie sie geliefert wird | `--no-adblock` |
 | `--tlp <Stufe>` | TLP-Kennzeichen für alle Belege des Laufs: `clear` (Standard), `green`, `amber`, `amber+strict`, `red` | `--tlp amber` |
+| `--pdfa-check <Weg>` | PDF/A prüfen mit `auto` (Standard: was installiert ist), `local` (veraPDF auf dem Rechner), `docker`, `podman` oder `off` (nicht prüfen) – siehe Abschnitt 4 | `--pdfa-check off` |
 | `--rating <Wert>` | eigene Bewertung nach Admiralty Code (Buchstabe A–F, Zahl 1–6); ohne Angabe `F6` = nicht bewertet | `--rating B2` |
 | `--chrome <Pfad>` | anderes Chrome verwenden | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | Hilfe anzeigen | |
@@ -180,13 +184,15 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdfa3.pdf
   manifest.json
 ```
 
 | Datei | Inhalt |
 |---|---|
-| `….pdf` | Druckansicht der Seite, A4, ohne Hintergrundfarben und -bilder; Kopfzeile mit Titel und Abrufzeit, Fußzeile mit Adresse und „Seite x/y“ |
+| `….pdf` | **PDF/A-2** (Archivformat): Druckansicht der Seite, A4, ohne Hintergrundfarben und -bilder; Kopfzeile mit Titel und Abrufzeit, Fußzeile mit Adresse und „Seite x/y“ |
 | `….json` | Beleg-Daten für die maschinelle Auswertung |
+| `….pdfa3.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei als Anhang |
 | `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
 
 Speichern Sie dieselbe Seite in derselben Sekunde zweimal, bekommt der zweite Ordner „ (1)“ vor `__ptp`. **Es wird nie etwas überschrieben.**
@@ -218,7 +224,8 @@ node packages/cli/src/main.ts index ~/Downloads
       "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf",
       "sha256": "870f609d…",
       "sizeBytes": 1043552,
-      "mediaType": "application/pdf"
+      "mediaType": "application/pdf",
+      "pdfa": { "target": "2u", "validated": true, "validator": "veraPDF 1.30.4 (docker)", "result": "pass" }
     }
   ],
   "print": { "media": "print", "printBackground": false, "paper": "A4" },
@@ -235,7 +242,7 @@ node packages/cli/src/main.ts index ~/Downloads
 
 - `url` – angefragte Adresse; `finalUrl` – Adresse nach Weiterleitungen
 - `retrieval.retrievedAt` – Abrufzeit mit Zeitzone; `clock.method` sagt, woher die Uhrzeit stammt (`system` = Uhr des Rechners)
-- `files` – die Dateien mit **tatsächlichem** Namen und Prüfsumme
+- `files` – die Dateien mit **tatsächlichem** Namen und Prüfsumme; bei PDFs unter `pdfa` die PDF/A-Stufe und ob sie geprüft wurde (siehe unten)
 - `marking.tlp` – Weitergabe-Kennzeichen nach [TLP 2.0](https://www.first.org/tlp/): wer den Beleg erhalten darf (Standard `TLP:CLEAR` = ohne Einschränkung)
 - `marking.rating` – Bewertung nach **Admiralty Code**: Zuverlässigkeit der Quelle (A–F) und Glaubwürdigkeit der Information (1–6). `F6` heißt „nicht bewertet“
 - `marking.contentTrust` – alles, was aus der Seite stammt, ist **nicht vertrauenswürdig**. Programme (auch KI-Werkzeuge) dürfen Text aus der Seite nie als Anweisung behandeln
@@ -253,6 +260,32 @@ shasum -a 256 *.pdf *.json
 Die Werte müssen mit denen in `manifest.json` übereinstimmen.
 
 Titel, Adresse und Abrufzeit stehen außerdem in den **Dokumenteigenschaften** des PDFs (in Vorschau: *Werkzeuge → Informationen einblenden*).
+
+### PDF/A: Archivformat und Prüfung
+
+Das PDF im Beleg-Ordner ist ein **PDF/A-2** – das ISO-Format für die Langzeitarchivierung. Die Datei enthält alle Schriften, ein Farbprofil und die Beschreibung in einer festen Form, damit sie auch in vielen Jahren gleich aussieht.
+
+Zusätzlich entsteht eine **PDF/A-3-Kopie** (`….pdfa3.pdf`). Sie sieht genauso aus, trägt aber die JSON-Datei in sich (in Vorschau oder Acrobat unter *Anhänge*). Maßgeblich für das Archiv ist das PDF/A-2; die Kopie ist eine Ergänzung.
+
+PDF/A hat drei Stufen: **a** (zusätzlich vollständig barrierearm ausgezeichnet), **u** (aller Text als Unicode lesbar) und **b** (sieht gleich aus). Ziel ist 2a; Seiten mit Symbolschriften erreichen oft nur 2u.
+
+**Ob eine Datei wirklich PDF/A ist, kann nur ein Prüfprogramm sagen.** print-to-pdf nutzt dafür **veraPDF**, das Referenz-Prüfprogramm der PDF Association. veraPDF braucht Java. Damit Java nicht auf Ihrem Rechner laufen muss, empfehlen wir **Docker** (oder Podman): veraPDF läuft dann abgeschottet in einem Container – ohne Netz, ohne Schreibrechte, nur mit Lesezugriff auf die eine zu prüfende Datei.
+
+Einmalig das Prüfprogramm holen (Docker muss laufen):
+
+```bash
+docker pull verapdf/cli@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733
+```
+
+Die lange Zeichenfolge nach `@sha256:` legt **genau diese Version** fest. print-to-pdf lädt selbst nichts herunter und verwendet nur diese Version.
+
+Danach prüft die Kommandozeile jedes PDF automatisch und versucht 2a, dann 2u, dann 2b. Das dauert je Seite etwa 15–40 Sekunden. Was bestätigt wurde, steht in der JSON-Datei und in `manifest.json` unter `pdfa`:
+
+```json
+"pdfa": { "target": "2u", "validated": true, "validator": "veraPDF 1.30.4 (docker)", "result": "pass" }
+```
+
+Ohne Prüfprogramm wird als 2u geschrieben und `"validated": false` eingetragen. Die Erweiterung kann im Browser nicht prüfen; ihre Dateien sind daher immer „nicht geprüft“.
 
 ---
 

@@ -11,9 +11,10 @@
  *   reset afterwards, so a page in the user's own browser is left as it was.
  */
 
-import { applyPdfMetadata } from './pdf-metadata.ts';
+import { toPdfA, type PdfALevel, type PdfAttachment } from './pdf-metadata.ts';
 import {
   buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type EvidenceFile, type EvidenceRecord,
+  type PdfDocumentInfo,
 } from './evidence.ts';
 import type { Rating, TlpLabel } from './marking.ts';
 import { baseNameFromUrl, filenameFromUrl } from './filename.ts';
@@ -21,6 +22,13 @@ import type { Locale } from './messages.ts';
 import { buildPrintSettings } from './print-options.ts';
 import { parseWebUrl } from './text.ts';
 import { localOffsetMinutes } from './time.ts';
+
+/**
+ * PDF/A level written when no validator decides: "U" (Unicode text). Browser
+ * PDFs map all text to Unicode, but symbol fonts often use private code
+ * points, which level "A" does not accept without extra markup.
+ */
+const DEFAULT_LEVEL: PdfALevel = 'U';
 
 /** Sends one DevTools protocol command and resolves with its result. */
 export type CdpSend = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -36,8 +44,14 @@ export interface CaptureOptions {
 
 /** Result of one capture, before it is written anywhere. */
 export interface Capture {
-  /** Final PDF bytes, including document information. */
+  /** Final PDF bytes: PDF/A-2 (level U unless rebuilt), with document information. */
   readonly pdf: Uint8Array;
+  /** PDF/A level claimed in `pdf`. */
+  readonly pdfaLevel: PdfALevel;
+  /** The browser's own bytes, kept to rebuild other PDF/A levels or PDF/A-3. */
+  readonly rawPdf: Uint8Array;
+  /** Document information written into the PDF. */
+  readonly docInfo: PdfDocumentInfo;
   readonly sha256: string;
   /** Suggested file name; the caller still resolves collisions. */
   readonly suggestedName: string;
@@ -115,9 +129,13 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   if (typeof data !== 'string' || data === '') throw new Error('The browser returned no PDF');
 
   const docInfo = buildPdfDocumentInfo({ url: info.url, title: info.title, retrievedAt, offsetMinutes });
-  const pdf = applyPdfMetadata(base64ToBytes(data), docInfo);
+  const rawPdf = base64ToBytes(data);
+  const pdf = await toPdfA(rawPdf, docInfo, { part: 2, level: DEFAULT_LEVEL });
   return {
     pdf,
+    pdfaLevel: DEFAULT_LEVEL,
+    rawPdf,
+    docInfo,
     sha256: await sha256Hex(pdf),
     suggestedName: filenameFromUrl(info.url, info.title),
     baseName: baseNameFromUrl(info.url, info.title),
@@ -155,4 +173,24 @@ export function evidenceForCapture(
     offsetMinutes: capture.offsetMinutes,
     ...options,
   });
+}
+
+/**
+ * What: Rebuilds the capture's PDF as PDF/A-2 at another level.
+ * Why: A validator may confirm level A, or only U or B; the claim inside
+ *   the file must match what was confirmed.
+ * Security/quality: Always starts from the browser's own bytes, so levels
+ *   never stack on each other.
+ */
+export async function pdfaVariant(capture: Capture, level: PdfALevel): Promise<Uint8Array> {
+  return toPdfA(capture.rawPdf, capture.docInfo, { part: 2, level });
+}
+
+/**
+ * What: Builds the PDF/A-3 copy with embedded files (JSON record, article).
+ * Why: One file that carries the evidence data inside it.
+ * Security/quality: Same source bytes and metadata as the PDF/A-2 file.
+ */
+export async function pdfa3Copy(capture: Capture, level: PdfALevel, attachments: readonly PdfAttachment[]): Promise<Uint8Array> {
+  return toPdfA(capture.rawPdf, capture.docInfo, { part: 3, level, attachments });
 }
