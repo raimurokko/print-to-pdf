@@ -50,6 +50,10 @@ describe('readOptions', () => {
     assert.equal(resolveOutDir('~', '/work', '/home-x'), '/home-x');
     assert.equal(resolveOutDir('a/../b', '/work', '/home-x'), '/work/b');
   });
+  it('filters adverts by default and can be switched off', () => {
+    assert.equal(readOptions(['x'], {}).adblock, true);
+    assert.equal(readOptions(['--no-adblock', 'x'], {}).adblock, false);
+  });
   it('rejects bad time limits and unknown options', () => {
     assert.throws(() => readOptions(['--timeout', '2', 'x'], {}), RangeError);
     assert.throws(() => readOptions(['--timeout', 'abc', 'x'], {}), RangeError);

@@ -9,7 +9,7 @@ export { escapeHtml, footerTemplate, headerTemplate, type FooterInput, type Head
 export { buildPrintSettings, type PrintInput, type PrintSettings, type PrintToPdfParams } from './print-options.ts';
 export {
   buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, EVIDENCE_SCHEMA_VERSION, evidenceToJson, sha256Hex,
-  type CaptureSource, type EvidenceInput, type EvidenceRecord, type PdfDocumentInfo,
+  type AdBlocking, type CaptureSource, type EvidenceInput, type EvidenceRecord, type PdfDocumentInfo,
 } from './evidence.ts';
 export { formatIsoWithOffset, formatPdfDate, localOffsetMinutes } from './time.ts';
 export { localeFromTag, messagesFor, type Locale, type Messages } from './messages.ts';

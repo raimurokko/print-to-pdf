@@ -12,7 +12,7 @@
  */
 
 import { applyPdfMetadata } from './pdf-metadata.ts';
-import { buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type CaptureSource, type EvidenceRecord } from './evidence.ts';
+import { buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type EvidenceRecord } from './evidence.ts';
 import { filenameFromUrl } from './filename.ts';
 import type { Locale } from './messages.ts';
 import { buildPrintSettings } from './print-options.ts';
@@ -128,7 +128,12 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
  * Why: The file name is only known after the caller has resolved collisions.
  * Security/quality: Delegates all validation to buildEvidenceRecord.
  */
-export function evidenceForCapture(capture: Capture, fileName: string, source: CaptureSource): EvidenceRecord {
+export function evidenceForCapture(
+  capture: Capture,
+  fileName: string,
+  source: CaptureSource,
+  adBlocking?: AdBlocking,
+): EvidenceRecord {
   return buildEvidenceRecord({
     url: capture.url,
     finalUrl: capture.finalUrl,
@@ -139,5 +144,6 @@ export function evidenceForCapture(capture: Capture, fileName: string, source: C
     pdfSha256: capture.sha256,
     pdfSizeBytes: capture.pdf.byteLength,
     source,
+    ...(adBlocking === undefined ? {} : { adBlocking }),
   });
 }

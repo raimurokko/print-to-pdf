@@ -81,6 +81,30 @@ describe('buildEvidenceRecord', () => {
   });
 });
 
+describe('adBlocking note', () => {
+  it('is omitted when not given', () => assert.equal('adBlocking' in buildEvidenceRecord(base), false));
+  it('records filter lists and counts', () => {
+    const r = buildEvidenceRecord({
+      ...base,
+      adBlocking: { mode: 'filter-lists', lists: ['easylist/easylist.txt'], listsFetchedAt: '2026-12-12T10:00:00+01:00', blockedRequests: 42, hiddenElements: true },
+    });
+    assert.deepEqual(r.adBlocking, {
+      mode: 'filter-lists', lists: ['easylist/easylist.txt'], listsFetchedAt: '2026-12-12T10:00:00+01:00', blockedRequests: 42, hiddenElements: true,
+    });
+    assert.ok(Object.isFrozen(r.adBlocking));
+  });
+  it('records off, browser and unavailable', () => {
+    assert.deepEqual(buildEvidenceRecord({ ...base, adBlocking: { mode: 'off' } }).adBlocking, { mode: 'off' });
+    assert.deepEqual(buildEvidenceRecord({ ...base, adBlocking: { mode: 'browser' } }).adBlocking, { mode: 'browser' });
+    assert.deepEqual(buildEvidenceRecord({ ...base, adBlocking: { mode: 'unavailable', reason: 'offline\n' } }).adBlocking, { mode: 'unavailable', reason: 'offline' });
+  });
+  it('rejects bad values', () => {
+    const bad = { mode: 'filter-lists', lists: [], listsFetchedAt: 'x', blockedRequests: -1, hiddenElements: false } as const;
+    assert.throws(() => buildEvidenceRecord({ ...base, adBlocking: bad }), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, adBlocking: { mode: 'magic' } as never }), TypeError);
+  });
+});
+
 describe('buildPdfDocumentInfo', () => {
   const info = buildPdfDocumentInfo({ url: 'https://u:p@example.com/a', title: 'Titel', retrievedAt: base.retrievedAt, offsetMinutes: 60 });
   it('sets title, subject = URL and creation date', () => {

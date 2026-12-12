@@ -68,7 +68,7 @@ export async function captureTab(tabId: number): Promise<string> {
     saveAs: false,
   });
   const pdfName = baseName(await waitForDownload(pdfId));
-  const json = new TextEncoder().encode(evidenceToJson(evidenceForCapture(capture, pdfName, 'extension')));
+  const json = new TextEncoder().encode(evidenceToJson(evidenceForCapture(capture, pdfName, 'extension', { mode: 'browser' })));
   const jsonId = await chrome.downloads.download({
     url: dataUrl('application/json', json),
     filename: downloadPath(subfolder, sidecarFilename(pdfName)),

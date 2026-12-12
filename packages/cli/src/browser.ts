@@ -10,6 +10,8 @@
  */
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import { capturePage, type Capture, type CdpSend, type Locale } from '@print-to-pdf/core';
+import type { FiltersEngine } from '@ghostery/adblocker';
+import { blockRequests, hideAdElements } from './adblock.ts';
 
 /** Most scroll steps used to trigger lazy loading on long pages. */
 const MAX_SCROLL_STEPS = 40;
@@ -58,22 +60,37 @@ async function settle(page: Page): Promise<void> {
   await page.waitForNetworkIdle({ idleTime: 500, timeout: 8_000 }).catch(() => undefined);
 }
 
+/** Result of one page: the capture and what the ad filter did. */
+export interface PageResult {
+  readonly capture: Capture;
+  readonly blockedRequests: number;
+  readonly hiddenElements: boolean;
+}
+
 /**
  * What: Loads one address in a fresh context and captures it.
- * Why: One isolated run per address keeps captures independent.
+ * Why: One isolated run per address keeps captures independent. With a
+ *   filter engine, adverts and trackers are blocked while loading and
+ *   leftover ad boxes are hidden before printing.
  * Security/quality: HTTP errors (4xx, 5xx) are reported instead of saving an
  *   error page as evidence. The context is closed in every case.
  */
 export async function capturePageAt(
   browser: Browser,
   url: string,
-  options: { readonly locale: Locale; readonly timeoutMs: number; readonly httpError: (status: number) => string },
-): Promise<Capture> {
+  options: {
+    readonly locale: Locale;
+    readonly timeoutMs: number;
+    readonly httpError: (status: number) => string;
+    readonly filters?: FiltersEngine;
+  },
+): Promise<PageResult> {
   const context = await browser.createBrowserContext();
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(options.timeoutMs);
     page.setDefaultNavigationTimeout(options.timeoutMs);
+    const stats = options.filters === undefined ? { blockedRequests: 0 } : await blockRequests(page, options.filters);
     const response = await page.goto(url, { waitUntil: 'load' });
     const status = response?.status() ?? 0;
     if (status >= 400) throw new PageError(options.httpError(status));
@@ -81,8 +98,10 @@ export async function capturePageAt(
     await page.evaluate(SCROLL_SCRIPT);
     await settle(page);
     const session = await page.createCDPSession();
+    const hiddenElements = options.filters === undefined ? false : await hideAdElements(page, session, options.filters);
     const send: CdpSend = (method, params) => session.send(method as never, params as never);
-    return await capturePage(send, { requestedUrl: url, locale: options.locale });
+    const capture = await capturePage(send, { requestedUrl: url, locale: options.locale });
+    return { capture, blockedRequests: stats.blockedRequests, hiddenElements };
   } finally {
     await context.close().catch(() => undefined);
   }

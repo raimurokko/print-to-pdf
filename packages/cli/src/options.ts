@@ -18,6 +18,8 @@ export interface CliOptions {
   readonly chromePath?: string;
   /** Absolute output folder. */
   readonly outDir: string;
+  /** Block adverts and trackers with filter lists (default true). */
+  readonly adblock: boolean;
   readonly help: boolean;
   readonly version: boolean;
 }
@@ -55,6 +57,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       lang: { type: 'string' },
       chrome: { type: 'string' },
       out: { type: 'string', short: 'o' },
+      'no-adblock': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -68,6 +71,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   const outDir = outValue === undefined || outValue.trim() === '' ? join(homedir(), 'Downloads') : resolveOutDir(outValue.trim(), cwd);
   return {
     outDir,
+    adblock: values['no-adblock'] !== true,
     ...(positionals[0] === undefined ? {} : { input: positionals[0] }),
     ...(values.chrome === undefined ? {} : { chromePath: values.chrome }),
     timeoutSeconds,

@@ -119,8 +119,10 @@ node packages/cli/src/main.ts links.txt
 The pages are loaded and saved one after another. You see the progress and, at the end, a summary:
 
 ```text
+Ad filter: on (lists from 2026-12-12T00:46:44+01:00)
 [1/2] https://www.heise.de/news/…
       saved: Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+      Adverts/trackers blocked: 3
 [2/2] https://netzpolitik.org/2026/…
       saved: oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf.pdf
 
@@ -136,6 +138,7 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--out <folder>` or `-o` | output folder (created if needed) | `--out ~/Evidence/Cyber` |
 | `--timeout <seconds>` | time limit per page, 5–600 (default 60) | `--timeout 120` |
 | `--lang de` / `--lang en` | language of the output and in the PDF | `--lang en` |
+| `--no-adblock` | do **not** filter out adverts – save the page as delivered | `--no-adblock` |
 | `--chrome <path>` | use a different Chrome | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | show help | |
 | `--version` | show the version | |
@@ -158,6 +161,8 @@ pbpaste | node packages/cli/src/main.ts -
 
 - Chrome runs **invisibly and without your sign-ins and cookies**. Each address opens in a fresh, empty environment.
 - That is why some pages (for example heise online) may show **only the cookie banner** in the PDF. Save those pages with the extension.
+- **Ad filter:** By default the command line blocks adverts and trackers while loading and hides leftover ad boxes. It uses the same public lists as ad blockers like uBlock Origin (EasyList, EasyPrivacy and others). The lists are downloaded at most once a week and kept on your computer (macOS: `~/Library/Caches/print-to-pdf`). Without internet the last copy is used; if there is none, the page is saved without filter. The filter adds **no scripts** to the page; it only hides things. It **never accepts cookies**; many cookie pop-ups still disappear because they come from ad servers. The JSON file says under `adBlocking` whether and how the page was filtered.
+- Pages you may only read **with consent or a subscription** (for example Spiegel, t-online) still show that choice. Save those pages with the extension.
 - Pages that report an error (for example "404 not found") are **not** saved as PDF; they are listed as failed.
 - Exit codes for scripts: `0` = everything saved, `1` = at least one page failed, `2` = wrong use.
 
@@ -193,9 +198,18 @@ Each page gives two files with the same name:
     "printBackground": false,
     "paper": "A4"
   },
-  "tool": { "name": "print-to-pdf", "version": "0.1.0", "source": "cli" }
+  "tool": { "name": "print-to-pdf", "version": "0.1.0", "source": "cli" },
+  "adBlocking": {
+    "mode": "filter-lists",
+    "lists": ["easylist/easylist.txt", "easylist/easyprivacy.txt", "…"],
+    "listsFetchedAt": "2026-12-12T00:46:44+01:00",
+    "blockedRequests": 3,
+    "hiddenElements": true
+  }
 }
 ```
+
+`adBlocking.mode` means: `filter-lists` = with ad filter (command line), `off` = no filter (`--no-adblock`), `unavailable` = filter wanted but lists could not be loaded, `browser` = printed as the page looked in your Chrome – with any ad blocker you may have installed there (extension).
 
 - `url` – address asked for; `finalUrl` – address after redirects
 - `retrievedAt` – retrieval time with time zone
@@ -223,5 +237,6 @@ Title, address and retrieval time are also in the PDF's **document properties** 
 | Extension: clicking does nothing | Check at `chrome://extensions` that "Evidence PDF" is turned on; reload it if needed. |
 | Command line: "Could not start Chrome" | Is Google Chrome installed? Otherwise give the path with `--chrome`. |
 | Command line: "Time limit … exceeded" | Slow page: try `--timeout 120`. |
+| An image that belongs to the article is missing | Rarely the ad filter blocks too much. Save the same page with `--no-adblock`. |
 | PDF only shows a cookie banner or paywall | Open the page in your own Chrome, dismiss the banner or sign in, then save it with the extension. |
 | `node: command not found` or errors with `.ts` files | Install Node.js 24 or newer (`node --version`). |

@@ -10,3 +10,4 @@
 - Dateinamen enthalten keine Pfadtrenner, Steuer- oder Richtungszeichen und keine reservierten Windows-Namen. · File names contain no path separators, control or direction characters, and no reserved Windows names.
 - Benutzername und Passwort in Adressen werden nie gedruckt oder gespeichert. · User names and passwords in addresses are never printed or stored.
 - Keine Telemetrie. · No telemetry.
+- Die Kommandozeile lädt außer den zu speichernden Seiten nur Werbefilterlisten von einer festen Adresse (`raw.githubusercontent.com/ghostery/adblocker/…`), höchstens einmal pro Woche; abschaltbar mit `--no-adblock`. Aus den Listen werden nur Sperr- und Ausblende-Regeln übernommen, nie Skripte. · Besides the pages to save, the command line only downloads ad-filter lists from one fixed address (`raw.githubusercontent.com/ghostery/adblocker/…`), at most once a week; switch off with `--no-adblock`. Only blocking and hiding rules are taken from the lists, never scripts.

@@ -23,6 +23,12 @@ export interface CliMessages {
   readonly failedHeading: string;
   readonly timedOut: (seconds: number) => string;
   readonly httpError: (status: number) => string;
+  readonly filtersLoading: string;
+  readonly filtersReady: (fetchedAt: string) => string;
+  readonly filtersStale: (fetchedAt: string) => string;
+  readonly filtersUnavailable: (reason: string) => string;
+  readonly filtersOff: string;
+  readonly blockedCount: (count: number) => string;
 }
 
 const de: CliMessages = {
@@ -38,6 +44,7 @@ const de: CliMessages = {
     '  --lang <de|en>        Sprache für Ausgabe und PDF (Standard: aus LANG)',
     '  --out, -o <Ordner>    Zielordner (Standard: ~/Downloads;',
     '                        auch über die Variable PRINT_TO_PDF_OUT)',
+    '  --no-adblock          Werbung nicht herausfiltern (Seite wie geliefert)',
     '  --chrome <Pfad>       Pfad zu Chrome (Standard: installiertes Google Chrome)',
     '  --help                Diese Hilfe',
     '  --version             Version anzeigen',
@@ -59,6 +66,12 @@ const de: CliMessages = {
   failedHeading: 'Fehlgeschlagen:',
   timedOut: (s) => `Zeitlimit von ${s} Sekunden überschritten`,
   httpError: (status) => `Der Server antwortete mit Status ${status}`,
+  filtersLoading: 'Werbefilter: Listen werden geladen (höchstens einmal pro Woche) …',
+  filtersReady: (at) => `Werbefilter: an (Listen vom ${at})`,
+  filtersStale: (at) => `Werbefilter: an, aber Listen veraltet (vom ${at}); Aktualisierung fehlgeschlagen`,
+  filtersUnavailable: (reason) => `Werbefilter: nicht verfügbar (${reason}). Es wird ohne Filter gespeichert.`,
+  filtersOff: 'Werbefilter: aus',
+  blockedCount: (n) => `      Werbung/Tracker blockiert: ${n}`,
 };
 
 const en: CliMessages = {
@@ -74,6 +87,7 @@ const en: CliMessages = {
     '  --lang <de|en>        Language for output and PDF (default: from LANG)',
     '  --out, -o <folder>    Output folder (default: ~/Downloads;',
     '                        also set by the variable PRINT_TO_PDF_OUT)',
+    '  --no-adblock          Do not filter out adverts (page as delivered)',
     '  --chrome <path>       Path to Chrome (default: installed Google Chrome)',
     '  --help                Show this help',
     '  --version             Show the version',
@@ -95,6 +109,12 @@ const en: CliMessages = {
   failedHeading: 'Failed:',
   timedOut: (s) => `Time limit of ${s} seconds exceeded`,
   httpError: (status) => `The server answered with status ${status}`,
+  filtersLoading: 'Ad filter: loading lists (at most once a week) …',
+  filtersReady: (at) => `Ad filter: on (lists from ${at})`,
+  filtersStale: (at) => `Ad filter: on, but lists are old (from ${at}); update failed`,
+  filtersUnavailable: (reason) => `Ad filter: not available (${reason}). Saving without filter.`,
+  filtersOff: 'Ad filter: off',
+  blockedCount: (n) => `      Adverts/trackers blocked: ${n}`,
 };
 
 /**

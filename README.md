@@ -33,9 +33,11 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-PDF und JSON landen in `~/Downloads` oder im gewählten Ordner. Gibt es den Namen schon, wird „ (1)“, „ (2)“ … angehängt, wie bei Chrome; nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--chrome <Pfad>`, `--help`.
+PDF und JSON landen in `~/Downloads` oder im gewählten Ordner. Gibt es den Namen schon, wird „ (1)“, „ (2)“ … angehängt, wie bei Chrome; nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--chrome <Pfad>`, `--help`.
 
-**Grenze:** Chrome läuft ohne Fenster, ohne Anmeldung und ohne Cookies. Cookie-Banner oder Bezahlschranken können deshalb im PDF stehen (zum Beispiel bei heise online). Für solche Seiten die Erweiterung nutzen.
+**Werbefilter:** Standardmäßig werden Werbung und Tracker mit öffentlichen Filterlisten (EasyList, EasyPrivacy, uBlock-Origin-Listen) blockiert und Werbeflächen ausgeblendet. Die Listen werden höchstens einmal pro Woche geladen; der Filter fügt keine Skripte in die Seite ein und stimmt nichts zu. Die JSON-Datei vermerkt unter `adBlocking`, ob gefiltert wurde. `--no-adblock` speichert die Seite wie geliefert.
+
+**Grenze:** Chrome läuft ohne Fenster, ohne Anmeldung und ohne Cookies. Zustimmungs- oder Abo-Auswahl und Bezahlschranken können deshalb im PDF stehen (zum Beispiel bei Spiegel oder heise online). Für solche Seiten die Erweiterung nutzen.
 
 ### Chrome-Erweiterung
 
@@ -108,9 +110,11 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-PDF and JSON go to `~/Downloads` or the chosen folder. If a name exists, " (1)", " (2)" … is added, as Chrome does; nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--chrome <path>`, `--help`.
+PDF and JSON go to `~/Downloads` or the chosen folder. If a name exists, " (1)", " (2)" … is added, as Chrome does; nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--chrome <path>`, `--help`.
 
-**Limit:** Chrome runs without a window, without sign-in and without cookies. Cookie banners or paywalls may therefore appear in the PDF (for example on heise online). Use the extension for those pages.
+**Ad filter:** By default, adverts and trackers are blocked with public filter lists (EasyList, EasyPrivacy, uBlock Origin lists) and ad boxes are hidden. The lists are downloaded at most once a week; the filter adds no scripts to the page and accepts nothing. The JSON file notes under `adBlocking` whether the page was filtered. `--no-adblock` saves the page as delivered.
+
+**Limit:** Chrome runs without a window, without sign-in and without cookies. Consent or subscription choices and paywalls may therefore appear in the PDF (for example on Spiegel or heise online). Use the extension for those pages.
 
 ### Chrome extension
 

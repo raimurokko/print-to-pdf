@@ -22,6 +22,27 @@ export const EVIDENCE_SCHEMA_VERSION = 1;
 /** Which front end captured the page. */
 export type CaptureSource = 'cli' | 'extension';
 
+/**
+ * How advertising was filtered before printing:
+ * - "off": not filtered (the page as the site delivered it),
+ * - "filter-lists": requests to ad and tracking servers were blocked and
+ *   matching elements hidden, using the named filter lists,
+ * - "browser": printed as shown in the user's own browser, including any
+ *   blocker the user has installed there,
+ * - "unavailable": filtering was wanted but the lists could not be loaded.
+ */
+export type AdBlocking =
+  | { readonly mode: 'off' }
+  | { readonly mode: 'browser' }
+  | { readonly mode: 'unavailable'; readonly reason: string }
+  | {
+      readonly mode: 'filter-lists';
+      readonly lists: readonly string[];
+      readonly listsFetchedAt: string;
+      readonly blockedRequests: number;
+      readonly hiddenElements: boolean;
+    };
+
 /** Input for buildEvidenceRecord. */
 export interface EvidenceInput {
   /** URL that was requested; untrusted. */
@@ -40,6 +61,8 @@ export interface EvidenceInput {
   /** Size of the final PDF in bytes. */
   readonly pdfSizeBytes: number;
   readonly source: CaptureSource;
+  /** How advertising was filtered; omitted if unknown. */
+  readonly adBlocking?: AdBlocking;
 }
 
 /** The JSON sidecar written next to each PDF. */
@@ -64,6 +87,7 @@ export interface EvidenceRecord {
     readonly version: string;
     readonly source: CaptureSource;
   };
+  readonly adBlocking?: AdBlocking;
 }
 
 /** Values for the PDF document information dictionary. */
@@ -96,6 +120,36 @@ function requireWebUrl(value: string, field: string): string {
  */
 function isoTime(date: Date, offsetMinutes: number | undefined): string {
   return offsetMinutes === undefined ? formatIsoWithOffset(date) : formatIsoWithOffset(date, offsetMinutes);
+}
+
+/**
+ * What: Validates and copies the ad-filtering note of a record.
+ * Why: The note tells a later reader whether the PDF shows the page as
+ *   delivered or with advertising removed; it must be exact.
+ * Security/quality: Rejects unknown modes and impossible counts; copies the
+ *   list names so callers cannot change the record afterwards.
+ */
+function freezeAdBlocking(value: AdBlocking): AdBlocking {
+  switch (value.mode) {
+    case 'off':
+    case 'browser':
+      return Object.freeze({ mode: value.mode });
+    case 'unavailable':
+      return Object.freeze({ mode: 'unavailable', reason: cleanText(value.reason) });
+    case 'filter-lists':
+      if (!Number.isSafeInteger(value.blockedRequests) || value.blockedRequests < 0) {
+        throw new TypeError('blockedRequests must be a non-negative integer');
+      }
+      return Object.freeze({
+        mode: 'filter-lists',
+        lists: Object.freeze([...value.lists]),
+        listsFetchedAt: value.listsFetchedAt,
+        blockedRequests: value.blockedRequests,
+        hiddenElements: value.hiddenElements,
+      });
+    default:
+      throw new TypeError('Unknown adBlocking mode');
+  }
 }
 
 /**
@@ -133,6 +187,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
       paper: 'A4',
     }),
     tool: Object.freeze({ name: TOOL_NAME, version: TOOL_VERSION, source: input.source }),
+    ...(input.adBlocking === undefined ? {} : { adBlocking: freezeAdBlocking(input.adBlocking) }),
   };
   return Object.freeze(record);
 }

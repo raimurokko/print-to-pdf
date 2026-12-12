@@ -9,7 +9,8 @@
  *   tells scripts whether everything worked.
  */
 import { mkdir, readFile } from 'node:fs/promises';
-import { evidenceForCapture, TOOL_NAME, TOOL_VERSION } from '@print-to-pdf/core';
+import { evidenceForCapture, TOOL_NAME, TOOL_VERSION, type AdBlocking } from '@print-to-pdf/core';
+import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
 import { cliMessages } from './messages.ts';
@@ -117,6 +118,21 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     return EXIT.usage;
   }
 
+  let filters: FilterSet | undefined;
+  let unavailable: string | undefined;
+  if (options.adblock) {
+    io.out(m.filtersLoading);
+    try {
+      filters = await loadFilterSet({ folder: cacheFolder(env) });
+      io.out(filters.stale ? m.filtersStale(filters.fetchedAt) : m.filtersReady(filters.fetchedAt));
+    } catch (error) {
+      unavailable = reason(error, '');
+      io.err(m.filtersUnavailable(unavailable));
+    }
+  } else {
+    io.out(m.filtersOff);
+  }
+
   let browser;
   try {
     browser = await launchChrome(options.chromePath);
@@ -133,16 +149,35 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     for (const [index, url] of list.urls.entries()) {
       io.out(m.saving(index + 1, list.urls.length, url));
       try {
-        const capture = await withTimeout(
-          capturePageAt(browser, url, { locale: options.locale, timeoutMs, httpError: m.httpError }),
+        const result = await withTimeout(
+          capturePageAt(browser, url, {
+            locale: options.locale,
+            timeoutMs,
+            httpError: m.httpError,
+            ...(filters === undefined ? {} : { filters: filters.engine }),
+          }),
           timeoutMs * 2,
           timedOut,
         );
+        const adBlocking: AdBlocking =
+          filters !== undefined
+            ? {
+                mode: 'filter-lists',
+                lists: filters.lists,
+                listsFetchedAt: filters.fetchedAt,
+                blockedRequests: result.blockedRequests,
+                hiddenElements: result.hiddenElements,
+              }
+            : unavailable !== undefined
+              ? { mode: 'unavailable', reason: unavailable }
+              : { mode: 'off' };
+        const capture = result.capture;
         const files = await saveCapture(folder, capture.suggestedName, capture.pdf, (name) =>
-          evidenceForCapture(capture, name, 'cli'),
+          evidenceForCapture(capture, name, 'cli', adBlocking),
         );
         saved += 1;
         io.out(m.saved(files.pdfName));
+        if (filters !== undefined) io.out(m.blockedCount(result.blockedRequests));
       } catch (error) {
         const why = reason(error, timedOut);
         failures.push({ url, reason: why });
