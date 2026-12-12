@@ -39,6 +39,24 @@ export interface CliMessages {
   readonly checkResult: (pdf: string, pdfa3: string) => string;
   readonly checkFailed: string;
   readonly incompleteFolder: (name: string) => string;
+  readonly badTimeServer: string;
+  readonly badTsa: string;
+  readonly clockSynced: (method: 'nts' | 'ntp', server: string, offsetMs: number) => string;
+  readonly clockSystem: (reason: string) => string;
+  readonly clockOff: string;
+  readonly stampOk: (authority: string, time: string) => string;
+  readonly stampFailed: (reasons: string) => string;
+  readonly stampOff: string;
+}
+
+/**
+ * What: Formats a clock offset in seconds with sign and three decimals.
+ * Why: Users see how far their computer clock is off.
+ * Security/quality: Pure helper; the decimal mark follows the language.
+ */
+function seconds(ms: number, comma: boolean): string {
+  const text = `${ms >= 0 ? '+' : '−'}${Math.abs(ms / 1000).toFixed(3)} s`;
+  return comma ? text.replace('.', ',') : text;
 }
 
 const de: CliMessages = {
@@ -63,6 +81,12 @@ const de: CliMessages = {
     '                        (Standard: F6 = nicht bewertet)',
     '  --pdfa-check <Weg>    PDF/A mit veraPDF prüfen: auto, local, docker, podman, off',
     '                        (Standard: auto = was installiert ist)',
+    '  --time-server <Wahl>  Zeitquelle für die Abrufzeit: de (PTB, Standard),',
+    '                        at, se, nl oder Name eines NTS-Servers',
+    '  --no-time-sync        keine Zeitquelle fragen, nur die Rechneruhr nutzen',
+    '  --no-timestamp        keinen Zeitstempel (RFC 3161) für manifest.json holen',
+    '  --tsa <Adresse>       eigene Zeitstempelstelle (Standard: DigiCert, dann Sectigo)',
+    '  --tsa-qualified       die eigene Stelle ist qualifiziert (eIDAS)',
     '  --chrome <Pfad>       Pfad zu Chrome (Standard: installiertes Google Chrome)',
     '  --help                Diese Hilfe',
     '  --version             Version anzeigen',
@@ -102,6 +126,15 @@ const de: CliMessages = {
   checkOff: 'PDF/A-Prüfung: aus',
   checkResult: (pdf, pdfa3) => `      PDF/A geprüft: ${pdf}, Zusatzkopie ${pdfa3}`,
   checkFailed: '      Achtung: Die PDF/A-Prüfung ist fehlgeschlagen. Die Datei ist gespeichert, aber nicht als PDF/A bestätigt.',
+  badTimeServer: 'Unbekannte Zeitquelle. Erlaubt: de, at, se, nl oder ein Servername wie ptbtime1.ptb.de.',
+  badTsa: 'Die Adresse der Zeitstempelstelle muss mit http:// oder https:// beginnen.',
+  clockSynced: (method, server, ms) =>
+    `Zeit: ${server} (${method === 'nts' ? 'NTS, geschützt' : 'NTP, ungeschützt'}), Rechneruhr weicht ${seconds(ms, true)} ab`,
+  clockSystem: (reason) => `Zeit: keine Zeitquelle erreicht, es gilt die Rechneruhr (${reason})`,
+  clockOff: 'Zeit: nur Rechneruhr (--no-time-sync)',
+  stampOk: (authority, time) => `      Zeitstempel: ${authority}, ${time}`,
+  stampFailed: (reasons) => `      Achtung: kein Zeitstempel erhalten (${reasons}). Der Beleg ist trotzdem gespeichert.`,
+  stampOff: 'Zeitstempel: aus',
 };
 
 const en: CliMessages = {
@@ -126,6 +159,12 @@ const en: CliMessages = {
     '                        (default: F6 = not assessed)',
     '  --pdfa-check <how>    check PDF/A with veraPDF: auto, local, docker, podman, off',
     '                        (default: auto = whatever is installed)',
+    '  --time-server <which> time source for the retrieval time: de (PTB, default),',
+    '                        at, se, nl or the name of an NTS server',
+    '  --no-time-sync        do not ask a time source, use the computer clock only',
+    '  --no-timestamp        do not get a time-stamp (RFC 3161) for manifest.json',
+    '  --tsa <address>       your own time-stamp authority (default: DigiCert, then Sectigo)',
+    '  --tsa-qualified       your own authority is qualified (eIDAS)',
     '  --chrome <path>       Path to Chrome (default: installed Google Chrome)',
     '  --help                Show this help',
     '  --version             Show the version',
@@ -165,6 +204,15 @@ const en: CliMessages = {
   checkOff: 'PDF/A check: off',
   checkResult: (pdf, pdfa3) => `      PDF/A checked: ${pdf}, extra copy ${pdfa3}`,
   checkFailed: '      Warning: the PDF/A check failed. The file is saved but not confirmed as PDF/A.',
+  badTimeServer: 'Unknown time source. Allowed: de, at, se, nl or a server name like ptbtime1.ptb.de.',
+  badTsa: 'The address of the time-stamp authority must start with http:// or https://.',
+  clockSynced: (method, server, ms) =>
+    `Time: ${server} (${method === 'nts' ? 'NTS, protected' : 'NTP, not protected'}), computer clock is off by ${seconds(ms, false)}`,
+  clockSystem: (reason) => `Time: no time source reached, using the computer clock (${reason})`,
+  clockOff: 'Time: computer clock only (--no-time-sync)',
+  stampOk: (authority, time) => `      Time-stamp: ${authority}, ${time}`,
+  stampFailed: (reasons) => `      Warning: no time-stamp received (${reasons}). The capture is saved anyway.`,
+  stampOff: 'Time-stamp: off',
 };
 
 /**

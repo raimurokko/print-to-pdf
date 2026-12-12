@@ -126,13 +126,16 @@ Die Seiten werden nacheinander geladen und gespeichert. Sie sehen den Fortschrit
 ```text
 Werbefilter: an (Listen vom 2026-12-12T00:46:44+01:00)
 PDF/A-Prüfung: an (veraPDF 1.30.4 (docker))
+Zeit: PTB (DE) ptbtime1.ptb.de (NTS, geschützt), Rechneruhr weicht +0,002 s ab
 [1/2] https://www.heise.de/news/…
       gespeichert: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
       PDF/A geprüft: 2u, Zusatzkopie 3u
+      Zeitstempel: DigiCert, 2026-12-12T10:30:51+01:00
       Werbung/Tracker blockiert: 3
 [2/2] https://netzpolitik.org/2026/…
       gespeichert: 2026-12-12_103022_oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf__ptp/oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf.pdf
       PDF/A geprüft: 2u, Zusatzkopie 3u
+      Zeitstempel: DigiCert, 2026-12-12T10:31:02+01:00
 
 Fertig: 2 gespeichert, 0 fehlgeschlagen. Ordner: ~/Downloads
 ```
@@ -149,6 +152,11 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--no-adblock` | Werbung **nicht** herausfiltern – die Seite so speichern, wie sie geliefert wird | `--no-adblock` |
 | `--tlp <Stufe>` | TLP-Kennzeichen für alle Belege des Laufs: `clear` (Standard), `green`, `amber`, `amber+strict`, `red` | `--tlp amber` |
 | `--pdfa-check <Weg>` | PDF/A prüfen mit `auto` (Standard: was installiert ist), `local` (veraPDF auf dem Rechner), `docker`, `podman` oder `off` (nicht prüfen) – siehe Abschnitt 4 | `--pdfa-check off` |
+| `--time-server <Wahl>` | Zeitquelle für die Abrufzeit: `de` (PTB, Standard), `at` (BEV), `se` (Netnod), `nl` (TimeNL) oder der Name eines NTS-Servers – siehe Abschnitt 4 | `--time-server at` |
+| `--no-time-sync` | keine Zeitquelle fragen, nur die Uhr des Rechners nutzen | `--no-time-sync` |
+| `--no-timestamp` | keinen Zeitstempel für `manifest.json` holen | `--no-timestamp` |
+| `--tsa <Adresse>` | eigene Zeitstempelstelle statt DigiCert und Sectigo | `--tsa https://tsa.example.eu/tsp` |
+| `--tsa-qualified` | die eigene Stelle ist **qualifiziert** nach eIDAS (wird so vermerkt) | `--tsa-qualified` |
 | `--rating <Wert>` | eigene Bewertung nach Admiralty Code (Buchstabe A–F, Zahl 1–6); ohne Angabe `F6` = nicht bewertet | `--rating B2` |
 | `--chrome <Pfad>` | anderes Chrome verwenden | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | Hilfe anzeigen | |
@@ -189,6 +197,7 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdfa3.pdf
   manifest.json
+  manifest.json.tsr
 ```
 
 | Datei | Inhalt |
@@ -197,10 +206,11 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 | `….json` | Beleg-Daten für die maschinelle Auswertung |
 | `….pdfa3.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei als Anhang |
 | `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
+| `manifest.json.tsr` | **Zeitstempel** einer unabhängigen Stelle über `manifest.json` (nur Kommandozeile, siehe unten) |
 
 Speichern Sie dieselbe Seite in derselben Sekunde zweimal, bekommt der zweite Ordner „ (1)“ vor `__ptp`. **Es wird nie etwas überschrieben.**
 
-Die Kommandozeile führt außerdem im Zielordner die Datei **`index.jsonl`**: eine Zeile je Beleg mit Ordnername, Abrufzeit, Adresse, Titel und TLP-Kennzeichen. Programme und KI-Werkzeuge können so alle Belege auf einmal lesen. Haben Sie Ordner verschoben, gelöscht oder mit der Erweiterung gespeichert, bauen Sie die Liste neu auf:
+Die Kommandozeile führt außerdem im Zielordner die Datei **`index.jsonl`**: eine Zeile je Beleg mit Ordnername, Abrufzeit, Adresse, Titel, TLP-Kennzeichen und – falls vorhanden – der Zeit des Zeitstempels (`timestampedAt`). Programme und KI-Werkzeuge können so alle Belege auf einmal lesen. Haben Sie Ordner verschoben, gelöscht oder mit der Erweiterung gespeichert, bauen Sie die Liste neu auf:
 
 ```bash
 node packages/cli/src/main.ts index ~/Downloads
@@ -219,7 +229,7 @@ node packages/cli/src/main.ts index ~/Downloads
   "title": "Jugendherbergen warnen nach Cyberangriff vor WhatsApp-Phishing | heise online",
   "retrieval": {
     "retrievedAt": "2026-12-12T10:30:15+01:00",
-    "clock": { "method": "system" }
+    "clock": { "method": "nts", "server": "ptbtime1.ptb.de", "offsetMs": 2.1, "roundTripMs": 37.5 }
   },
   "files": [
     {
@@ -244,7 +254,7 @@ node packages/cli/src/main.ts index ~/Downloads
 ```
 
 - `url` – angefragte Adresse; `finalUrl` – Adresse nach Weiterleitungen
-- `retrieval.retrievedAt` – Abrufzeit mit Zeitzone; `clock.method` sagt, woher die Uhrzeit stammt (`system` = Uhr des Rechners)
+- `retrieval.retrievedAt` – Abrufzeit mit Zeitzone; `clock` sagt, woher die Uhrzeit stammt: `nts` = geschützt von einem Zeitserver, `ntp` = ungeschützt von einem Zeitserver, `system` = nur die Uhr des Rechners. `offsetMs` ist die Abweichung der Rechneruhr in Millisekunden; sie ist in `retrievedAt` bereits ausgeglichen
 - `files` – die Dateien mit **tatsächlichem** Namen und Prüfsumme; bei PDFs unter `pdfa` die PDF/A-Stufe und ob sie geprüft wurde (siehe unten)
 - `marking.tlp` – Weitergabe-Kennzeichen nach [TLP 2.0](https://www.first.org/tlp/): wer den Beleg erhalten darf (Standard `TLP:CLEAR` = ohne Einschränkung). Das Kennzeichen steht auch oben und unten auf **jeder Seite** des PDFs, in den Farben von TLP 2.0 auf schwarzem Grund
 - `marking.rating` – Bewertung nach **Admiralty Code**: Zuverlässigkeit der Quelle (A–F) und Glaubwürdigkeit der Information (1–6). `F6` heißt „nicht bewertet“
@@ -290,6 +300,28 @@ Danach prüft die Kommandozeile jedes PDF automatisch und versucht 2a, dann 2u, 
 
 Ohne Prüfprogramm wird als 2u geschrieben und `"validated": false` eingetragen. Die Erweiterung kann im Browser nicht prüfen; ihre Dateien sind daher immer „nicht geprüft“.
 
+### Abrufzeit und Zeitstempel
+
+**Abrufzeit:** Die Kommandozeile fragt vor dem ersten Abruf einen Zeitserver, wie weit die Uhr Ihres Rechners abweicht, und gleicht das aus. Standard ist die **Physikalisch-Technische Bundesanstalt (PTB)**, die die gesetzliche Zeit für Deutschland verbreitet (`ptbtime1` bis `ptbtime4.ptb.de`). Die Abfrage ist mit **NTS** geschützt: Niemand auf dem Weg kann die Zeit unbemerkt verändern. Andere Länder wählen Sie mit `--time-server` (`at`, `se`, `nl` oder einen eigenen NTS-Server).
+
+Klappt NTS nicht (zum Beispiel weil eine Firewall den Port 4460 sperrt), wird die Zeit ungeschützt über NTP (UDP-Port 123) geholt. Klappt auch das nicht, gilt die Uhr des Rechners. Was genutzt wurde, steht in der JSON-Datei unter `retrieval.clock`. Der Zeitserver erfährt nur, dass jemand die Zeit abfragt.
+
+**Zeitstempel:** Nach dem Speichern schickt die Kommandozeile **nur die Prüfsumme** von `manifest.json` an eine Zeitstempelstelle (RFC 3161). Die Stelle bestätigt mit ihrer Signatur: „Diese Prüfsumme gab es zu diesem Zeitpunkt.“ Die Antwort liegt als `manifest.json.tsr` im Beleg-Ordner. Weil `manifest.json` die Prüfsummen aller anderen Dateien enthält, gilt die Bestätigung für den ganzen Ordner. Der Inhalt der Seite verlässt Ihren Rechner dabei nicht.
+
+- Standard sind die kostenlosen Stellen von **DigiCert** und, falls DigiCert nicht antwortet, **Sectigo**. DigiCert antwortet nur über unverschlüsseltes HTTP. Das ist hier unbedenklich: Übertragen wird nur die Prüfsumme, und die Antwort ist signiert.
+- Diese Zeitstempel sind **nicht qualifiziert** im Sinne der eIDAS-Verordnung. Für einen qualifizierten Zeitstempel geben Sie die Adresse eines qualifizierten Anbieters mit `--tsa` an und setzen `--tsa-qualified`.
+- Die Kommandozeile prüft jede Antwort sofort: passende Prüfsumme, gültige Signatur, Zertifikat für Zeitstempel und Kette bis zu einem Wurzelzertifikat, dem Ihr Rechner vertraut.
+
+**Später selbst prüfen** (zum Beispiel durch Dritte), im Beleg-Ordner mit OpenSSL:
+
+```bash
+openssl ts -verify -data manifest.json -in manifest.json.tsr -CAfile /etc/ssl/cert.pem
+```
+
+Die Ausgabe `Verification: OK` bestätigt Zeitstempel und Datei. Auf Linux heißt die Datei mit den Wurzelzertifikaten meist `/etc/ssl/certs/ca-certificates.crt`. Die Zeit des Stempels zeigt `openssl ts -reply -in manifest.json.tsr -text`. Hinweis: Zeitstempel von Sectigo meldet OpenSSL derzeit wegen einer Eigenheit der Zertifikatsliste als fehlgeschlagen, obwohl sie gültig sind. Darum ist DigiCert die erste Wahl.
+
+Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`) und holt noch keinen Zeitstempel.
+
 ---
 
 ## 5. Hilfe bei Problemen
@@ -300,6 +332,8 @@ Ohne Prüfprogramm wird als 2u geschrieben und `"validated": false` eingetragen.
 | Erweiterung: „Diese Seite kann nicht gespeichert werden“ | Nur Seiten mit `http` oder `https` gehen – nicht `chrome://…`, neue Tabs oder lokale Dateien. |
 | Erweiterung: Klick ohne Wirkung | Unter `chrome://extensions` prüfen, ob „Beleg-PDF“ eingeschaltet ist; ggf. Neu laden. |
 | Kommandozeile: „Chrome konnte nicht gestartet werden“ | Ist Google Chrome installiert? Sonst den Pfad mit `--chrome` angeben. |
+| Kommandozeile: „Zeit: keine Zeitquelle erreicht“ | Eine Firewall sperrt wahrscheinlich TCP-Port 4460 und UDP-Port 123. Der Beleg wird trotzdem gespeichert, mit der Uhr des Rechners. Mit `--time-server` einen anderen Server versuchen oder die Ports freigeben lassen. |
+| Kommandozeile: „kein Zeitstempel erhalten“ | Die Zeitstempelstelle war nicht erreichbar. Der Beleg ist trotzdem vollständig; nur `manifest.json.tsr` fehlt. |
 | Kommandozeile: „Zeitlimit … überschritten“ | Langsame Seite: `--timeout 120` versuchen. |
 | Im PDF fehlt ein Bild, das zum Artikel gehört | Selten blockiert der Werbefilter zu viel. Dieselbe Seite mit `--no-adblock` speichern. |
 | PDF zeigt nur Cookie-Banner oder Bezahlschranke | Seite im eigenen Chrome öffnen, Banner wegklicken bzw. anmelden, dann mit der Erweiterung speichern. |

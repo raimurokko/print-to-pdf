@@ -14,8 +14,8 @@
 import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  buildManifest, bundleFileName, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
-  mediaTypeOf, sha256Hex, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
+  buildManifest, bundleFileName, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
+  mediaTypeOf, readTimeStampResponse, sha256Hex, TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
 
@@ -67,6 +67,8 @@ export interface BundleContent {
   readonly makeRecord: (id: string, files: readonly EvidenceFile[]) => EvidenceRecord;
   /** Builds the PDF/A-3 copy that embeds the finished JSON record. */
   readonly makePdfA3?: (recordJson: Uint8Array) => Promise<{ readonly bytes: Uint8Array; readonly pdfa: PdfAStatus }>;
+  /** Gets a checked RFC 3161 answer for the finished manifest, if wanted. */
+  readonly stampManifest?: (manifest: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>;
 }
 
 /** Result of saving one capture. */
@@ -75,6 +77,8 @@ export interface SavedBundle {
   readonly folder: string;
   readonly pdfName: string;
   readonly record: EvidenceRecord;
+  /** Time stated by the time-stamp, if one was received. */
+  readonly timestampedAt?: Date;
 }
 
 /**
@@ -102,24 +106,43 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   }
   const tlp = content.tlp;
   const manifest = buildManifest({ id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp, files });
-  await writeFile(join(path, MANIFEST_NAME), `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
-  await appendFile(join(outDir, INDEX_NAME), indexLine(indexEntryFor(record)), { mode: 0o644 });
-  return { id, folder: path, pdfName, record };
+  const manifestBytes = new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`);
+  await writeFile(join(path, MANIFEST_NAME), manifestBytes, { flag: 'wx', mode: 0o644 });
+  const stamp = content.stampManifest === undefined ? undefined : await content.stampManifest(manifestBytes);
+  if (stamp !== undefined) await writeFile(join(path, TIMESTAMP_NAME), stamp.response, { flag: 'wx', mode: 0o644 });
+  await appendFile(join(outDir, INDEX_NAME), indexLine(indexEntryFor(record, stamp?.genTime)), { mode: 0o644 });
+  return { id, folder: path, pdfName, record, ...(stamp === undefined ? {} : { timestampedAt: stamp.genTime }) };
 }
 
 /**
  * What: Picks the index fields from a record.
- * Why: The index holds only what is needed to find a capture.
+ * Why: The index holds only what is needed to find a capture, plus the
+ *   time-stamp time so tools can see which captures have one.
  * Security/quality: Pure function.
  */
-function indexEntryFor(record: EvidenceRecord): IndexEntry {
+function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date): IndexEntry {
   return {
     id: record.id,
     retrievedAt: record.retrieval.retrievedAt,
     url: record.finalUrl,
     title: record.title,
     tlp: record.marking.tlp,
+    ...(timestampedAt === undefined ? {} : { timestampedAt: formatIsoWithOffset(timestampedAt, localOffsetMinutes(timestampedAt)) }),
   };
+}
+
+/**
+ * What: Reads the time stated in a saved time-stamp answer, if there is one.
+ * Why: Rebuilding the index should keep the time-stamp information.
+ * Security/quality: Only parses the answer; a missing or broken file simply
+ *   means "no time-stamp" in the index. Full checking is a separate step.
+ */
+async function savedStampTime(folder: string): Promise<Date | undefined> {
+  try {
+    return readTimeStampResponse(new Uint8Array(await readFile(join(folder, TIMESTAMP_NAME)))).genTime;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Result of rebuilding the index. */
@@ -153,7 +176,7 @@ export async function rebuildIndex(outDir: string): Promise<IndexRebuild> {
       const recordFile = manifest.files?.find((file) => file.role === 'evidence-json')?.path;
       if (typeof recordFile !== 'string' || /[/\\]/u.test(recordFile)) throw new Error('no record');
       const record = JSON.parse(await readFile(join(outDir, name, recordFile), 'utf8')) as EvidenceRecord;
-      lines.push(indexLine(indexEntryFor(record)));
+      lines.push(indexLine(indexEntryFor(record, await savedStampTime(join(outDir, name)))));
     } catch {
       incomplete.push(name);
     }

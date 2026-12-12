@@ -36,24 +36,10 @@
           "required": ["method"],
           "additionalProperties": false,
           "properties": {
-            "method": { "enum": ["nts", "ntp", "system"], "description": "nts = authenticated time server; ntp = unauthenticated; system = computer clock only" },
+            "method": { "enum": ["nts", "ntp", "system"], "description": "nts = authenticated time server; ntp = unauthenticated; system = computer clock only. The RFC 3161 time-stamp is not part of this record: it is made over manifest.json afterwards and saved next to it as manifest.json.tsr" },
             "server": { "type": "string" },
             "offsetMs": { "type": "number", "description": "Computer clock minus reference time" },
             "roundTripMs": { "type": "number" },
-            "note": { "type": "string" }
-          }
-        },
-        "timestamp": {
-          "type": "object",
-          "description": "RFC 3161 time-stamp over the SHA-256 of manifest.json",
-          "required": ["status"],
-          "additionalProperties": false,
-          "properties": {
-            "status": { "enum": ["ok", "failed", "off"] },
-            "authority": { "type": "string" },
-            "qualified": { "type": "boolean" },
-            "genTime": { "$ref": "#/$defs/isoTime" },
-            "file": { "type": "string" },
             "note": { "type": "string" }
           }
         }

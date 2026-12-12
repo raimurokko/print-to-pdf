@@ -124,13 +124,16 @@ The pages are loaded and saved one after another. You see the progress and, at t
 ```text
 Ad filter: on (lists from 2026-12-12T00:46:44+01:00)
 PDF/A check: on (veraPDF 1.30.4 (docker))
+Time: PTB (DE) ptbtime1.ptb.de (NTS, protected), computer clock is off by +0.002 s
 [1/2] https://www.heise.de/news/…
       saved: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
       PDF/A checked: 2u, extra copy 3u
+      Time-stamp: DigiCert, 2026-12-12T10:30:51+01:00
       Adverts/trackers blocked: 3
 [2/2] https://netzpolitik.org/2026/…
       saved: 2026-12-12_103022_oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf__ptp/oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf.pdf
       PDF/A checked: 2u, extra copy 3u
+      Time-stamp: DigiCert, 2026-12-12T10:31:02+01:00
 
 Done: 2 saved, 0 failed. Folder: ~/Downloads
 ```
@@ -147,6 +150,11 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--no-adblock` | do **not** filter out adverts – save the page as delivered | `--no-adblock` |
 | `--tlp <level>` | TLP label for all captures of the run: `clear` (default), `green`, `amber`, `amber+strict`, `red` | `--tlp amber` |
 | `--pdfa-check <how>` | check PDF/A with `auto` (default: whatever is installed), `local` (veraPDF on this computer), `docker`, `podman` or `off` (no check) – see section 4 | `--pdfa-check off` |
+| `--time-server <which>` | time source for the retrieval time: `de` (PTB, default), `at` (BEV), `se` (Netnod), `nl` (TimeNL) or the name of an NTS server – see section 4 | `--time-server at` |
+| `--no-time-sync` | do not ask a time source, use the computer clock only | `--no-time-sync` |
+| `--no-timestamp` | do not get a time-stamp for `manifest.json` | `--no-timestamp` |
+| `--tsa <address>` | your own time-stamp authority instead of DigiCert and Sectigo | `--tsa https://tsa.example.eu/tsp` |
+| `--tsa-qualified` | your own authority is **qualified** under eIDAS (recorded as such) | `--tsa-qualified` |
 | `--rating <value>` | your own Admiralty Code rating (letter A–F, number 1–6); without it `F6` = not assessed | `--rating B2` |
 | `--chrome <path>` | use a different Chrome | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | show help | |
@@ -187,6 +195,7 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdfa3.pdf
   manifest.json
+  manifest.json.tsr
 ```
 
 | File | Content |
@@ -195,10 +204,11 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 | `….json` | Evidence data for machine processing |
 | `….pdfa3.pdf` | the same print view as **PDF/A-3**, with the JSON file attached |
 | `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
+| `manifest.json.tsr` | **Time-stamp** from an independent authority over `manifest.json` (command line only, see below) |
 
 If you save the same page twice within one second, the second folder gets " (1)" before `__ptp`. **Nothing is ever overwritten.**
 
-The command line also keeps the file **`index.jsonl`** in the output folder: one line per capture with folder name, time, address, title and TLP label. Programs and AI tools can read all captures at once. If you moved or deleted folders, or saved with the extension, rebuild the list:
+The command line also keeps the file **`index.jsonl`** in the output folder: one line per capture with folder name, time, address, title, TLP label and – if there is one – the time of the time-stamp (`timestampedAt`). Programs and AI tools can read all captures at once. If you moved or deleted folders, or saved with the extension, rebuild the list:
 
 ```bash
 node packages/cli/src/main.ts index ~/Downloads
@@ -217,7 +227,7 @@ node packages/cli/src/main.ts index ~/Downloads
   "title": "Jugendherbergen warnen nach Cyberangriff vor WhatsApp-Phishing | heise online",
   "retrieval": {
     "retrievedAt": "2026-12-12T10:30:15+01:00",
-    "clock": { "method": "system" }
+    "clock": { "method": "nts", "server": "ptbtime1.ptb.de", "offsetMs": 2.1, "roundTripMs": 37.5 }
   },
   "files": [
     {
@@ -242,7 +252,7 @@ node packages/cli/src/main.ts index ~/Downloads
 ```
 
 - `url` – requested address; `finalUrl` – address after redirects
-- `retrieval.retrievedAt` – time of retrieval with time zone; `clock.method` says where the time came from (`system` = the computer's clock)
+- `retrieval.retrievedAt` – time of retrieval with time zone; `clock` says where the time came from: `nts` = protected, from a time server; `ntp` = not protected, from a time server; `system` = the computer's clock only. `offsetMs` is how far the computer clock was off, in milliseconds; `retrievedAt` is already corrected
 - `files` – the files with their **real** names and checksums; for PDFs, `pdfa` gives the PDF/A level and whether it was checked (see below)
 - `marking.tlp` – sharing label according to [TLP 2.0](https://www.first.org/tlp/): who may receive the capture (default `TLP:CLEAR` = no limits). The label is also printed at the top and bottom of **every page** of the PDF, in the TLP 2.0 colors on black
 - `marking.rating` – **Admiralty Code** rating: reliability of the source (A–F) and credibility of the information (1–6). `F6` means "not assessed"
@@ -288,6 +298,28 @@ From then on the command line checks every PDF automatically and tries 2a, then 
 
 Without a checker the file is written as 2u and marked `"validated": false`. The extension cannot check inside the browser, so its files are always "not checked".
 
+### Time of retrieval and time-stamp
+
+**Time of retrieval:** Before the first page, the command line asks a time server how far your computer clock is off and corrects for it. The default is Germany's national metrology institute **PTB**, which provides the legal time for Germany (`ptbtime1` to `ptbtime4.ptb.de`). The request is protected with **NTS**: nobody on the way can change the time without being noticed. Choose another country with `--time-server` (`at`, `se`, `nl` or your own NTS server).
+
+If NTS does not work (for example because a firewall blocks port 4460), the time is taken without protection over NTP (UDP port 123). If that fails too, the computer clock is used. The JSON file states under `retrieval.clock` what was used. The time server only learns that someone asked for the time.
+
+**Time-stamp:** After saving, the command line sends **only the checksum** of `manifest.json` to a time-stamp authority (RFC 3161). The authority confirms with its signature: "This checksum existed at this time." The answer is saved as `manifest.json.tsr` in the capture folder. Because `manifest.json` holds the checksums of all other files, the confirmation covers the whole folder. The content of the page never leaves your computer.
+
+- The defaults are the free authorities of **DigiCert** and, if DigiCert does not answer, **Sectigo**. DigiCert only answers over unencrypted HTTP. That is fine here: only the checksum is sent, and the answer is signed.
+- These time-stamps are **not qualified** under the EU eIDAS regulation. For a qualified time-stamp, give the address of a qualified provider with `--tsa` and add `--tsa-qualified`.
+- The command line checks every answer right away: matching checksum, valid signature, a certificate meant for time-stamps, and a chain up to a root certificate your computer trusts.
+
+**Check it yourself later** (for example as a third party), in the capture folder with OpenSSL:
+
+```bash
+openssl ts -verify -data manifest.json -in manifest.json.tsr -CAfile /etc/ssl/cert.pem
+```
+
+The output `Verification: OK` confirms the time-stamp and the file. On Linux the file with root certificates is usually `/etc/ssl/certs/ca-certificates.crt`. `openssl ts -reply -in manifest.json.tsr -text` shows the time of the stamp. Note: OpenSSL currently reports Sectigo time-stamps as failed because of a quirk in their certificate list, even though they are valid. That is why DigiCert is the first choice.
+
+The **extension** uses the computer clock (`clock.method` = `system`) and does not get a time-stamp yet.
+
 ---
 
 ## 5. Troubleshooting
@@ -298,6 +330,8 @@ Without a checker the file is written as 2u and marked `"validated": false`. The
 | Extension: "This page cannot be saved" | Only pages with `http` or `https` work – not `chrome://…`, new tabs or local files. |
 | Extension: clicking does nothing | Check at `chrome://extensions` that "Evidence PDF" is turned on; reload it if needed. |
 | Command line: "Could not start Chrome" | Is Google Chrome installed? Otherwise give the path with `--chrome`. |
+| Command line: "Time: no time source reached" | A firewall probably blocks TCP port 4460 and UDP port 123. The capture is still saved, with the computer clock. Try another server with `--time-server`, or ask for the ports to be opened. |
+| Command line: "no time-stamp received" | The time-stamp authority could not be reached. The capture is still complete; only `manifest.json.tsr` is missing. |
 | Command line: "Time limit … exceeded" | Slow page: try `--timeout 120`. |
 | An image that belongs to the article is missing | Rarely the ad filter blocks too much. Save the same page with `--no-adblock`. |
 | PDF only shows a cookie banner or paywall | Open the page in your own Chrome, dismiss the banner or sign in, then save it with the extension. |

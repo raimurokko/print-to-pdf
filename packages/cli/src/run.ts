@@ -9,14 +9,16 @@
  *   tells scripts whether everything worked.
  */
 import { mkdir, readFile } from 'node:fs/promises';
-import { evidenceForCapture, TOOL_NAME, TOOL_VERSION, type AdBlocking } from '@print-to-pdf/core';
+import { evidenceForCapture, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type ClockInfo } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
 import { buildPdfA3, settlePdfA2 } from './pdfa.ts';
 import { findValidator, type Validator } from './validate.ts';
+import { syncClock, TIME_SOURCES } from './timesync.ts';
+import { DEFAULT_AUTHORITIES, stampBytes } from './timestamp.ts';
 import { cliMessages } from './messages.ts';
-import { OptionError, readOptions, resolveOutDir } from './options.ts';
+import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
 import { rebuildIndex, saveBundle } from './writer.ts';
 
 /** Where text output goes; replaceable in tests. */
@@ -70,6 +72,21 @@ function reason(error: unknown, timedOut: string): string {
 }
 
 /**
+ * What: Picks the message for a bad option value.
+ * Why: Each option explains its own allowed values.
+ * Security/quality: Pure lookup.
+ */
+function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): string {
+  switch (option) {
+    case 'tlp': return m.badTlp;
+    case 'rating': return m.badRating;
+    case 'pdfa-check': return m.badCheck;
+    case 'time-server': return m.badTimeServer;
+    case 'tsa': return m.badTsa;
+  }
+}
+
+/**
  * What: Runs the tool with the given arguments and returns the exit code.
  * Why: Separate from process handling, so it can be called from tests.
  * Security/quality: The browser is closed in every case.
@@ -82,7 +99,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     const m = cliMessages('de');
     const text =
       error instanceof RangeError ? m.badTimeout
-      : error instanceof OptionError ? (error.option === 'tlp' ? m.badTlp : error.option === 'rating' ? m.badRating : m.badCheck)
+      : error instanceof OptionError ? optionMessage(m, error.option)
       : String((error as Error).message);
     io.err(text);
     io.err(m.usage);
@@ -159,6 +176,21 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     io.out(validator.kind === 'none' ? m.checkMissing : m.checkReady(validator.label));
   }
 
+  let clock: ClockInfo = { method: 'system', note: 'Time server not asked (--no-time-sync)' };
+  let clockOffsetMs = 0;
+  if (options.timeSource === undefined) {
+    io.out(m.clockOff);
+  } else {
+    const synced = await syncClock(options.timeSource);
+    clock = synced.clock;
+    clockOffsetMs = synced.offsetMs;
+    if (clock.method === 'system') io.err(m.clockSystem(synced.problems[0] ?? ''));
+    else io.out(m.clockSynced(clock.method, `${TIME_SOURCES[options.timeSource]?.label ?? ''} ${clock.server ?? ''}`.trim(), clockOffsetMs));
+  }
+  const now = (): Date => new Date(Date.now() - clockOffsetMs);
+  const authorities = options.tsa === undefined ? DEFAULT_AUTHORITIES : [options.tsa];
+  if (!options.timestamp) io.out(m.stampOff);
+
   let browser;
   try {
     browser = await launchChrome(options.chromePath);
@@ -181,6 +213,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
             tlp: options.tlp,
             timeoutMs,
             httpError: m.httpError,
+            now,
             ...(filters === undefined ? {} : { filters: filters.engine }),
           }),
           timeoutMs * 2,
@@ -201,6 +234,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
         const capture = result.capture;
         const main = await settlePdfA2(capture, validator);
         let copyStatus: string = '';
+        let stampProblem: string | undefined;
+        let stampAuthority = '';
         const bundle = await saveBundle(folder, capture, {
           pdf: main.bytes,
           pdfa: main.status,
@@ -211,6 +246,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
               files,
               source: 'cli',
               adBlocking,
+              clock,
               ...(options.rating === undefined ? {} : { rating: options.rating }),
             }),
           makePdfA3: async (json) => {
@@ -218,11 +254,29 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
             copyStatus = copy.status.result === 'pass' ? copy.status.target : '–';
             return { bytes: copy.bytes, pdfa: copy.status };
           },
+          ...(options.timestamp
+            ? {
+                stampManifest: async (manifest: Uint8Array) => {
+                  const stamped = await stampBytes(manifest, authorities);
+                  if (stamped.result === undefined) {
+                    stampProblem = stamped.errors.join('; ');
+                    return undefined;
+                  }
+                  stampAuthority = `${stamped.result.authority.name}${stamped.result.authority.qualified ? ' (qualifiziert/qualified)' : ''}`;
+                  return { response: stamped.result.response, genTime: stamped.result.genTime };
+                },
+              }
+            : {}),
         });
         saved += 1;
         io.out(m.saved(`${bundle.id}/${bundle.pdfName}`));
         if (main.status.validated) {
           io.out(main.status.result === 'pass' ? m.checkResult(main.status.target, copyStatus) : m.checkFailed);
+        }
+        if (bundle.timestampedAt !== undefined) {
+          io.out(m.stampOk(stampAuthority, formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt))));
+        } else if (stampProblem !== undefined) {
+          io.err(m.stampFailed(stampProblem));
         }
         if (filters !== undefined) io.out(m.blockedCount(result.blockedRequests));
       } catch (error) {

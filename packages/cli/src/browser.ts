@@ -84,6 +84,8 @@ export async function capturePageAt(
     readonly timeoutMs: number;
     readonly httpError: (status: number) => string;
     readonly filters?: FiltersEngine;
+    /** Clock for the retrieval time, already corrected by a time server. */
+    readonly now?: () => Date;
   },
 ): Promise<PageResult> {
   const context = await browser.createBrowserContext();
@@ -105,6 +107,7 @@ export async function capturePageAt(
       requestedUrl: url,
       locale: options.locale,
       ...(options.tlp === undefined ? {} : { tlp: options.tlp }),
+      ...(options.now === undefined ? {} : { now: options.now }),
     });
     return { capture, blockedRequests: stats.blockedRequests, hiddenElements };
   } finally {

@@ -33,11 +33,13 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt das Werkzeug zusätzlich `index.jsonl` (eine Zeile je Beleg, neu aufbauen mit `print-to-pdf index <Ordner>`). Nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--tlp <Stufe>`, `--rating <Wert>`, `--chrome <Pfad>`, `--help`.
+Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt das Werkzeug zusätzlich `index.jsonl` (eine Zeile je Beleg, neu aufbauen mit `print-to-pdf index <Ordner>`). Nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--tlp <Stufe>`, `--rating <Wert>`, `--pdfa-check <Weg>`, `--time-server <Wahl>`, `--no-time-sync`, `--no-timestamp`, `--tsa <Adresse>`, `--chrome <Pfad>`, `--help`.
 
 **Werbefilter:** Standardmäßig werden Werbung und Tracker mit öffentlichen Filterlisten (EasyList, EasyPrivacy, uBlock-Origin-Listen) blockiert und Werbeflächen ausgeblendet. Die Listen werden höchstens einmal pro Woche geladen; der Filter fügt keine Skripte in die Seite ein und stimmt nichts zu. Die JSON-Datei vermerkt unter `adBlocking`, ob gefiltert wurde. `--no-adblock` speichert die Seite wie geliefert.
 
 **PDF/A-Prüfung:** Ist das Prüfprogramm veraPDF vorhanden – am besten abgeschottet über Docker oder Podman, ohne Java auf dem Rechner –, prüft die Kommandozeile jedes PDF und trägt das Ergebnis in die JSON-Datei ein. Einrichtung: [Anleitung, Abschnitt 4](docs/anleitung.md#pdfa-archivformat-und-prüfung).
+
+**Zeit und Zeitstempel:** Die Abrufzeit kommt geschützt per NTS von der PTB (andere Länder wählbar; Rückfall NTP, dann Rechneruhr). Über `manifest.json` holt die Kommandozeile einen Zeitstempel nach RFC 3161 (Standard DigiCert, Rückfall Sectigo; nur die Prüfsumme wird gesendet) und legt ihn als `manifest.json.tsr` ab. Abschaltbar mit `--no-time-sync` und `--no-timestamp`. Mehr: [Anleitung, Abschnitt 4](docs/anleitung.md#abrufzeit-und-zeitstempel).
 
 **Grenze:** Chrome läuft ohne Fenster, ohne Anmeldung und ohne Cookies. Zustimmungs- oder Abo-Auswahl und Bezahlschranken können deshalb im PDF stehen (zum Beispiel bei Spiegel oder heise online). Für solche Seiten die Erweiterung nutzen.
 
@@ -112,11 +114,13 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-The capture folders go to `~/Downloads` or the chosen folder; there the tool also keeps `index.jsonl` (one line per capture; rebuild with `print-to-pdf index <folder>`). Nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--tlp <level>`, `--rating <value>`, `--chrome <path>`, `--help`.
+The capture folders go to `~/Downloads` or the chosen folder; there the tool also keeps `index.jsonl` (one line per capture; rebuild with `print-to-pdf index <folder>`). Nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--tlp <level>`, `--rating <value>`, `--pdfa-check <how>`, `--time-server <which>`, `--no-time-sync`, `--no-timestamp`, `--tsa <address>`, `--chrome <path>`, `--help`.
 
 **Ad filter:** By default, adverts and trackers are blocked with public filter lists (EasyList, EasyPrivacy, uBlock Origin lists) and ad boxes are hidden. The lists are downloaded at most once a week; the filter adds no scripts to the page and accepts nothing. The JSON file notes under `adBlocking` whether the page was filtered. `--no-adblock` saves the page as delivered.
 
 **PDF/A check:** If the veraPDF checker is available – best sealed off through Docker or Podman, without Java on your computer – the command line checks every PDF and writes the result into the JSON file. Setup: [guide, section 4](docs/guide.md#pdfa-archive-format-and-check).
+
+**Time and time-stamp:** The retrieval time comes from PTB, protected with NTS (other countries can be chosen; fallback NTP, then the computer clock). For `manifest.json` the command line gets an RFC 3161 time-stamp (default DigiCert, fallback Sectigo; only the checksum is sent) and saves it as `manifest.json.tsr`. Switch off with `--no-time-sync` and `--no-timestamp`. More: [guide, section 4](docs/guide.md#time-of-retrieval-and-time-stamp).
 
 **Limit:** Chrome runs without a window, without sign-in and without cookies. Consent or subscription choices and paywalls may therefore appear in the PDF (for example on Spiegel or heise online). Use the extension for those pages.
 

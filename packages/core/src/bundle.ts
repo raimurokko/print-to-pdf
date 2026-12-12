@@ -175,7 +175,16 @@ export interface IndexEntry {
   readonly url: string;
   readonly title: string;
   readonly tlp: TlpLabel;
+  /** Time stated by the RFC 3161 time-stamp over manifest.json, if any. */
+  readonly timestampedAt?: string;
 }
+
+/**
+ * Name of the RFC 3161 time-stamp answer for the manifest. It sits next to
+ * manifest.json and is not listed in it, because it is made from the
+ * manifest's bytes after the manifest is finished.
+ */
+export const TIMESTAMP_NAME = 'manifest.json.tsr';
 
 /**
  * What: Serialises one index line.
@@ -184,5 +193,6 @@ export interface IndexEntry {
  *   page title can never break the one-line-per-capture rule.
  */
 export function indexLine(entry: IndexEntry): string {
-  return `${JSON.stringify({ id: entry.id, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp })}\n`;
+  const stamp = entry.timestampedAt === undefined ? {} : { timestampedAt: entry.timestampedAt };
+  return `${JSON.stringify({ id: entry.id, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp, ...stamp })}\n`;
 }

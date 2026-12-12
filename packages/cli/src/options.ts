@@ -9,6 +9,8 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { localeFromTag, parseRating, parseTlp, type Locale, type Rating, type TlpLabel } from '@print-to-pdf/core';
+import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
+import type { Authority } from './timestamp.ts';
 
 /** Parsed options of one run. */
 export interface CliOptions {
@@ -26,6 +28,12 @@ export interface CliOptions {
   readonly rating?: Rating;
   /** How to reach the PDF/A validator (default "auto"). */
   readonly pdfaCheck: PdfaCheck;
+  /** Time source code or host name; undefined means "computer clock only". */
+  readonly timeSource?: string;
+  /** Get an RFC 3161 time-stamp for each manifest (default true). */
+  readonly timestamp: boolean;
+  /** Authority chosen by the user instead of the built-in ones. */
+  readonly tsa?: Authority;
   /** "index": rebuild index.jsonl of the output folder instead of saving pages. */
   readonly command: 'save' | 'index';
   readonly help: boolean;
@@ -37,9 +45,10 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa';
 export class OptionError extends Error {
-  readonly option: 'tlp' | 'rating' | 'pdfa-check';
-  constructor(option: 'tlp' | 'rating' | 'pdfa-check') {
+  readonly option: OptionName;
+  constructor(option: OptionName) {
     super(option);
     this.name = 'OptionError';
     this.option = option;
@@ -59,6 +68,25 @@ export const OUT_DIR_ENV = 'PRINT_TO_PDF_OUT';
 export function resolveOutDir(value: string, cwd: string, home = homedir()): string {
   const expanded = value === '~' ? home : value.startsWith('~/') ? join(home, value.slice(2)) : value;
   return isAbsolute(expanded) ? resolve(expanded) : resolve(cwd, expanded);
+}
+
+/**
+ * What: Checks the address of a time-stamp authority given by the user.
+ * Why: Lets users choose a qualified (eIDAS) authority of their own.
+ * Security/quality: Only http and https without user name or password are
+ *   allowed, so no credentials end up in commands or logs. Whether the
+ *   authority is really qualified is the user's statement; it is recorded as
+ *   such.
+ */
+export function parseAuthority(value: string, qualified: boolean): Authority | undefined {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return undefined;
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username !== '' || url.password !== '') return undefined;
+  return { name: url.host, url: url.href, qualified };
 }
 
 /**
@@ -83,6 +111,11 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       tlp: { type: 'string' },
       rating: { type: 'string' },
       'pdfa-check': { type: 'string' },
+      'time-server': { type: 'string' },
+      'no-time-sync': { type: 'boolean', default: false },
+      'no-timestamp': { type: 'boolean', default: false },
+      tsa: { type: 'string' },
+      'tsa-qualified': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -98,6 +131,10 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   if (values.rating !== undefined && rating === undefined) throw new OptionError('rating');
   const pdfaCheck = (values['pdfa-check'] ?? 'auto').toLowerCase() as PdfaCheck;
   if (!PDFA_CHECKS.includes(pdfaCheck)) throw new OptionError('pdfa-check');
+  const timeSource = parseTimeSource(values['time-server'] ?? DEFAULT_TIME_SOURCE);
+  if (timeSource === undefined) throw new OptionError('time-server');
+  const tsa = values.tsa === undefined ? undefined : parseAuthority(values.tsa, values['tsa-qualified'] === true);
+  if (values.tsa !== undefined && tsa === undefined) throw new OptionError('tsa');
   const command = positionals[0] === 'index' ? 'index' : 'save';
   const input = command === 'index' ? positionals[1] : positionals[0];
   const outValue = values.out ?? env[OUT_DIR_ENV];
@@ -107,6 +144,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     adblock: values['no-adblock'] !== true,
     tlp,
     pdfaCheck,
+    ...(values['no-time-sync'] === true ? {} : { timeSource }),
+    timestamp: values['no-timestamp'] !== true,
+    ...(tsa === undefined ? {} : { tsa }),
     ...(rating === undefined ? {} : { rating }),
     command,
     ...(input === undefined ? {} : { input }),

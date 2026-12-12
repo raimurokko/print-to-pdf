@@ -13,7 +13,7 @@
 
 import { toPdfA, type PdfALevel, type PdfAttachment } from './pdf-metadata.ts';
 import {
-  buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type EvidenceFile, type EvidenceRecord,
+  buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type EvidenceRecord,
   type PdfDocumentInfo,
 } from './evidence.ts';
 import { DEFAULT_TLP, type Rating, type TlpLabel } from './marking.ts';
@@ -170,6 +170,8 @@ export function evidenceForCapture(
     readonly source: CaptureSource;
     readonly adBlocking?: AdBlocking;
     readonly rating?: Rating;
+    /** How the retrieval time was obtained (default: computer clock). */
+    readonly clock?: ClockInfo;
   },
 ): EvidenceRecord {
   return buildEvidenceRecord({

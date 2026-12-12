@@ -109,7 +109,16 @@ describe('saveBundle and rebuildIndex', () => {
     const c1 = capture([1, 2, 3]);
     const c2 = capture([4, 5, 6]);
     const first = await saveBundle(folder, c1, make(c1));
-    const second = await saveBundle(folder, c2, { ...make(c2), makePdfA3: async (json) => ({ bytes: json, pdfa: { target: '3u', validated: false } }) });
+    const stamp = new Uint8Array(await readFile(new URL('../../core/test/fixtures/digicert-hello.tsr', import.meta.url)));
+    const second = await saveBundle(folder, c2, {
+      ...make(c2),
+      makeRecord: (id, files) => evidenceForCapture(c2, { id, files, source: 'cli', clock: { method: 'nts', server: 'ptbtime1.ptb.de', offsetMs: -2.2, roundTripMs: 37.5 } }),
+      makePdfA3: async (json) => ({ bytes: json, pdfa: { target: '3u', validated: false } }),
+      stampManifest: async () => ({ response: stamp, genTime: new Date('2026-12-12T20:22:34Z') }),
+    });
+    assert.equal(second.timestampedAt?.toISOString(), '2026-12-12T20:22:34.000Z');
+    assert.equal(second.record.retrieval.clock.method, 'nts');
+    assert.equal(first.record.retrieval.clock.method, 'system');
     assert.equal(first.id, '2026-12-12_103015_a__ptp');
     assert.equal(second.id, '2026-12-12_103015_a (1)__ptp');
     assert.deepEqual((await readdir(join(folder, first.id))).sort(), ['a.json', 'a.pdf', 'manifest.json']);
@@ -124,7 +133,7 @@ describe('saveBundle and rebuildIndex', () => {
     assert.equal(record.files[0]?.sha256, await sha256Hex(new Uint8Array([1, 2, 3])));
     assert.equal(record.marking.tlp, 'TLP:AMBER');
     assert.deepEqual(record.files[0]?.pdfa, { target: '2u', validated: false });
-    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.pdf', 'a.pdfa3.pdf', 'manifest.json']);
+    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.pdf', 'a.pdfa3.pdf', 'manifest.json', 'manifest.json.tsr']);
     const manifest2 = JSON.parse(await readFile(join(folder, second.id, 'manifest.json'), 'utf8')) as Manifest;
     assert.deepEqual(manifest2.files.map((f) => f.role), ['evidence-pdf', 'evidence-json', 'evidence-pdfa3']);
     assert.equal(manifest2.files[2]?.pdfa?.target, '3u');
@@ -132,6 +141,10 @@ describe('saveBundle and rebuildIndex', () => {
     const index = (await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n');
     assert.equal(index.length, 2);
     assert.equal((JSON.parse(index[1]!) as { id: string }).id, second.id);
+    const stampedAt = (line: string) => (JSON.parse(line) as { timestampedAt?: string }).timestampedAt;
+    assert.equal(stampedAt(index[0]!), undefined);
+    assert.ok(stampedAt(index[1]!) !== undefined);
+    assert.equal(new Date(stampedAt(index[1]!)!).toISOString(), '2026-12-12T20:22:34.000Z');
 
     await mkdir(join(folder, '2026-12-12_110000_kaputt__ptp'));
     await mkdir(join(folder, 'Fremder Ordner'));
@@ -139,7 +152,10 @@ describe('saveBundle and rebuildIndex', () => {
     const rebuilt = await rebuildIndex(folder);
     assert.equal(rebuilt.entries, 2);
     assert.deepEqual(rebuilt.incomplete, ['2026-12-12_110000_kaputt__ptp']);
-    assert.equal((await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n').length, 2);
+    const rebuiltLines = (await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n');
+    assert.equal(rebuiltLines.length, 2);
+    const stampedLine = rebuiltLines.find((line) => (JSON.parse(line) as { id: string }).id === second.id) ?? '';
+    assert.equal(new Date(stampedAt(stampedLine)!).toISOString(), '2026-12-12T20:22:34.000Z');
     assert.ok(!(await readdir(folder)).some((n) => n.endsWith('.tmp')));
   });
 });

@@ -22,10 +22,14 @@ export {
 export { buildSrgbIcc, SRGB_DESCRIPTION } from './icc.ts';
 export {
   BUNDLE_SUFFIX, buildManifest, bundleFileName, bundleFolderName, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
-  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, validateBundleFile,
+  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_NAME, validateBundleFile,
   type BundleFile, type FileRole, type IndexEntry, type Manifest,
 } from './bundle.ts';
 export {
   buildMarking, CONTENT_TRUST, DEFAULT_RATING, DEFAULT_RIGHTS, DEFAULT_TLP, parseRating, parseTlp, TLP_LABELS,
   type InformationCredibility, type Marking, type Rating, type SourceReliability, type TlpLabel,
 } from './marking.ts';
+export {
+  buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, TimeStampError, TSA_OID, toHex,
+  type TimeStampSigner, type TimeStampToken,
+} from './tsa.ts';
