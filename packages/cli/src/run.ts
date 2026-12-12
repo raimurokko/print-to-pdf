@@ -17,11 +17,12 @@ import { buildPdfA3, settlePdfA2 } from './pdfa.ts';
 import { findValidator, type Validator } from './validate.ts';
 import { syncClock, TIME_SOURCES } from './timesync.ts';
 import { loadExtractor } from './extractor.ts';
+import { captureFolders, checkFolder } from './check.ts';
 import { buildWacz } from './warc.ts';
 import { DEFAULT_AUTHORITIES, stampBytes } from './timestamp.ts';
 import { cliMessages } from './messages.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
-import { rebuildIndex, saveBundle } from './writer.ts';
+import { packBundle, rebuildIndex, saveBundle } from './writer.ts';
 
 /** Where text output goes; replaceable in tests. */
 export interface Output {
@@ -110,6 +111,7 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'pdfa-check': return m.badCheck;
     case 'time-server': return m.badTimeServer;
     case 'tsa': return m.badTsa;
+    case 'bundle': return m.badBundle;
   }
 }
 
@@ -162,6 +164,58 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       emit('error', { code: 'usage', message: m.cannotRead(folder, reason(error, '')) });
       return EXIT.usage;
     }
+  }
+  if (options.command === 'validate') {
+    const target = resolveOutDir(options.input ?? options.outDir, process.cwd());
+    let folders: string[];
+    try {
+      folders = await captureFolders(target);
+    } catch (error) {
+      io.err(m.cannotRead(target, reason(error, '')));
+      emit('error', { code: 'usage', message: m.cannotRead(target, reason(error, '')) });
+      return EXIT.usage;
+    }
+    if (folders.length === 0) {
+      io.err(m.noFolders(target));
+      emit('error', { code: 'usage', message: m.noFolders(target) });
+      return EXIT.usage;
+    }
+    const checker = options.pdfaCheck === 'off' ? undefined : await findValidator(options.pdfaCheck);
+    const withPdfA = checker !== undefined && checker.kind !== 'none';
+    if (!withPdfA) io.out(options.pdfaCheck === 'off' ? m.checkOff : m.checkMissing);
+    io.out(m.validating(folders.length, withPdfA));
+    let good = 0;
+    for (const folder of folders) {
+      const r = await checkFolder(folder, withPdfA ? checker : undefined);
+      const stampedAt = r.timestamp.genTime === undefined ? undefined : formatIsoWithOffset(r.timestamp.genTime, localOffsetMinutes(r.timestamp.genTime));
+      if (r.ok) {
+        good += 1;
+        io.out(m.folderOk(r.id, r.checkedFiles, stampedAt));
+      } else {
+        io.err(m.folderBad(r.id));
+        if (r.problem !== undefined) io.err(m.folderDetail('manifest', r.problem));
+        for (const name of r.missing) io.err(m.folderDetail('missing', name));
+        for (const name of r.changed) io.err(m.folderDetail('changed', name));
+        if (r.timestamp.status === 'invalid') io.err(m.folderDetail('stamp', r.timestamp.problem ?? ''));
+        for (const p of r.pdfa) if (p.result === 'fail') io.err(m.folderDetail('pdfa', `${p.path} (${p.target})`));
+      }
+      for (const name of r.unlisted) io.err(m.folderDetail('unlisted', name));
+      emit('validated', {
+        id: r.id,
+        folder: r.folder,
+        ok: r.ok,
+        checkedFiles: r.checkedFiles,
+        missing: r.missing,
+        changed: r.changed,
+        unlisted: r.unlisted,
+        timestamp: { status: r.timestamp.status, ...(stampedAt === undefined ? {} : { genTime: stampedAt }), ...(r.timestamp.problem === undefined ? {} : { problem: r.timestamp.problem }) },
+        pdfa: r.pdfa,
+        ...(r.problem === undefined ? {} : { problem: r.problem }),
+      });
+    }
+    io.out(m.validateSummary(good, folders.length - good));
+    emit('summary', { checked: folders.length, ok: good, failed: folders.length - good });
+    return good === folders.length ? EXIT.ok : EXIT.someFailed;
   }
   if (options.input === undefined) {
     io.err(m.noInput);
@@ -350,13 +404,14 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             : {}),
         });
         saved += 1;
-        io.out(m.saved(`${bundle.id}/${bundle.pdfName}`));
+        const zipPath = options.bundle === 'zip' ? await packBundle(bundle) : undefined;
+        io.out(zipPath === undefined ? m.saved(`${bundle.id}/${bundle.pdfName}`) : m.saved(`${bundle.id}.zip`));
         emit('saved', {
           url,
           finalUrl: capture.finalUrl,
           title: capture.title,
           id: bundle.id,
-          folder: bundle.folder,
+          ...(zipPath === undefined ? { folder: bundle.folder } : { zip: zipPath }),
           retrievedAt: bundle.record.retrieval.retrievedAt,
           files: bundle.files.map((f) => ({ path: f.path, role: f.role, sha256: f.sha256, sizeBytes: f.sizeBytes, ...(f.pdfa === undefined ? {} : { pdfa: f.pdfa }) })),
           ...(bundle.timestampedAt === undefined ? {} : { timestampedAt: formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt)) }),

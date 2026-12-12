@@ -3,12 +3,12 @@
  * Why: A WACZ file is a ZIP with a fixed layout. Writing ZIP needs only a
  *   few dozen lines with Node's own zlib (deflate and CRC-32), which is
  *   easier to review than another dependency.
- * Security/quality: Only names made by this tool are written (no user
- *   paths), so no "../" can appear. Sizes are checked against the classic
+ * Security/quality: Entry names are checked (see safeEntryName), so no
+ *   "../" or absolute path can appear. Sizes are checked against the classic
  *   ZIP limit; larger archives are refused instead of being written broken.
  *   File times come from the capture, so the same input gives the same ZIP.
  */
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 
 /** One file for the archive. */
 export interface ZipEntry {
@@ -16,6 +16,21 @@ export interface ZipEntry {
   readonly data: Uint8Array;
   /** Compress with deflate; off for data that is already compressed. */
   readonly deflate: boolean;
+}
+
+/**
+ * What: Checks an entry name: segments separated by "/", none empty, none
+ *   "." or "..", no backslash, colon or control characters.
+ * Why: Names must never lead outside the folder they are unpacked into
+ *   ("zip slip"), on any system (Windows treats backslash and colon
+ *   specially).
+ * Security/quality: Shared by writer and reader.
+ */
+export function safeEntryName(name: string, allowFolders: boolean): boolean {
+  if (name === '' || name.length > 255 || /[\u0000-\u001f\u007f\\:*?"<>|]/u.test(name)) return false;
+  const segments = name.split('/');
+  if (!allowFolders && segments.length > 1) return false;
+  return segments.every((part) => part !== '' && part !== '.' && part !== '..' && part.trim() === part);
 }
 
 /** Largest size the classic ZIP format can describe. */
@@ -46,10 +61,7 @@ export function buildZip(entries: readonly ZipEntry[], date: Date): Uint8Array {
   const centrals: Buffer[] = [];
   let offset = 0;
   for (const entry of entries) {
-    const segments = entry.name.split('/');
-    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/u.test(entry.name) || segments.some((part) => part === '.' || part === '..')) {
-      throw new TypeError(`Bad ZIP entry name ${entry.name}`);
-    }
+    if (!safeEntryName(entry.name, true)) throw new TypeError(`Bad ZIP entry name ${entry.name}`);
     const name = Buffer.from(entry.name, 'utf8');
     const data = entry.deflate ? deflateRawSync(entry.data, { level: 9 }) : Buffer.from(entry.data);
     const crc = crc32(entry.data);
@@ -92,4 +104,54 @@ export function buildZip(entries: readonly ZipEntry[], date: Date): Uint8Array {
   end.writeUInt32LE(centralSize, 12);
   end.writeUInt32LE(offset, 16);
   return new Uint8Array(Buffer.concat([...locals, ...centrals, end]));
+}
+
+/** Most entries read from one archive. */
+const MAX_READ_ENTRIES = 64;
+/** Largest single entry read, uncompressed. */
+const MAX_READ_BYTES = 1024 * 1024 * 1024;
+
+/**
+ * What: Reads all entries of a ZIP made by this tool (classic ZIP, stored or
+ *   deflated) into memory.
+ * Why: Lets "validate" and the index rebuild look inside capture ZIPs
+ *   without unpacking them to disk.
+ * Security/quality: The archive is untrusted. Only the central directory
+ *   is trusted for positions, and every position and size is checked
+ *   against the buffer; names must be plain file names (no folders, no
+ *   ".."); entry count and sizes are capped; inflating stops at the
+ *   declared size (no "zip bomb"); every CRC is checked. Anything odd
+ *   throws.
+ */
+export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = buf.length - 22;
+  if (end < 0 || buf.readUInt32LE(end) !== 0x06054b50) throw new Error('Not a ZIP file (or one with a comment)');
+  const count = buf.readUInt16LE(end + 10);
+  if (count > MAX_READ_ENTRIES) throw new Error('Too many entries');
+  let at = buf.readUInt32LE(end + 16);
+  const out = new Map<string, Uint8Array>();
+  for (let i = 0; i < count; i += 1) {
+    if (at + 46 > buf.length || buf.readUInt32LE(at) !== 0x02014b50) throw new Error('Broken central directory');
+    const method = buf.readUInt16LE(at + 10);
+    const crc = buf.readUInt32LE(at + 16);
+    const packed = buf.readUInt32LE(at + 20);
+    const size = buf.readUInt32LE(at + 24);
+    const nameLength = buf.readUInt16LE(at + 28);
+    const extraLength = buf.readUInt16LE(at + 30);
+    const commentLength = buf.readUInt16LE(at + 32);
+    const local = buf.readUInt32LE(at + 42);
+    const name = buf.subarray(at + 46, at + 46 + nameLength).toString('utf8');
+    if (!safeEntryName(name, true) || out.has(name)) throw new Error('Bad entry name');
+    if (size > MAX_READ_BYTES || (method !== 0 && method !== 8)) throw new Error('Unsupported entry');
+    if (local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw new Error('Broken local header');
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+    if (start + packed > buf.length) throw new Error('Entry runs past the end');
+    const raw = buf.subarray(start, start + packed);
+    const data = method === 8 ? inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) }) : raw;
+    if (data.length !== size || crc32(data) !== crc) throw new Error(`Damaged entry ${name}`);
+    out.set(name, new Uint8Array(data));
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+  return out;
 }

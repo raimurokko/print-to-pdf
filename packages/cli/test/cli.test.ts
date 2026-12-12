@@ -223,7 +223,7 @@ describe('PDF/A check', () => {
   });
   it('builds a hardened container command', () => {
     const args = containerArgs('/tmp/abc', '2u');
-    for (const flag of ['--network', 'none', '--read-only', '--cap-drop', 'ALL', 'no-new-privileges', '/tmp/abc:/data:ro']) {
+    for (const flag of ['--network', 'none', '--read-only', '--cap-drop', 'ALL', 'no-new-privileges', 'type=bind,source=/tmp/abc,target=/data,readonly']) {
       assert.ok(args.includes(flag), flag);
     }
     assert.ok(args.includes(VERAPDF_IMAGE));

@@ -167,6 +167,9 @@ describe('time options', () => {
     assert.deepEqual([o.mhtml, o.screenshot, o.wacz], [true, true, true]);
     const off = readOptions(['--no-mhtml', '--no-screenshot', '--no-wacz', 'x'], {});
     assert.deepEqual([off.mhtml, off.screenshot, off.wacz], [false, false, false]);
+    assert.equal(o.bundle, 'folder');
+    assert.equal(readOptions(['--bundle', 'ZIP', 'x'], {}).bundle, 'zip');
+    assert.throws(() => readOptions(['--bundle', 'tar', 'x'], {}), OptionError);
   });
 
   it('switches both off and takes an own authority', () => {

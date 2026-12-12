@@ -1,0 +1,850 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "print-to-pdf-0.1.0",
+  "documentNamespace": "https://github.com/raimurokko/print-to-pdf/sbom/0.1.0-a35ba280f5d84d77",
+  "creationInfo": {
+    "creators": [
+      "Tool: print-to-pdf scripts/sbom.ts"
+    ],
+    "created": "1970-01-01T00:00:00Z"
+  },
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-print-to-pdf",
+      "name": "print-to-pdf",
+      "versionInfo": "0.1.0",
+      "downloadLocation": "https://github.com/raimurokko/print-to-pdf",
+      "licenseConcluded": "MIT",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40ghostery-adblocker-content-2.20.3",
+      "name": "@ghostery/adblocker-content",
+      "versionInfo": "2.20.3",
+      "downloadLocation": "https://registry.npmjs.org/@ghostery/adblocker-content/-/adblocker-content-2.20.3.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40ghostery/adblocker-content@2.20.3"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40ghostery-adblocker-extended-selectors-2.20.3",
+      "name": "@ghostery/adblocker-extended-selectors",
+      "versionInfo": "2.20.3",
+      "downloadLocation": "https://registry.npmjs.org/@ghostery/adblocker-extended-selectors/-/adblocker-extended-selectors-2.20.3.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40ghostery/adblocker-extended-selectors@2.20.3"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40ghostery-adblocker-2.20.3",
+      "name": "@ghostery/adblocker",
+      "versionInfo": "2.20.3",
+      "downloadLocation": "https://registry.npmjs.org/@ghostery/adblocker/-/adblocker-2.20.3.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40ghostery/adblocker@2.20.3"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40ghostery-url-parser-1.3.1",
+      "name": "@ghostery/url-parser",
+      "versionInfo": "1.3.1",
+      "downloadLocation": "https://registry.npmjs.org/@ghostery/url-parser/-/url-parser-1.3.1.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40ghostery/url-parser@1.3.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40mixmark-io-domino-2.3.0",
+      "name": "@mixmark-io/domino",
+      "versionInfo": "2.3.0",
+      "downloadLocation": "https://registry.npmjs.org/@mixmark-io/domino/-/domino-2.3.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "(BSD-2-Clause AND MIT)",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40mixmark-io/domino@2.3.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40mozilla-readability-0.6.0",
+      "name": "@mozilla/readability",
+      "versionInfo": "0.6.0",
+      "downloadLocation": "https://registry.npmjs.org/@mozilla/readability/-/readability-0.6.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40mozilla/readability@0.6.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40puppeteer-browsers-3.3.2",
+      "name": "@puppeteer/browsers",
+      "versionInfo": "3.3.2",
+      "downloadLocation": "https://registry.npmjs.org/@puppeteer/browsers/-/browsers-3.3.2.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40puppeteer/browsers@3.3.2"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40remusao-guess-url-type-2.1.0",
+      "name": "@remusao/guess-url-type",
+      "versionInfo": "2.1.0",
+      "downloadLocation": "https://registry.npmjs.org/@remusao/guess-url-type/-/guess-url-type-2.1.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40remusao/guess-url-type@2.1.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40remusao-small-2.1.0",
+      "name": "@remusao/small",
+      "versionInfo": "2.1.0",
+      "downloadLocation": "https://registry.npmjs.org/@remusao/small/-/small-2.1.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40remusao/small@2.1.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40remusao-smaz-compress-2.2.0",
+      "name": "@remusao/smaz-compress",
+      "versionInfo": "2.2.0",
+      "downloadLocation": "https://registry.npmjs.org/@remusao/smaz-compress/-/smaz-compress-2.2.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40remusao/smaz-compress@2.2.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40remusao-smaz-decompress-2.2.0",
+      "name": "@remusao/smaz-decompress",
+      "versionInfo": "2.2.0",
+      "downloadLocation": "https://registry.npmjs.org/@remusao/smaz-decompress/-/smaz-decompress-2.2.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40remusao/smaz-decompress@2.2.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40remusao-smaz-2.2.0",
+      "name": "@remusao/smaz",
+      "versionInfo": "2.2.0",
+      "downloadLocation": "https://registry.npmjs.org/@remusao/smaz/-/smaz-2.2.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40remusao/smaz@2.2.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40remusao-trie-2.1.0",
+      "name": "@remusao/trie",
+      "versionInfo": "2.1.0",
+      "downloadLocation": "https://registry.npmjs.org/@remusao/trie/-/trie-2.1.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MPL-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40remusao/trie@2.1.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-ansi-regex-6.6.0",
+      "name": "ansi-regex",
+      "versionInfo": "6.6.0",
+      "downloadLocation": "https://registry.npmjs.org/ansi-regex/-/ansi-regex-6.6.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/ansi-regex@6.6.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-ansi-styles-6.2.3",
+      "name": "ansi-styles",
+      "versionInfo": "6.2.3",
+      "downloadLocation": "https://registry.npmjs.org/ansi-styles/-/ansi-styles-6.2.3.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/ansi-styles@6.2.3"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-chromium-bidi-157.0.8090-0",
+      "name": "chromium-bidi",
+      "versionInfo": "157.0.8090-0",
+      "downloadLocation": "https://registry.npmjs.org/chromium-bidi/-/chromium-bidi-157.0.8090-0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/chromium-bidi@157.0.8090-0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-cliui-9.0.1",
+      "name": "cliui",
+      "versionInfo": "9.0.1",
+      "downloadLocation": "https://registry.npmjs.org/cliui/-/cliui-9.0.1.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/cliui@9.0.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-devtools-protocol-0.0.1734725",
+      "name": "devtools-protocol",
+      "versionInfo": "0.0.1734725",
+      "downloadLocation": "https://registry.npmjs.org/devtools-protocol/-/devtools-protocol-0.0.1734725.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/devtools-protocol@0.0.1734725"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-emoji-regex-10.6.0",
+      "name": "emoji-regex",
+      "versionInfo": "10.6.0",
+      "downloadLocation": "https://registry.npmjs.org/emoji-regex/-/emoji-regex-10.6.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/emoji-regex@10.6.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-escalade-3.2.0",
+      "name": "escalade",
+      "versionInfo": "3.2.0",
+      "downloadLocation": "https://registry.npmjs.org/escalade/-/escalade-3.2.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/escalade@3.2.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-get-caller-file-2.0.5",
+      "name": "get-caller-file",
+      "versionInfo": "2.0.5",
+      "downloadLocation": "https://registry.npmjs.org/get-caller-file/-/get-caller-file-2.0.5.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/get-caller-file@2.0.5"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-get-east-asian-width-1.7.0",
+      "name": "get-east-asian-width",
+      "versionInfo": "1.7.0",
+      "downloadLocation": "https://registry.npmjs.org/get-east-asian-width/-/get-east-asian-width-1.7.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/get-east-asian-width@1.7.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-mitt-3.0.1",
+      "name": "mitt",
+      "versionInfo": "3.0.1",
+      "downloadLocation": "https://registry.npmjs.org/mitt/-/mitt-3.0.1.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/mitt@3.0.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-modern-tar-0.8.7",
+      "name": "modern-tar",
+      "versionInfo": "0.8.7",
+      "downloadLocation": "https://registry.npmjs.org/modern-tar/-/modern-tar-0.8.7.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/modern-tar@0.8.7"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-puppeteer-core-26.1.0",
+      "name": "puppeteer-core",
+      "versionInfo": "26.1.0",
+      "downloadLocation": "https://registry.npmjs.org/puppeteer-core/-/puppeteer-core-26.1.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/puppeteer-core@26.1.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-string-width-7.2.0",
+      "name": "string-width",
+      "versionInfo": "7.2.0",
+      "downloadLocation": "https://registry.npmjs.org/string-width/-/string-width-7.2.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/string-width@7.2.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-string-width-8.3.0",
+      "name": "string-width",
+      "versionInfo": "8.3.0",
+      "downloadLocation": "https://registry.npmjs.org/string-width/-/string-width-8.3.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/string-width@8.3.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-strip-ansi-7.2.0",
+      "name": "strip-ansi",
+      "versionInfo": "7.2.0",
+      "downloadLocation": "https://registry.npmjs.org/strip-ansi/-/strip-ansi-7.2.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/strip-ansi@7.2.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-tldts-core-7.6.7",
+      "name": "tldts-core",
+      "versionInfo": "7.6.7",
+      "downloadLocation": "https://registry.npmjs.org/tldts-core/-/tldts-core-7.6.7.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/tldts-core@7.6.7"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-tldts-experimental-7.6.7",
+      "name": "tldts-experimental",
+      "versionInfo": "7.6.7",
+      "downloadLocation": "https://registry.npmjs.org/tldts-experimental/-/tldts-experimental-7.6.7.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/tldts-experimental@7.6.7"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-turndown-7.2.5",
+      "name": "turndown",
+      "versionInfo": "7.2.5",
+      "downloadLocation": "https://registry.npmjs.org/turndown/-/turndown-7.2.5.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/turndown@7.2.5"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-typed-query-selector-2.12.4",
+      "name": "typed-query-selector",
+      "versionInfo": "2.12.4",
+      "downloadLocation": "https://registry.npmjs.org/typed-query-selector/-/typed-query-selector-2.12.4.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/typed-query-selector@2.12.4"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-webdriver-bidi-protocol-1.0.2",
+      "name": "webdriver-bidi-protocol",
+      "versionInfo": "1.0.2",
+      "downloadLocation": "https://registry.npmjs.org/webdriver-bidi-protocol/-/webdriver-bidi-protocol-1.0.2.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/webdriver-bidi-protocol@1.0.2"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-wrap-ansi-9.0.2",
+      "name": "wrap-ansi",
+      "versionInfo": "9.0.2",
+      "downloadLocation": "https://registry.npmjs.org/wrap-ansi/-/wrap-ansi-9.0.2.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/wrap-ansi@9.0.2"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-ws-8.23.2",
+      "name": "ws",
+      "versionInfo": "8.23.2",
+      "downloadLocation": "https://registry.npmjs.org/ws/-/ws-8.23.2.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/ws@8.23.2"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-y18n-5.0.8",
+      "name": "y18n",
+      "versionInfo": "5.0.8",
+      "downloadLocation": "https://registry.npmjs.org/y18n/-/y18n-5.0.8.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/y18n@5.0.8"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-yargs-parser-22.0.0",
+      "name": "yargs-parser",
+      "versionInfo": "22.0.0",
+      "downloadLocation": "https://registry.npmjs.org/yargs-parser/-/yargs-parser-22.0.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "ISC",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/yargs-parser@22.0.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-yargs-18.2.1",
+      "name": "yargs",
+      "versionInfo": "18.2.1",
+      "downloadLocation": "https://registry.npmjs.org/yargs/-/yargs-18.2.1.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/yargs@18.2.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-zod-4.6.7",
+      "name": "zod",
+      "versionInfo": "4.6.7",
+      "downloadLocation": "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/zod@4.6.7"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-print-to-pdf"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40ghostery-adblocker-content-2.20.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40ghostery-adblocker-extended-selectors-2.20.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40ghostery-adblocker-2.20.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40ghostery-url-parser-1.3.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40mixmark-io-domino-2.3.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40mozilla-readability-0.6.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40puppeteer-browsers-3.3.2"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40remusao-guess-url-type-2.1.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40remusao-small-2.1.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40remusao-smaz-compress-2.2.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40remusao-smaz-decompress-2.2.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40remusao-smaz-2.2.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40remusao-trie-2.1.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-ansi-regex-6.6.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-ansi-styles-6.2.3"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-chromium-bidi-157.0.8090-0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-cliui-9.0.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-devtools-protocol-0.0.1734725"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-emoji-regex-10.6.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-escalade-3.2.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-get-caller-file-2.0.5"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-get-east-asian-width-1.7.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-mitt-3.0.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-modern-tar-0.8.7"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-puppeteer-core-26.1.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-string-width-7.2.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-string-width-8.3.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-strip-ansi-7.2.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-tldts-core-7.6.7"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-tldts-experimental-7.6.7"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-turndown-7.2.5"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-typed-query-selector-2.12.4"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-webdriver-bidi-protocol-1.0.2"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-wrap-ansi-9.0.2"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-ws-8.23.2"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-y18n-5.0.8"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-yargs-parser-22.0.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-yargs-18.2.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-zod-4.6.7"
+    }
+  ]
+}

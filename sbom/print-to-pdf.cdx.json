@@ -1,0 +1,1252 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:50ed9c10-35f9-5fac-a93d-f8688126d524",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "application",
+      "bom-ref": "print-to-pdf",
+      "name": "print-to-pdf",
+      "version": "0.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40ghostery/adblocker-content@2.20.3",
+      "name": "@ghostery/adblocker-content",
+      "version": "2.20.3",
+      "purl": "pkg:npm/%40ghostery/adblocker-content@2.20.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/ghostery/adblocker#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40ghostery/adblocker-extended-selectors@2.20.3",
+      "name": "@ghostery/adblocker-extended-selectors",
+      "version": "2.20.3",
+      "purl": "pkg:npm/%40ghostery/adblocker-extended-selectors@2.20.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/ghostery/adblocker#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40ghostery/adblocker@2.20.3",
+      "name": "@ghostery/adblocker",
+      "version": "2.20.3",
+      "purl": "pkg:npm/%40ghostery/adblocker@2.20.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/ghostery/adblocker#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40ghostery/url-parser@1.3.1",
+      "name": "@ghostery/url-parser",
+      "version": "1.3.1",
+      "purl": "pkg:npm/%40ghostery/url-parser@1.3.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/@ghostery/url-parser"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40mixmark-io/domino@2.3.0",
+      "name": "@mixmark-io/domino",
+      "version": "2.3.0",
+      "purl": "pkg:npm/%40mixmark-io/domino@2.3.0",
+      "licenses": [
+        {
+          "expression": "(BSD-2-Clause AND MIT)"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/@mixmark-io/domino"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40mozilla/readability@0.6.0",
+      "name": "@mozilla/readability",
+      "version": "0.6.0",
+      "purl": "pkg:npm/%40mozilla/readability@0.6.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/mozilla/readability"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli, @print-to-pdf/extension-chrome"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40puppeteer/browsers@3.3.2",
+      "name": "@puppeteer/browsers",
+      "version": "3.3.2",
+      "purl": "pkg:npm/%40puppeteer/browsers@3.3.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/@puppeteer/browsers"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40remusao/guess-url-type@2.1.0",
+      "name": "@remusao/guess-url-type",
+      "version": "2.1.0",
+      "purl": "pkg:npm/%40remusao/guess-url-type@2.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/remusao/mono#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40remusao/small@2.1.0",
+      "name": "@remusao/small",
+      "version": "2.1.0",
+      "purl": "pkg:npm/%40remusao/small@2.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/remusao/mono#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40remusao/smaz-compress@2.2.0",
+      "name": "@remusao/smaz-compress",
+      "version": "2.2.0",
+      "purl": "pkg:npm/%40remusao/smaz-compress@2.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/remusao/mono#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40remusao/smaz-decompress@2.2.0",
+      "name": "@remusao/smaz-decompress",
+      "version": "2.2.0",
+      "purl": "pkg:npm/%40remusao/smaz-decompress@2.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/remusao/mono#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40remusao/smaz@2.2.0",
+      "name": "@remusao/smaz",
+      "version": "2.2.0",
+      "purl": "pkg:npm/%40remusao/smaz@2.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/remusao/mono#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40remusao/trie@2.1.0",
+      "name": "@remusao/trie",
+      "version": "2.1.0",
+      "purl": "pkg:npm/%40remusao/trie@2.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/remusao/mono#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/ansi-regex@6.6.0",
+      "name": "ansi-regex",
+      "version": "6.6.0",
+      "purl": "pkg:npm/ansi-regex@6.6.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/ansi-regex"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/ansi-styles@6.2.3",
+      "name": "ansi-styles",
+      "version": "6.2.3",
+      "purl": "pkg:npm/ansi-styles@6.2.3",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/ansi-styles"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/chromium-bidi@157.0.8090-0",
+      "name": "chromium-bidi",
+      "version": "157.0.8090-0",
+      "purl": "pkg:npm/chromium-bidi@157.0.8090-0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/chromium-bidi"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/cliui@9.0.1",
+      "name": "cliui",
+      "version": "9.0.1",
+      "purl": "pkg:npm/cliui@9.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/cliui"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/devtools-protocol@0.0.1734725",
+      "name": "devtools-protocol",
+      "version": "0.0.1734725",
+      "purl": "pkg:npm/devtools-protocol@0.0.1734725",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/devtools-protocol"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/emoji-regex@10.6.0",
+      "name": "emoji-regex",
+      "version": "10.6.0",
+      "purl": "pkg:npm/emoji-regex@10.6.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://mths.be/emoji-regex"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/escalade@3.2.0",
+      "name": "escalade",
+      "version": "3.2.0",
+      "purl": "pkg:npm/escalade@3.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/escalade"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/get-caller-file@2.0.5",
+      "name": "get-caller-file",
+      "version": "2.0.5",
+      "purl": "pkg:npm/get-caller-file@2.0.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/stefanpenner/get-caller-file#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/get-east-asian-width@1.7.0",
+      "name": "get-east-asian-width",
+      "version": "1.7.0",
+      "purl": "pkg:npm/get-east-asian-width@1.7.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/get-east-asian-width"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/mitt@3.0.1",
+      "name": "mitt",
+      "version": "3.0.1",
+      "purl": "pkg:npm/mitt@3.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/developit/mitt"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/modern-tar@0.8.7",
+      "name": "modern-tar",
+      "version": "0.8.7",
+      "purl": "pkg:npm/modern-tar@0.8.7",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/ayuhito/modern-tar"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/puppeteer-core@26.1.0",
+      "name": "puppeteer-core",
+      "version": "26.1.0",
+      "purl": "pkg:npm/puppeteer-core@26.1.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/puppeteer-core"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/string-width@7.2.0",
+      "name": "string-width",
+      "version": "7.2.0",
+      "purl": "pkg:npm/string-width@7.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/string-width"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/string-width@8.3.0",
+      "name": "string-width",
+      "version": "8.3.0",
+      "purl": "pkg:npm/string-width@8.3.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/string-width"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/strip-ansi@7.2.0",
+      "name": "strip-ansi",
+      "version": "7.2.0",
+      "purl": "pkg:npm/strip-ansi@7.2.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/strip-ansi"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/tldts-core@7.6.7",
+      "name": "tldts-core",
+      "version": "7.6.7",
+      "purl": "pkg:npm/tldts-core@7.6.7",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/remusao/tldts#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/tldts-experimental@7.6.7",
+      "name": "tldts-experimental",
+      "version": "7.6.7",
+      "purl": "pkg:npm/tldts-experimental@7.6.7",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/remusao/tldts#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/turndown@7.2.5",
+      "name": "turndown",
+      "version": "7.2.5",
+      "purl": "pkg:npm/turndown@7.2.5",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/turndown"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli, @print-to-pdf/extension-chrome"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/typed-query-selector@2.12.4",
+      "name": "typed-query-selector",
+      "version": "2.12.4",
+      "purl": "pkg:npm/typed-query-selector@2.12.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/typed-query-selector"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/webdriver-bidi-protocol@1.0.2",
+      "name": "webdriver-bidi-protocol",
+      "version": "1.0.2",
+      "purl": "pkg:npm/webdriver-bidi-protocol@1.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/webdriver-bidi-protocol"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/wrap-ansi@9.0.2",
+      "name": "wrap-ansi",
+      "version": "9.0.2",
+      "purl": "pkg:npm/wrap-ansi@9.0.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/wrap-ansi"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/ws@8.23.2",
+      "name": "ws",
+      "version": "8.23.2",
+      "purl": "pkg:npm/ws@8.23.2",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/websockets/ws"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/y18n@5.0.8",
+      "name": "y18n",
+      "version": "5.0.8",
+      "purl": "pkg:npm/y18n@5.0.8",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://github.com/yargs/y18n"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/yargs-parser@22.0.0",
+      "name": "yargs-parser",
+      "version": "22.0.0",
+      "purl": "pkg:npm/yargs-parser@22.0.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/yargs-parser"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/yargs@18.2.1",
+      "name": "yargs",
+      "version": "18.2.1",
+      "purl": "pkg:npm/yargs@18.2.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://yargs.js.org/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/zod@4.6.7",
+      "name": "zod",
+      "version": "4.6.7",
+      "purl": "pkg:npm/zod@4.6.7",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://zod.dev"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:npm/%40ghostery/adblocker-content@2.20.3",
+      "dependsOn": [
+        "pkg:npm/%40ghostery/adblocker-extended-selectors@2.20.3"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40ghostery/adblocker-extended-selectors@2.20.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40ghostery/adblocker@2.20.3",
+      "dependsOn": [
+        "pkg:npm/%40ghostery/adblocker-content@2.20.3",
+        "pkg:npm/%40ghostery/adblocker-extended-selectors@2.20.3",
+        "pkg:npm/%40ghostery/url-parser@1.3.1",
+        "pkg:npm/%40remusao/guess-url-type@2.1.0",
+        "pkg:npm/%40remusao/small@2.1.0",
+        "pkg:npm/%40remusao/smaz@2.2.0",
+        "pkg:npm/tldts-experimental@7.6.7"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40ghostery/url-parser@1.3.1",
+      "dependsOn": [
+        "pkg:npm/tldts-experimental@7.6.7"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40mixmark-io/domino@2.3.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40mozilla/readability@0.6.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40puppeteer/browsers@3.3.2",
+      "dependsOn": [
+        "pkg:npm/modern-tar@0.8.7",
+        "pkg:npm/yargs@18.2.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40remusao/guess-url-type@2.1.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40remusao/small@2.1.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40remusao/smaz-compress@2.2.0",
+      "dependsOn": [
+        "pkg:npm/%40remusao/trie@2.1.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40remusao/smaz-decompress@2.2.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40remusao/smaz@2.2.0",
+      "dependsOn": [
+        "pkg:npm/%40remusao/smaz-compress@2.2.0",
+        "pkg:npm/%40remusao/smaz-decompress@2.2.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40remusao/trie@2.1.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/ansi-regex@6.6.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/ansi-styles@6.2.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/chromium-bidi@157.0.8090-0",
+      "dependsOn": [
+        "pkg:npm/devtools-protocol@0.0.1734725",
+        "pkg:npm/mitt@3.0.1",
+        "pkg:npm/zod@4.6.7"
+      ]
+    },
+    {
+      "ref": "pkg:npm/cliui@9.0.1",
+      "dependsOn": [
+        "pkg:npm/string-width@7.2.0",
+        "pkg:npm/strip-ansi@7.2.0",
+        "pkg:npm/wrap-ansi@9.0.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/devtools-protocol@0.0.1734725",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/emoji-regex@10.6.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/escalade@3.2.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/get-caller-file@2.0.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/get-east-asian-width@1.7.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/mitt@3.0.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/modern-tar@0.8.7",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/puppeteer-core@26.1.0",
+      "dependsOn": [
+        "pkg:npm/%40puppeteer/browsers@3.3.2",
+        "pkg:npm/chromium-bidi@157.0.8090-0",
+        "pkg:npm/devtools-protocol@0.0.1734725",
+        "pkg:npm/typed-query-selector@2.12.4",
+        "pkg:npm/webdriver-bidi-protocol@1.0.2",
+        "pkg:npm/ws@8.23.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/string-width@7.2.0",
+      "dependsOn": [
+        "pkg:npm/emoji-regex@10.6.0",
+        "pkg:npm/get-east-asian-width@1.7.0",
+        "pkg:npm/strip-ansi@7.2.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/string-width@8.3.0",
+      "dependsOn": [
+        "pkg:npm/get-east-asian-width@1.7.0",
+        "pkg:npm/strip-ansi@7.2.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/strip-ansi@7.2.0",
+      "dependsOn": [
+        "pkg:npm/ansi-regex@6.6.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/tldts-core@7.6.7",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/tldts-experimental@7.6.7",
+      "dependsOn": [
+        "pkg:npm/tldts-core@7.6.7"
+      ]
+    },
+    {
+      "ref": "pkg:npm/turndown@7.2.5",
+      "dependsOn": [
+        "pkg:npm/%40mixmark-io/domino@2.3.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/typed-query-selector@2.12.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/webdriver-bidi-protocol@1.0.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/wrap-ansi@9.0.2",
+      "dependsOn": [
+        "pkg:npm/ansi-styles@6.2.3",
+        "pkg:npm/string-width@7.2.0",
+        "pkg:npm/strip-ansi@7.2.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/ws@8.23.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/y18n@5.0.8",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/yargs-parser@22.0.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/yargs@18.2.1",
+      "dependsOn": [
+        "pkg:npm/cliui@9.0.1",
+        "pkg:npm/escalade@3.2.0",
+        "pkg:npm/get-caller-file@2.0.5",
+        "pkg:npm/string-width@8.3.0",
+        "pkg:npm/y18n@5.0.8",
+        "pkg:npm/yargs-parser@22.0.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/zod@4.6.7",
+      "dependsOn": []
+    }
+  ]
+}

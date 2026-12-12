@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { crc32, gunzipSync, inflateRawSync } from 'node:zlib';
-import { buildZip } from '../src/zip.ts';
+import { buildZip, readZip as readZipStrict } from '../src/zip.ts';
 import { buildWacz, buildWarc, headerPairs, NetworkRecorder, surt, type EventSession, type Exchange } from '../src/warc.ts';
 
 /** Reads all entries of a ZIP via its central directory (test helper). */
@@ -63,9 +63,37 @@ describe('buildZip', () => {
   });
 
   it('refuses unsafe names', () => {
-    for (const name of ['../x', 'a/../b', '.', '/abs', 'a\\b', 'a//b', '']) {
+    for (const name of ['../x', 'a/../b', '.', '/abs', 'a\\b', 'a//b', '', 'c:x', 'a\u0000b', ' x']) {
       assert.throws(() => buildZip([{ name, data: new Uint8Array(0), deflate: false }], new Date()), TypeError);
     }
+  });
+});
+
+describe('readZip', () => {
+  const zip = buildZip([
+    { name: 'f__ptp/ä b.json', data: new TextEncoder().encode('{"a":1}'.repeat(50)), deflate: true },
+    { name: 'f__ptp/x.pdf', data: Uint8Array.of(1, 2, 3), deflate: false },
+  ], new Date('2026-12-12T10:00:00Z'));
+
+  it('reads back what buildZip wrote, including non-ASCII names', () => {
+    const files = readZipStrict(zip);
+    assert.equal(new TextDecoder().decode(files.get('f__ptp/ä b.json')), '{"a":1}'.repeat(50));
+    assert.deepEqual([...(files.get('f__ptp/x.pdf') ?? [])], [1, 2, 3]);
+  });
+
+  it('refuses damaged data, a lying size and bad names', () => {
+    const damaged = Uint8Array.from(zip);
+    const at = Buffer.from(damaged).indexOf(Buffer.from([1, 2, 3]));
+    damaged[at] = 9;
+    assert.throws(() => readZipStrict(damaged), /Damaged/u);
+    const lying = Buffer.from(zip);
+    const central = lying.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    lying.writeUInt32LE(5, central + 24);
+    assert.throws(() => readZipStrict(new Uint8Array(lying)));
+    const evil = Buffer.from(buildZip([{ name: 'aa/b', data: Uint8Array.of(1), deflate: false }], new Date()));
+    for (let i = evil.indexOf(Buffer.from('aa/b')); i !== -1; i = evil.indexOf(Buffer.from('aa/b'), i + 1)) evil.write('../b', i);
+    assert.throws(() => readZipStrict(new Uint8Array(evil)), /Bad entry name/u);
+    assert.throws(() => readZipStrict(Uint8Array.of(1, 2, 3)), /Not a ZIP/u);
   });
 });
 

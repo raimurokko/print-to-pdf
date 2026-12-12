@@ -92,13 +92,17 @@ const VERAPDF_ARGS = ['--loglevel', '0', '--format', 'json'];
 /**
  * What: Builds the container command for one check.
  * Why: Keeps all hardening options in one place.
- * Security/quality: See the module comment.
+ * Security/quality: See the module comment. The folder is mounted with
+ *   "--mount", which is unambiguous for Windows paths with a drive letter
+ *   ("C:\\…"), unlike the colon-separated "-v" form; a comma in the path is
+ *   refused because it would end the mount option early.
  */
 export function containerArgs(folder: string, flavour: string): string[] {
+  if (folder.includes(',')) throw new Error('Temporary folder path must not contain a comma');
   return [
     'run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/tmp:rw,size=256m', '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges', '--memory', '1g', '--pids-limit', '256',
-    '-v', `${folder}:/data:ro`, VERAPDF_IMAGE, '--flavour', flavour, ...VERAPDF_ARGS, '/data/input.pdf',
+    '--mount', `type=bind,source=${folder},target=/data,readonly`, VERAPDF_IMAGE, '--flavour', flavour, ...VERAPDF_ARGS, '/data/input.pdf',
   ];
 }
 

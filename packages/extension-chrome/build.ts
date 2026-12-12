@@ -9,6 +9,8 @@
 import { build } from 'esbuild';
 import { cp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+// fileURLToPath gives correct paths on Windows too ("C:\\…", not "/C:/…").
+import { fileURLToPath } from 'node:url';
 import { buildExtractorScript } from '@print-to-pdf/core';
 
 const here = new URL('.', import.meta.url);
@@ -24,8 +26,8 @@ const extractor = buildExtractorScript(
   await readFile(require.resolve('turndown/lib/turndown.browser.umd.js'), 'utf8'),
 );
 await build({
-  entryPoints: [new URL('src/background.ts', here).pathname, new URL('src/options.ts', here).pathname],
-  outdir: dist.pathname,
+  entryPoints: [fileURLToPath(new URL('src/background.ts', here)), fileURLToPath(new URL('src/options.ts', here))],
+  outdir: fileURLToPath(dist),
   bundle: true,
   format: 'esm',
   platform: 'browser',
@@ -46,4 +48,4 @@ for (const [name, file] of notices) {
   noticeText += `=== ${name} ===\n\n${await readFile(require.resolve(file as string), 'utf8')}\n\n`;
 }
 await writeFile(new URL('THIRD-PARTY-NOTICES.txt', dist), noticeText);
-console.log(`Built ${dist.pathname}`);
+console.log(`Built ${fileURLToPath(dist)}`);

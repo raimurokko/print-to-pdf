@@ -8,7 +8,7 @@
   "properties": {
     "schema": { "const": "print-to-pdf/event" },
     "schemaVersion": { "const": 1 },
-    "event": { "enum": ["start", "saved", "failed", "summary", "index", "error"] }
+    "event": { "enum": ["start", "saved", "failed", "summary", "index", "validated", "error"] }
   },
   "allOf": [
     {
@@ -31,13 +31,14 @@
     {
       "if": { "properties": { "event": { "const": "saved" } } },
       "then": {
-        "required": ["url", "finalUrl", "id", "folder", "retrievedAt", "files"],
+        "required": ["url", "finalUrl", "id", "retrievedAt", "files"],
         "properties": {
           "url": { "type": "string" },
           "finalUrl": { "type": "string" },
           "title": { "type": "string" },
           "id": { "type": "string", "description": "Folder name of the capture" },
           "folder": { "type": "string", "description": "Absolute path of the capture folder" },
+          "zip": { "type": "string", "description": "Absolute path of the capture ZIP (with --bundle zip); then there is no folder" },
           "retrievedAt": { "type": "string" },
           "files": {
             "type": "array",

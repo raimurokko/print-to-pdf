@@ -42,10 +42,15 @@ export interface CliOptions {
   readonly screenshot: boolean;
   /** Save a web archive (WACZ) of everything loaded (default true). */
   readonly wacz: boolean;
+  /** Keep each capture as a folder (default) or pack it into one ZIP. */
+  readonly bundle: 'folder' | 'zip';
   /** Write one JSON object per event to standard output (NDJSON). */
   readonly json: boolean;
-  /** "index": rebuild index.jsonl of the output folder instead of saving pages. */
-  readonly command: 'save' | 'index';
+  /**
+   * "index": rebuild index.jsonl of the output folder; "validate": check
+   * saved capture folders again; "save" (default): save pages.
+   */
+  readonly command: 'save' | 'index' | 'validate';
   readonly help: boolean;
   readonly version: boolean;
 }
@@ -55,7 +60,7 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'bundle';
 export class OptionError extends Error {
   readonly option: OptionName;
   constructor(option: OptionName) {
@@ -129,6 +134,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-screenshot': { type: 'boolean', default: false },
       'no-wacz': { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
+      bundle: { type: 'string' },
       tsa: { type: 'string' },
       'tsa-qualified': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -150,8 +156,10 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   if (timeSource === undefined) throw new OptionError('time-server');
   const tsa = values.tsa === undefined ? undefined : parseAuthority(values.tsa, values['tsa-qualified'] === true);
   if (values.tsa !== undefined && tsa === undefined) throw new OptionError('tsa');
-  const command = positionals[0] === 'index' ? 'index' : 'save';
-  const input = command === 'index' ? positionals[1] : positionals[0];
+  const bundle = (values.bundle ?? 'folder').toLowerCase() as 'folder' | 'zip';
+  if (bundle !== 'folder' && bundle !== 'zip') throw new OptionError('bundle');
+  const command = positionals[0] === 'index' ? 'index' : positionals[0] === 'validate' ? 'validate' : 'save';
+  const input = command === 'save' ? positionals[0] : positionals[1];
   const outValue = values.out ?? env[OUT_DIR_ENV];
   const outDir = outValue === undefined || outValue.trim() === '' ? join(homedir(), 'Downloads') : resolveOutDir(outValue.trim(), cwd);
   return {
@@ -166,6 +174,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     screenshot: values['no-screenshot'] !== true,
     wacz: values['no-wacz'] !== true,
     json: values.json === true,
+    bundle,
     ...(tsa === undefined ? {} : { tsa }),
     ...(rating === undefined ? {} : { rating }),
     command,

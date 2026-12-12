@@ -11,10 +11,12 @@
  *   written last: a folder without manifest is an interrupted capture and is
  *   reported as such when the index is rebuilt.
  */
-import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { appendFile, mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { captureFolders, openCapture, type CaptureSource } from './check.ts';
+import { buildZip, readZip } from './zip.ts';
 import {
-  buildManifest, bundleFileName, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
+  buildManifest, bundleFileName, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
   mediaTypeOf, readTimeStampResponse, sha256Hex, TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
@@ -157,9 +159,10 @@ function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date): IndexEntry
  * Security/quality: Only parses the answer; a missing or broken file simply
  *   means "no time-stamp" in the index. Full checking is a separate step.
  */
-async function savedStampTime(folder: string): Promise<Date | undefined> {
+async function savedStampTime(source: CaptureSource): Promise<Date | undefined> {
   try {
-    return readTimeStampResponse(new Uint8Array(await readFile(join(folder, TIMESTAMP_NAME)))).genTime;
+    const tsr = await source.read(TIMESTAMP_NAME);
+    return tsr === undefined ? undefined : readTimeStampResponse(tsr).genTime;
   } catch {
     return undefined;
   }
@@ -176,33 +179,65 @@ export interface IndexRebuild {
  * What: Rebuilds index.jsonl from the capture folders in `outDir`.
  * Why: The extension cannot append to files, and folders may be moved or
  *   deleted by hand; this brings the index back in line with what exists.
- * Security/quality: Only folders whose names match the capture pattern are
- *   read, and only their manifest and the JSON record it names. The new
+ * Security/quality: Only folders and ZIPs whose names match the capture
+ *   pattern are read, and only their manifest and the JSON record it names
+ *   (ZIPs through the strict reader). The new
  *   index is written to a temporary file and then renamed, so readers never
  *   see a half-written index.
  */
 export async function rebuildIndex(outDir: string): Promise<IndexRebuild> {
-  const names = (await readdir(outDir, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory() && isBundleFolderName(entry.name))
-    .map((entry) => entry.name)
-    .sort();
+  const paths = await captureFolders(outDir);
   const lines: string[] = [];
   const incomplete: string[] = [];
-  for (const name of names) {
+  for (const path of paths) {
     try {
-      const manifest = JSON.parse(await readFile(join(outDir, name, MANIFEST_NAME), 'utf8')) as {
-        files?: Array<{ path?: unknown; role?: unknown }>;
-      };
+      const source = await openCapture(path);
+      const manifestBytes = await source.read(MANIFEST_NAME);
+      if (manifestBytes === undefined) throw new Error('no manifest');
+      const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as { files?: Array<{ path?: unknown; role?: unknown }> };
       const recordFile = manifest.files?.find((file) => file.role === 'evidence-json')?.path;
-      if (typeof recordFile !== 'string' || /[/\\]/u.test(recordFile)) throw new Error('no record');
-      const record = JSON.parse(await readFile(join(outDir, name, recordFile), 'utf8')) as EvidenceRecord;
-      lines.push(indexLine(indexEntryFor(record, await savedStampTime(join(outDir, name)))));
+      if (typeof recordFile !== 'string') throw new Error('no record');
+      const recordBytes = await source.read(recordFile);
+      if (recordBytes === undefined) throw new Error('no record');
+      const record = JSON.parse(new TextDecoder().decode(recordBytes)) as EvidenceRecord;
+      lines.push(indexLine(indexEntryFor(record, await savedStampTime(source))));
     } catch {
-      incomplete.push(name);
+      incomplete.push(basename(path));
     }
   }
   const temp = join(outDir, `.${INDEX_NAME}.${process.pid}.tmp`);
   await writeFile(temp, lines.join(''), { mode: 0o644 });
   await rename(temp, join(outDir, INDEX_NAME));
   return { entries: lines.length, incomplete };
+}
+
+/**
+ * What: Packs a finished capture folder into "<folder name>.zip" next to it
+ *   and removes the folder.
+ * Why: One file is easier to pass on, attach or upload than a folder. The
+ *   ZIP holds the folder itself, so unpacking gives back the same folder.
+ * Security/quality: The ZIP is written with "must not exist", read back and
+ *   compared byte for byte with the files before anything is removed. Only
+ *   the files this tool wrote are removed; if the folder holds anything
+ *   else, it is kept.
+ */
+export async function packBundle(saved: SavedBundle): Promise<string> {
+  const names = [...saved.files.map((file) => file.path), MANIFEST_NAME, ...(saved.timestampedAt === undefined ? [] : [TIMESTAMP_NAME])];
+  const contents = new Map<string, Uint8Array>();
+  for (const name of names) contents.set(name, new Uint8Array(await readFile(join(saved.folder, name))));
+  const zip = buildZip(
+    names.map((name) => ({ name: `${saved.id}/${name}`, data: contents.get(name) as Uint8Array, deflate: /\.(json|md|mhtml|tsr)$/u.test(name) })),
+    saved.record.retrieval.retrievedAt === '' ? new Date() : new Date(saved.record.retrieval.retrievedAt),
+  );
+  const zipPath = `${saved.folder}.zip`;
+  await writeFile(zipPath, zip, { flag: 'wx', mode: 0o644 });
+  const back = readZip(new Uint8Array(await readFile(zipPath)));
+  for (const name of names) {
+    const a = back.get(`${saved.id}/${name}`);
+    const b = contents.get(name);
+    if (a === undefined || b === undefined || Buffer.compare(Buffer.from(a), Buffer.from(b)) !== 0) throw new Error(`ZIP check failed for ${name}`);
+  }
+  for (const name of names) await unlink(join(saved.folder, name));
+  await rmdir(saved.folder).catch(() => undefined);
+  return zipPath;
 }

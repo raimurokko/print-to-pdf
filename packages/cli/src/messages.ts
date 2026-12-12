@@ -54,6 +54,13 @@ export interface CliMessages {
   readonly extrasSaved: (roles: readonly string[], bytes: number) => string;
   readonly captureNote: (note: CaptureNote) => string;
   readonly waczEmpty: string;
+  readonly badBundle: string;
+  readonly validating: (folders: number, pdfa: boolean) => string;
+  readonly folderOk: (id: string, files: number, stampedAt: string | undefined) => string;
+  readonly folderBad: (id: string) => string;
+  readonly folderDetail: (kind: 'missing' | 'changed' | 'unlisted' | 'stamp' | 'pdfa' | 'manifest', detail: string) => string;
+  readonly validateSummary: (ok: number, bad: number) => string;
+  readonly noFolders: (path: string) => string;
   readonly waczSkipped: (count: number) => string;
 }
 
@@ -97,6 +104,7 @@ const de: CliMessages = {
     'Aufruf: print-to-pdf [Optionen] <linkliste.txt>',
     '        print-to-pdf [Optionen] -        (Liste von der Standardeingabe)',
     '        print-to-pdf index [Ordner]      (index.jsonl neu aufbauen)',
+    '        print-to-pdf validate <Ordner>   (Beleg-Ordner nachprüfen)',
     '',
     'Speichert jede Adresse der Liste in einem eigenen Beleg-Ordner',
     '(Datum_Uhrzeit_Name__ptp) mit PDF/A-2, JSON-Datei, PDF/A-3 und manifest.json.',
@@ -124,6 +132,7 @@ const de: CliMessages = {
     '  --no-mhtml            keine MHTML-Datei',
     '  --no-screenshot       kein Bildschirmfoto der ganzen Seite',
     '  --no-wacz             kein Web-Archiv (WACZ)',
+    '  --bundle <Form>       folder (Standard) oder zip: jeden Beleg als eine ZIP-Datei',
     '  --json                für Programme: je Ereignis eine JSON-Zeile auf der',
     '                        Standardausgabe; Meldungen gehen auf die Fehlerausgabe',
     '  --chrome <Pfad>       Pfad zu Chrome (Standard: installiertes Google Chrome)',
@@ -183,6 +192,13 @@ const de: CliMessages = {
       ? `      Hinweis: Bildschirmfoto nach ${note.heightPx} Pixeln abgeschnitten (sehr lange Seite)`
       : `      Hinweis: ${note.kind === 'mhtml-failed' ? 'MHTML' : 'Bildschirmfoto'} nicht möglich (${note.detail})`,
   waczEmpty: '      Hinweis: Web-Archiv leer, es wurde nichts mitgeschnitten',
+  badBundle: 'Unbekannter Wert für --bundle. Erlaubt: folder, zip.',
+  validating: (n, pdfa) => `Prüfe ${n} Beleg-Ordner${pdfa ? ' (mit PDF/A-Prüfung, das dauert je PDF etwa 15 Sekunden)' : ''} …`,
+  folderOk: (id, n, at) => `OK      ${id} – ${n} Dateien unverändert${at === undefined ? ', kein Zeitstempel' : `, Zeitstempel gültig (${at})`}`,
+  folderBad: (id) => `FEHLER  ${id}`,
+  folderDetail: (kind, detail) => `        ${{ missing: 'fehlt', changed: 'verändert', unlisted: 'nicht im Manifest', stamp: 'Zeitstempel ungültig', pdfa: 'PDF/A nicht bestätigt', manifest: 'Manifest unlesbar' }[kind]}: ${detail}`,
+  validateSummary: (ok, bad) => `Fertig: ${ok} in Ordnung, ${bad} mit Fehlern.`,
+  noFolders: (path) => `Keine Beleg-Ordner (…__ptp) gefunden in: ${path}`,
   waczSkipped: (n) => `      Hinweis: ${n} Antworten nicht im Web-Archiv (zu groß oder ohne Inhalt)`,
   articleMissing: (reason) => `      Kein Artikeltext erkannt${reason === '' ? '' : ` (${reason})`}; Seitendaten sind im JSON`,
 };
@@ -192,6 +208,7 @@ const en: CliMessages = {
     'Usage: print-to-pdf [options] <link-list.txt>',
     '       print-to-pdf [options] -          (read the list from standard input)',
     '       print-to-pdf index [folder]       (rebuild index.jsonl)',
+    '       print-to-pdf validate <folder>    (check capture folders again)',
     '',
     'Saves every address in the list in its own evidence folder',
     '(date_time_name__ptp) with PDF/A-2, JSON file, PDF/A-3 and manifest.json.',
@@ -219,6 +236,7 @@ const en: CliMessages = {
     '  --no-mhtml            no MHTML file',
     '  --no-screenshot       no screenshot of the whole page',
     '  --no-wacz             no web archive (WACZ)',
+    '  --bundle <form>       folder (default) or zip: each capture as one ZIP file',
     '  --json                for programs: one JSON line per event on standard',
     '                        output; messages go to standard error',
     '  --chrome <path>       Path to Chrome (default: installed Google Chrome)',
@@ -278,6 +296,13 @@ const en: CliMessages = {
       ? `      Note: screenshot cut after ${note.heightPx} pixels (very long page)`
       : `      Note: ${note.kind === 'mhtml-failed' ? 'MHTML' : 'screenshot'} not possible (${note.detail})`,
   waczEmpty: '      Note: web archive empty, nothing was recorded',
+  badBundle: 'Unknown value for --bundle. Allowed: folder, zip.',
+  validating: (n, pdfa) => `Checking ${n} capture folders${pdfa ? ' (with PDF/A check, about 15 seconds per PDF)' : ''} …`,
+  folderOk: (id, n, at) => `OK      ${id} – ${n} files unchanged${at === undefined ? ', no time-stamp' : `, time-stamp valid (${at})`}`,
+  folderBad: (id) => `ERROR   ${id}`,
+  folderDetail: (kind, detail) => `        ${{ missing: 'missing', changed: 'changed', unlisted: 'not in manifest', stamp: 'time-stamp not valid', pdfa: 'PDF/A not confirmed', manifest: 'manifest unreadable' }[kind]}: ${detail}`,
+  validateSummary: (ok, bad) => `Done: ${ok} fine, ${bad} with errors.`,
+  noFolders: (path) => `No capture folders (…__ptp) found in: ${path}`,
   waczSkipped: (n) => `      Note: ${n} answers not in the web archive (too large or without content)`,
   articleMissing: (reason) => `      No article text found${reason === '' ? '' : ` (${reason})`}; page facts are in the JSON`,
 };
