@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { isBundleFolderName, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_NAME } from '@print-to-pdf/core';
+import { isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_NAME } from '@print-to-pdf/core';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { Validator } from './validate.ts';
 import { openZip } from './zip.ts';
@@ -145,7 +145,7 @@ export async function checkFolder(folder: string, validator?: Validator): Promis
   const missing: string[] = [];
   const changed: string[] = [];
   const pdfa: Array<{ path: string; target: string; result: 'pass' | 'fail' | 'error' }> = [];
-  const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME]);
+  const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME]);
   for (const file of files) {
     const name = typeof file.path === 'string' ? file.path : '';
     if (name === '' || /[/\\]/u.test(name) || name === '.' || name === '..') {
@@ -171,7 +171,7 @@ export async function checkFolder(folder: string, validator?: Validator): Promis
   const unlisted = source.names.filter((name) => !listed.has(name)).sort();
   let timestamp: FolderCheck['timestamp'] = { status: 'none' };
   // No time-stamp file is allowed (extension captures, --no-timestamp).
-  const tsr = await source.read(TIMESTAMP_NAME);
+  const tsr = (await source.read(TIMESTAMP_NAME)) ?? (await source.read(LEGACY_TIMESTAMP_NAME));
   if (tsr !== undefined) {
     try {
       const { token } = await verifyTimeStamp(tsr, createHash('sha256').update(manifestBytes).digest());

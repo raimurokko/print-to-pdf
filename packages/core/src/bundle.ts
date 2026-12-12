@@ -37,7 +37,7 @@ export type FileRole =
 /** File ending and media type for each role. */
 const ROLE_FILES: Readonly<Record<FileRole, { readonly ending: string; readonly mediaType: string }>> = {
   'evidence-pdf': { ending: '.pdf', mediaType: 'application/pdf' },
-  'evidence-pdfa3': { ending: '.pdfa3.pdf', mediaType: 'application/pdf' },
+  'evidence-pdfa3': { ending: '.pdf', mediaType: 'application/pdf' },
   'evidence-json': { ending: '.json', mediaType: 'application/json' },
   'article-markdown': { ending: '.md', mediaType: 'text/markdown' },
   mhtml: { ending: '.mhtml', mediaType: 'multipart/related' },
@@ -76,12 +76,22 @@ export function isBundleFolderName(name: string): boolean {
 }
 
 /**
- * What: Returns the file name for a role, for example "<name>.pdf".
+ * What: Returns the file name for a role, for example "<name>.md"; PDFs
+ *   carry their PDF/A level after an underscore: "<name>_pdfa2u.pdf",
+ *   "<name>_pdfa3u.pdf".
  * Why: Files keep the readable name, so a file taken out of its folder still
- *   shows what it is.
- * Security/quality: The ending comes from a fixed table.
+ *   shows what it is, including which archive standard it claims. Names
+ *   have only one dot (before the ending), because extra dots confuse some
+ *   programs and file dialogs.
+ * Security/quality: The ending comes from a fixed table; the level must be
+ *   one of the known PDF/A levels.
  */
-export function bundleFileName(baseName: string, role: FileRole): string {
+export function bundleFileName(baseName: string, role: FileRole, pdfaTarget?: string): string {
+  if (role === 'evidence-pdf' || role === 'evidence-pdfa3') {
+    const target = pdfaTarget ?? (role === 'evidence-pdf' ? '2u' : '3u');
+    if (!/^[23][abu]$/u.test(target)) throw new TypeError('Unknown PDF/A level');
+    return `${baseName}_pdfa${target}.pdf`;
+  }
   return `${baseName}${ROLE_FILES[role].ending}`;
 }
 
@@ -188,7 +198,10 @@ export interface IndexEntry {
  * manifest.json and is not listed in it, because it is made from the
  * manifest's bytes after the manifest is finished.
  */
-export const TIMESTAMP_NAME = 'manifest.json.tsr';
+export const TIMESTAMP_NAME = 'manifest.tsr';
+
+/** Name used before version 0.4; still read when checking older captures. */
+export const LEGACY_TIMESTAMP_NAME = 'manifest.json.tsr';
 
 /**
  * What: Serialises one index line.

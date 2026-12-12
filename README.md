@@ -5,7 +5,7 @@
 Speichert Webseiten als Beleg-PDF: in der Druckansicht der Seite, ohne Hintergründe, auf A4, mit Kopfzeile (Titel, Abrufzeit nach ISO 8601 mit Zeitzone) und Fußzeile (vollständige Adresse, „Seite x/y“). Der Dateiname kommt aus der Adresse, zum Beispiel:
 
 `https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
-→ `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
+→ `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa2u.pdf`
 
 Jede Seite bekommt einen eigenen Ordner `Datum_Uhrzeit_Name__ptp` mit dem PDF als **PDF/A-2** (Archivformat), einer Textfassung des Artikels als Markdown, der Seite als MHTML, einem Bildschirmfoto, einem Web-Archiv (WACZ; in der Erweiterung MHTML, Bildschirmfoto und Web-Archiv nur nach ausdrücklicher Zustimmung, Web-Archiv per „neu laden und mitschneiden“ ohne Anmelde-Cookies), einer PDF/A-3-Kopie mit eingebetteter JSON-Datei und Textfassung, einer JSON-Datei (Adresse, Abrufzeit, Prüfsumme, TLP-Kennzeichen, Bewertung nach Admiralty Code, Hinweis „nicht vertrauenswürdiger Inhalt“, Seitendaten wie Veröffentlichungsdatum und gefundene Kennungen wie CVE-Nummern) und einer `manifest.json` mit den Prüfsummen aller Dateien. So lassen sich die Belege später maschinell auswerten; der Aufbau ist als JSON-Schema in [`schema/`](schema/) beschrieben.
 
@@ -39,7 +39,7 @@ Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt 
 
 **PDF/A-Prüfung:** Ist das Prüfprogramm veraPDF vorhanden – am besten abgeschottet über Docker oder Podman, ohne Java auf dem Rechner –, prüft die Kommandozeile jedes PDF und trägt das Ergebnis in die JSON-Datei ein. Einrichtung: [Anleitung, Abschnitt 4](docs/anleitung.md#pdfa-archivformat-und-prüfung).
 
-**Zeit und Zeitstempel:** Die Abrufzeit kommt geschützt per NTS von der PTB (andere Länder wählbar; Rückfall NTP, dann Rechneruhr). Über `manifest.json` holt die Kommandozeile einen Zeitstempel nach RFC 3161 (Standard DigiCert, Rückfall Sectigo; nur die Prüfsumme wird gesendet) und legt ihn als `manifest.json.tsr` ab. Abschaltbar mit `--no-time-sync` und `--no-timestamp`. Mehr: [Anleitung, Abschnitt 4](docs/anleitung.md#abrufzeit-und-zeitstempel).
+**Zeit und Zeitstempel:** Die Abrufzeit kommt geschützt per NTS von der PTB (andere Länder wählbar; Rückfall NTP, dann Rechneruhr). Über `manifest.json` holt die Kommandozeile einen Zeitstempel nach RFC 3161 (Standard DigiCert, Rückfall Sectigo; nur die Prüfsumme wird gesendet) und legt ihn als `manifest.tsr` ab. Abschaltbar mit `--no-time-sync` und `--no-timestamp`. Mehr: [Anleitung, Abschnitt 4](docs/anleitung.md#abrufzeit-und-zeitstempel).
 
 **Grenze:** Chrome läuft ohne Fenster, ohne Anmeldung und ohne Cookies. Zustimmungs- oder Abo-Auswahl und Bezahlschranken können deshalb im PDF stehen (zum Beispiel bei Spiegel oder heise online). Für solche Seiten die Erweiterung nutzen.
 
@@ -88,7 +88,7 @@ npm run typecheck
 Saves web pages as evidence PDFs: using the page's print layout, without backgrounds, on A4, with a header (title, retrieval time in ISO 8601 with time zone) and a footer (full address, "Page x of y"). The file name comes from the address, for example:
 
 `https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
-→ `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
+→ `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa2u.pdf`
 
 Each page gets its own folder `date_time_name__ptp` with the PDF as **PDF/A-2** (archive format), a text version of the article as Markdown, the page as MHTML, a screenshot, a web archive (WACZ; in the extension MHTML, screenshot and web archive only after explicit consent, the web archive via "reload and record" without sign-in cookies), a PDF/A-3 copy with the JSON file and the text version embedded, a JSON file (address, time of retrieval, checksum, TLP label, Admiralty Code rating, note "untrusted content", page facts such as the date published, and identifiers found such as CVE numbers) and a `manifest.json` with the checksums of all files. This makes the evidence easy to process by software later; the structure is described as JSON schema in [`schema/`](schema/).
 
@@ -122,7 +122,7 @@ The capture folders go to `~/Downloads` or the chosen folder; there the tool als
 
 **PDF/A check:** If the veraPDF checker is available – best sealed off through Docker or Podman, without Java on your computer – the command line checks every PDF and writes the result into the JSON file. Setup: [guide, section 4](docs/guide.md#pdfa-archive-format-and-check).
 
-**Time and time-stamp:** The retrieval time comes from PTB, protected with NTS (other countries can be chosen; fallback NTP, then the computer clock). For `manifest.json` the command line gets an RFC 3161 time-stamp (default DigiCert, fallback Sectigo; only the checksum is sent) and saves it as `manifest.json.tsr`. Switch off with `--no-time-sync` and `--no-timestamp`. More: [guide, section 4](docs/guide.md#time-of-retrieval-and-time-stamp).
+**Time and time-stamp:** The retrieval time comes from PTB, protected with NTS (other countries can be chosen; fallback NTP, then the computer clock). For `manifest.json` the command line gets an RFC 3161 time-stamp (default DigiCert, fallback Sectigo; only the checksum is sent) and saves it as `manifest.tsr`. Switch off with `--no-time-sync` and `--no-timestamp`. More: [guide, section 4](docs/guide.md#time-of-retrieval-and-time-stamp).
 
 **Limit:** Chrome runs without a window, without sign-in and without cookies. Consent or subscription choices and paywalls may therefore appear in the PDF (for example on Spiegel or heise online). Use the extension for those pages.
 

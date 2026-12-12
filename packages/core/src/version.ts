@@ -7,4 +7,4 @@
  * Security/quality: A test keeps this value equal to package.json.
  */
 export const TOOL_NAME = 'print-to-pdf';
-export const TOOL_VERSION = '0.3.1';
+export const TOOL_VERSION = '0.4.0';

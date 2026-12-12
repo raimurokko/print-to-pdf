@@ -43,7 +43,7 @@
           "required": ["method"],
           "additionalProperties": false,
           "properties": {
-            "method": { "enum": ["nts", "ntp", "system"], "description": "nts = authenticated time server; ntp = unauthenticated; system = computer clock only. The RFC 3161 time-stamp is not part of this record: it is made over manifest.json afterwards and saved next to it as manifest.json.tsr" },
+            "method": { "enum": ["nts", "ntp", "system"], "description": "nts = authenticated time server; ntp = unauthenticated; system = computer clock only. The RFC 3161 time-stamp is not part of this record: it is made over manifest.json afterwards and saved next to it as manifest.tsr" },
             "server": { "type": "string" },
             "offsetMs": { "type": "number", "description": "Computer clock minus reference time" },
             "roundTripMs": { "type": "number" },

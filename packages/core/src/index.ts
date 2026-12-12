@@ -22,7 +22,7 @@ export {
 export { buildSrgbIcc, SRGB_DESCRIPTION } from './icc.ts';
 export {
   BUNDLE_SUFFIX, buildManifest, bundleFileName, bundleFolderName, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
-  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_NAME, validateBundleFile,
+  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, validateBundleFile,
   type BundleFile, type FileRole, type IndexEntry, type Manifest,
 } from './bundle.ts';
 export {
@@ -44,3 +44,4 @@ export {
   buildWacz, buildWarc, headerPairs, NetworkRecorder, redactUrlSecrets, surt, utf8Headers, withoutCredentials,
   type EventSession, type Exchange, type RecorderOptions, type WarcResult,
 } from './webarchive.ts';
+export { CLEANING_RULES_VERSION, cleanMarkdown, type CleanResult } from './mdclean.ts';

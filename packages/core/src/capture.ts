@@ -82,6 +82,8 @@ export interface Capture {
   readonly page?: PageRecord;
   /** Article text as Markdown (without front matter), if found. */
   readonly articleBody?: string;
+  /** Blocks removed from the article Markdown by the noise rules. */
+  readonly articleCleanedBlocks?: number;
   /** The page as MHTML, if asked for and made. */
   readonly mhtml?: Uint8Array;
   /** PNG of the whole page in screen view, if asked for and made. */
@@ -158,6 +160,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   const tlp = options.tlp ?? DEFAULT_TLP;
   let page: PageRecord | undefined;
   let articleBody: string | undefined;
+  let articleCleanedBlocks: number | undefined;
   if (options.extractor !== undefined) {
     const extract = await extractPage(send, options.extractor, info.url);
     // Only the visible text is searched: link targets, image and tracking
@@ -169,6 +172,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
       ...(extract.note === undefined ? {} : { note: extract.note }),
     };
     articleBody = extract.markdown;
+    articleCleanedBlocks = extract.cleanedBlocks;
   }
   // Screen-view files are made before the print view is switched on.
   const notes: CaptureNote[] = [];
@@ -226,6 +230,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     offsetMinutes,
     ...(page === undefined ? {} : { page }),
     ...(articleBody === undefined ? {} : { articleBody }),
+    ...(articleCleanedBlocks === undefined ? {} : { articleCleanedBlocks }),
     ...(mhtml === undefined ? {} : { mhtml }),
     ...(screenshot === undefined ? {} : { screenshot }),
     notes,
@@ -248,6 +253,7 @@ export function articleFileFor(capture: Capture): Uint8Array | undefined {
       retrievedAt: formatIsoWithOffset(capture.retrievedAt, capture.offsetMinutes),
       tlp: capture.tlp,
       facts: capture.page ?? {},
+      ...(capture.articleCleanedBlocks === undefined ? {} : { cleanedBlocks: capture.articleCleanedBlocks }),
     },
     capture.articleBody,
   );

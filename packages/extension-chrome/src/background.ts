@@ -168,7 +168,7 @@ async function downloadRaw(folderPath: string, name: string, mediaType: string, 
  * Security/quality: Never writes a second capture into an existing folder.
  */
 async function claimFolder(capture: Capture, subfolder: string, pdfa: PdfAStatus): Promise<{ id: string; folderPath: string; pdf: BundleFile }> {
-  const name = bundleFileName(capture.baseName, 'evidence-pdf');
+  const name = bundleFileName(capture.baseName, 'evidence-pdf', pdfa.target);
   for (let counter = 0; counter < 10; counter += 1) {
     const id = bundleFolderName(capture.baseName, capture.retrievedAt, capture.offsetMinutes, counter);
     const folderPath = downloadPath(subfolder, id);
@@ -280,7 +280,8 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
     });
   }
   const copyBytes = await pdfa3Copy(capture, capture.pdfaLevel, attachments);
-  const copy = await download(folderPath, bundleFileName(capture.baseName, 'evidence-pdfa3'), 'evidence-pdfa3', copyBytes, {
+  const copyTarget = pdfa.target.replace('2', '3') as PdfAStatus['target'];
+  const copy = await download(folderPath, bundleFileName(capture.baseName, 'evidence-pdfa3', copyTarget), 'evidence-pdfa3', copyBytes, {
     target: pdfa.target.replace('2', '3') as PdfAStatus['target'],
     validated: false,
   });

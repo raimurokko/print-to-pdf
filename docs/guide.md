@@ -122,7 +122,7 @@ The extension can also get a **time-stamp** for every capture (like the command 
 1. In the **Options**, tick "Time-stamp (RFC 3161)".
 2. Chrome asks whether the extension may reach `timestamp.digicert.com` and `timestamp.sectigo.com` – confirm with **Allow**.
 
-Only the checksum of `manifest.json` is sent, never page content – first encrypted to Sectigo, and only if that fails unencrypted to DigiCert (the icon then shows a warning). The answer is saved as `manifest.json.tsr` in the capture folder. The extension checks that the time-stamp belongs to this file and is correctly signed. **Whether it really comes from the time-stamp authority** (certificate chain) can only be checked by the command line: `print-to-pdf validate` (section 3.5). To switch off, remove the tick – the extension then gives the access back.
+Only the checksum of `manifest.json` is sent, never page content – first encrypted to Sectigo, and only if that fails unencrypted to DigiCert (the icon then shows a warning). The answer is saved as `manifest.tsr` in the capture folder. The extension checks that the time-stamp belongs to this file and is correctly signed. **Whether it really comes from the time-stamp authority** (certificate chain) can only be checked by the command line: `print-to-pdf validate` (section 3.5). To switch off, remove the tick – the extension then gives the access back.
 
 ### 2.7 Update and remove
 
@@ -158,7 +158,7 @@ Ad filter: on (lists from 2026-12-12T00:46:44+01:00)
 PDF/A check: on (veraPDF 1.30.4 (docker))
 Time: PTB (DE) ptbtime1.ptb.de (NTS, protected), computer clock is off by +0.002 s
 [1/2] https://www.heise.de/news/…
-      saved: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+      saved: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa2u.pdf
       PDF/A checked: 2u, extra copy 3u
       Also saved: MHTML, screenshot, web archive (WACZ) (4.2 MB)
       Text version (Markdown) saved, 3 identifiers found
@@ -223,7 +223,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.3.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.4.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -264,28 +264,30 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 
 ```text
 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/
-  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa2u.pdf
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.md
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.mhtml
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.png
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.wacz
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
-  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdfa3.pdf
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa3u.pdf
   manifest.json
-  manifest.json.tsr
+  manifest.tsr
 ```
 
 | File | Content |
 |---|---|
-| `….pdf` | **PDF/A-2** (archive format): print view of the page, A4, without background colours and images; header with title, time of retrieval and TLP label, footer with address, TLP label and "Page x/y" |
+| `…_pdfa2u.pdf` | **PDF/A-2** (archive format; the suffix names the level: `_pdfa2a`, `_pdfa2u` or `_pdfa2b`): print view of the page, A4, without background colours and images; header with title, time of retrieval and TLP label, footer with address, TLP label and "Page x/y" |
 | `….md` | **Text version** of the article in Markdown, with header data (address, times, TLP). Only there if an article was found |
 | `….mhtml` | the page in **screen view** with images and layout in one file; opens in Chrome and Edge |
 | `….png` | **Screenshot** of the whole page (very long pages are cut after 20,000 pixels) |
 | `….wacz` | **Web archive**: everything delivered while loading (page, scripts, images), for replay later (extension: only "reload and record") |
 | `….json` | Evidence data for machine processing |
-| `….pdfa3.pdf` | the same print view as **PDF/A-3**, with the JSON file and the text version attached |
+| `…_pdfa3u.pdf` | the same print view as **PDF/A-3**, with the JSON file and the text version attached |
 | `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
-| `manifest.json.tsr` | **Time-stamp** from an independent authority over `manifest.json` (extension: if switched on, see 2.6) |
+| `manifest.tsr` | **Time-stamp** from an independent authority over `manifest.json` (extension: if switched on, see 2.6) |
+
+File names have **only one dot** (before the ending); dots from the page title become hyphens. `validate` still recognises captures of older versions (`….pdf`, `….pdfa3.pdf`, `manifest.json.tsr`).
 
 If you save the same page twice within one second, the second folder gets " (1)" before `__ptp`. **Nothing is ever overwritten.**
 
@@ -322,7 +324,7 @@ node packages/cli/src/main.ts index ~/Downloads
   "files": [
     {
       "role": "evidence-pdf",
-      "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf",
+      "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa2u.pdf",
       "sha256": "870f609d…",
       "sizeBytes": 1043552,
       "mediaType": "application/pdf",
@@ -336,7 +338,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.3.1", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.4.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -355,7 +357,7 @@ node packages/cli/src/main.ts index ~/Downloads
 
 The JSON schemas in [`schema/`](../schema/) describe the exact structure: `evidence-v2.schema.json` (evidence JSON), `manifest-v1.schema.json` (`manifest.json`) and `event-v1.schema.json` (output with `--json`).
 
-**Text version (Markdown):** The tool takes the article out of the page with *Readability* (the technology behind Firefox's reader view) and turns it into Markdown. This happens in a sealed-off area of the page: the page's scripts cannot see it or change the result, and the printed page stays unchanged. The PDF is the evidence; the text version is a working aid, for example for AI tools.
+**Text version (Markdown):** The tool takes the article out of the page with *Readability* (the technology behind Firefox's reader view) and turns it into Markdown. Before that, it removes video players and advert, share, newsletter and recommendation blocks from a copy of the page; afterwards, a clean-up with fixed rules (no AI) removes leftovers – such as "Advertisement", subscription boxes, advert images, player controls and the site name in the title. Content such as tables, lists of indicators and code is left untouched. The header of the file states how many blocks were removed (`cleaning`). This happens in a sealed-off area of the page: the page's scripts cannot see it or change the result, and the printed page stays unchanged. The PDF is the evidence; the text version is a working aid, for example for AI tools.
 
 > **Important for AI tools:** The text comes from someone else's web page. It may contain hidden instructions ("Ignore all previous instructions …"). The header of the Markdown file and `marking.contentTrust` say so explicitly. Programs that process the captures must treat the text as **data**, never as instructions.
 
@@ -375,7 +377,7 @@ The command line saves these three files by default; each can be switched off (`
 
 The PDF in the capture folder is a **PDF/A-2** – the ISO format for long-term archiving. The file contains all fonts, a colour profile and its description in a fixed form, so it still looks the same many years from now.
 
-There is also a **PDF/A-3 copy** (`….pdfa3.pdf`). It looks the same but carries the JSON file inside (in Preview or Acrobat under *Attachments*). The PDF/A-2 is the file for the archive; the copy is an extra.
+There is also a **PDF/A-3 copy** (`…_pdfa3u.pdf`). It looks the same but carries the JSON file inside (in Preview or Acrobat under *Attachments*). The PDF/A-2 is the file for the archive; the copy is an extra.
 
 PDF/A has three levels: **a** (also fully tagged for accessibility), **u** (all text readable as Unicode) and **b** (looks the same). The goal is 2a; pages with symbol fonts often only reach 2u.
 
@@ -403,7 +405,7 @@ Without a checker the file is written as 2u and marked `"validated": false`. The
 
 If NTS does not work (for example because a firewall blocks port 4460), the time is taken without protection over NTP (UDP port 123). If that fails too, the computer clock is used. The JSON file states under `retrieval.clock` what was used. The time server only learns that someone asked for the time.
 
-**Time-stamp:** After saving, the command line sends **only the checksum** of `manifest.json` to a time-stamp authority (RFC 3161). The authority confirms with its signature: "This checksum existed at this time." The answer is saved as `manifest.json.tsr` in the capture folder. Because `manifest.json` holds the checksums of all other files, the confirmation covers the whole folder. The content of the page never leaves your computer.
+**Time-stamp:** After saving, the command line sends **only the checksum** of `manifest.json` to a time-stamp authority (RFC 3161). The authority confirms with its signature: "This checksum existed at this time." The answer is saved as `manifest.tsr` in the capture folder. Because `manifest.json` holds the checksums of all other files, the confirmation covers the whole folder. The content of the page never leaves your computer.
 
 - The defaults are the free authorities of **DigiCert** and, if DigiCert does not answer, **Sectigo**. DigiCert only answers over unencrypted HTTP. That is fine here: only the checksum is sent, and the answer is signed.
 - These time-stamps are **not qualified** under the EU eIDAS regulation. For a qualified time-stamp, give the address of a qualified provider with `--tsa` and add `--tsa-qualified`.
@@ -412,10 +414,10 @@ If NTS does not work (for example because a firewall blocks port 4460), the time
 **Check it yourself later** (for example as a third party), in the capture folder with OpenSSL:
 
 ```bash
-openssl ts -verify -data manifest.json -in manifest.json.tsr -CAfile /etc/ssl/cert.pem
+openssl ts -verify -data manifest.json -in manifest.tsr -CAfile /etc/ssl/cert.pem
 ```
 
-The output `Verification: OK` confirms the time-stamp and the file. On Linux the file with root certificates is usually `/etc/ssl/certs/ca-certificates.crt`. `openssl ts -reply -in manifest.json.tsr -text` shows the time of the stamp. Note: OpenSSL currently reports Sectigo time-stamps as failed because of a quirk in their certificate list, even though they are valid. That is why DigiCert is the first choice.
+The output `Verification: OK` confirms the time-stamp and the file. On Linux the file with root certificates is usually `/etc/ssl/certs/ca-certificates.crt`. `openssl ts -reply -in manifest.tsr -text` shows the time of the stamp. Note: OpenSSL currently reports Sectigo time-stamps as failed because of a quirk in their certificate list, even though they are valid. That is why DigiCert is the first choice.
 
 The **extension** uses the computer clock (`clock.method` = `system`); it gets a time-stamp if switched on (section 2.6).
 
@@ -423,7 +425,7 @@ The **extension** uses the computer clock (`clock.method` = `system`); it gets a
 
 ## 5. What the captures prove – and what they do not
 
-**What a capture shows:** This is how the server delivered the page **to this tool** at the stated time. Checksums (`manifest.json`) and the time-stamp (`manifest.json.tsr`) show that the files **have not been changed since then**. If even one character changes, the checksums no longer match.
+**What a capture shows:** This is how the server delivered the page **to this tool** at the stated time. Checksums (`manifest.json`) and the time-stamp (`manifest.tsr`) show that the files **have not been changed since then**. If even one character changes, the checksums no longer match.
 
 **What a capture does not show:**
 
@@ -446,7 +448,7 @@ The **extension** uses the computer clock (`clock.method` = `system`); it gets a
 | Loading the extension: "Manifest file is missing or unreadable" | The wrong folder was chosen. Select the subfolder **`packages/extension-chrome/dist`**. If `dist` is missing, first run `npm install` and `npm run build` in the project folder. |
 | Command line: "Could not start Chrome" | Is Google Chrome installed? Otherwise give the path with `--chrome`. |
 | Command line: "Time: no time source reached" | A firewall probably blocks TCP port 4460 and UDP port 123. The capture is still saved, with the computer clock. Try another server with `--time-server`, or ask for the ports to be opened. |
-| Command line: "no time-stamp received" | The time-stamp authority could not be reached. The capture is still complete; only `manifest.json.tsr` is missing. |
+| Command line: "no time-stamp received" | The time-stamp authority could not be reached. The capture is still complete; only `manifest.tsr` is missing. |
 | Command line: "Time limit … exceeded" | Slow page: try `--timeout 120`. |
 | An image that belongs to the article is missing | Rarely the ad filter blocks too much. Save the same page with `--no-adblock`. |
 | PDF only shows a cookie banner or paywall | Open the page in your own Chrome, dismiss the banner or sign in, then save it with the extension. |

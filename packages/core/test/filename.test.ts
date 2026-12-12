@@ -73,9 +73,9 @@ describe('filenameFromUrl – fallbacks', () => {
   });
 
   it('falls back to the host name without www', () => {
-    assert.equal(filenameFromUrl('https://www.example.org/'), 'example.org.pdf');
-    assert.equal(filenameFromUrl('https://www.example.org/article/123', '   '), 'example.org.pdf');
-    assert.equal(filenameFromUrl('https://example.org/2026/12/11/'), 'example.org.pdf');
+    assert.equal(filenameFromUrl('https://www.example.org/'), 'example-org.pdf');
+    assert.equal(filenameFromUrl('https://www.example.org/article/123', '   '), 'example-org.pdf');
+    assert.equal(filenameFromUrl('https://example.org/2026/12/11/'), 'example-org.pdf');
   });
 
   it('falls back to "webpage" for invalid or non-web URLs without title', () => {
@@ -107,7 +107,7 @@ describe('sanitizeBaseName', () => {
     assert.equal(sanitizeBaseName('a<b>c:d"e/f\\g|h?i*j'), 'a-b-c-d-e-f-g-h-i-j');
   });
   it('removes control, zero-width and bidi characters', () => {
-    assert.equal(sanitizeBaseName('evil\u202Efdp.exe'), 'evil-fdp.exe');
+    assert.equal(sanitizeBaseName('evil\u202Efdp.exe'), 'evil-fdp-exe');
     assert.equal(sanitizeBaseName('a\u0000b\u200Bc\nd'), 'a-b-c-d');
   });
   it('removes leading dots and trailing dots or spaces', () => {
@@ -115,7 +115,8 @@ describe('sanitizeBaseName', () => {
   });
   it('defuses reserved Windows device names', () => {
     assert.equal(sanitizeBaseName('CON'), '_CON');
-    assert.equal(sanitizeBaseName('lpt1.txt'), '_lpt1.txt');
+    assert.equal(sanitizeBaseName('lpt1.txt'), 'lpt1-txt');
+    assert.equal(sanitizeBaseName('Version 1.2.3'), 'Version-1-2-3');
     assert.equal(sanitizeBaseName('console'), 'console');
   });
   it('normalises umlauts to NFC', () => {

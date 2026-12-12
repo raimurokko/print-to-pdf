@@ -118,7 +118,9 @@ export function truncateUtf8(value: string, maxBytes: number): string {
  */
 export function sanitizeBaseName(value: string): string {
   const trimEdges = (s: string) => s.replace(/^[-._\s]+|[-._\s]+$/gu, '');
-  let name = cleanText(value).replace(FORBIDDEN_CHARS, '-').replace(/\s+/gu, '-').replace(/-{2,}/gu, '-');
+  // Dots become hyphens: the only dot in a file name is the one before its
+  // ending, because extra dots confuse some programs and file dialogs.
+  let name = cleanText(value).replace(FORBIDDEN_CHARS, '-').replace(/\./gu, '-').replace(/\s+/gu, '-').replace(/-{2,}/gu, '-');
   name = trimEdges(truncateUtf8(trimEdges(name), MAX_BASE_BYTES - 1));
   return WINDOWS_RESERVED.test(name) ? `_${name}` : name;
 }

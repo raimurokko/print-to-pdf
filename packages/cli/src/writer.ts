@@ -19,7 +19,7 @@ import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
   buildManifest, bundleFileName, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
-  mediaTypeOf, sha256Hex, TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
+  mediaTypeOf, sha256Hex, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
 
@@ -104,7 +104,7 @@ export interface SavedBundle {
  */
 export async function saveBundle(outDir: string, capture: Capture, content: BundleContent): Promise<SavedBundle> {
   const { id, path } = await claimFolder(outDir, capture);
-  const pdfName = bundleFileName(capture.baseName, 'evidence-pdf');
+  const pdfName = bundleFileName(capture.baseName, 'evidence-pdf', content.pdfa.target);
   const pdf = await addFile(path, pdfName, 'evidence-pdf', content.pdf, content.pdfa);
   const recordFiles: EvidenceFile[] = [
     { role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa: content.pdfa },
@@ -126,7 +126,7 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   const files = [pdf, ...extra, json];
   if (content.makePdfA3 !== undefined) {
     const copy = await content.makePdfA3(jsonBytes);
-    files.push(await addFile(path, bundleFileName(capture.baseName, 'evidence-pdfa3'), 'evidence-pdfa3', copy.bytes, copy.pdfa));
+    files.push(await addFile(path, bundleFileName(capture.baseName, 'evidence-pdfa3', copy.pdfa.target), 'evidence-pdfa3', copy.bytes, copy.pdfa));
   }
   const tlp = content.tlp;
   const manifest = buildManifest({ id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp, files });
@@ -166,7 +166,7 @@ function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date): IndexEntry
  */
 async function savedStampTime(source: CaptureSource, manifestBytes: Uint8Array): Promise<Date | undefined> {
   try {
-    const tsr = await source.read(TIMESTAMP_NAME);
+    const tsr = (await source.read(TIMESTAMP_NAME)) ?? (await source.read(LEGACY_TIMESTAMP_NAME));
     if (tsr === undefined) return undefined;
     return (await verifyTimeStamp(tsr, createHash('sha256').update(manifestBytes).digest())).token.genTime;
   } catch {

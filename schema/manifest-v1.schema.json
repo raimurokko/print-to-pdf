@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/raimurokko/print-to-pdf/schema/manifest-v1.schema.json",
   "title": "print-to-pdf bundle manifest, version 1",
-  "description": "Lists every file of one evidence folder with its SHA-256, so that missing or changed files can be detected. The RFC 3161 time-stamp (manifest.json.tsr) covers the exact bytes of this file.",
+  "description": "Lists every file of one evidence folder with its SHA-256, so that missing or changed files can be detected. The RFC 3161 time-stamp (manifest.tsr) covers the exact bytes of this file.",
   "type": "object",
   "required": ["schema", "schemaVersion", "id", "createdAt", "tlp", "files"],
   "additionalProperties": false,

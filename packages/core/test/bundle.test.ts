@@ -37,8 +37,11 @@ describe('bundleFolderName', () => {
 
 describe('bundleFileName', () => {
   it('keeps the readable name and adds the role ending', () => {
-    assert.equal(bundleFileName('x', 'evidence-pdf'), 'x.pdf');
-    assert.equal(bundleFileName('x', 'evidence-pdfa3'), 'x.pdfa3.pdf');
+    assert.equal(bundleFileName('x', 'evidence-pdf'), 'x_pdfa2u.pdf');
+    assert.equal(bundleFileName('x', 'evidence-pdf', '2a'), 'x_pdfa2a.pdf');
+    assert.equal(bundleFileName('x', 'evidence-pdfa3', '3b'), 'x_pdfa3b.pdf');
+    assert.equal(bundleFileName('x', 'evidence-pdfa3'), 'x_pdfa3u.pdf');
+    assert.throws(() => bundleFileName('x', 'evidence-pdf', '../a'), TypeError);
     assert.equal(bundleFileName('x', 'article-markdown'), 'x.md');
     assert.equal(bundleFileName('x', 'wacz'), 'x.wacz');
   });

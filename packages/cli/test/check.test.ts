@@ -52,6 +52,7 @@ describe('checkFolder', () => {
     await writeFile(join(saved.folder, 'a.md'), '# B\n');
     await unlink(join(saved.folder, 'a.json'));
     await writeFile(join(saved.folder, 'extra.txt'), 'x');
+    // Older captures used "manifest.json.tsr"; it must still be found.
     await writeFile(join(saved.folder, 'manifest.json.tsr'), await readFile(new URL('../../core/test/fixtures/digicert-hello.tsr', import.meta.url)));
     const bad = await checkFolder(saved.folder);
     assert.equal(bad.ok, false);

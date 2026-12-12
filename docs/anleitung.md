@@ -124,7 +124,7 @@ Auch die Erweiterung kann für jeden Beleg einen **Zeitstempel** holen (wie die 
 1. In den **Optionen** bei „Zeitstempel (RFC 3161)“ das Häkchen setzen.
 2. Chrome fragt, ob die Erweiterung `timestamp.digicert.com` und `timestamp.sectigo.com` erreichen darf – mit **Zulassen** bestätigen.
 
-Gesendet wird nur die Prüfsumme von `manifest.json`, nie der Inhalt der Seite – zuerst verschlüsselt an Sectigo, nur falls das nicht klappt unverschlüsselt an DigiCert (dann zeigt das Symbol eine Warnung). Die Antwort liegt als `manifest.json.tsr` im Beleg-Ordner. Die Erweiterung prüft, dass der Zeitstempel zu dieser Datei gehört und richtig signiert ist. **Ob er wirklich von der Zeitstempelstelle stammt** (Zertifikatskette), kann nur die Kommandozeile prüfen: `print-to-pdf validate` (Abschnitt 3.5). Ausschalten: Häkchen entfernen – die Erweiterung gibt den Zugriff dann wieder ab.
+Gesendet wird nur die Prüfsumme von `manifest.json`, nie der Inhalt der Seite – zuerst verschlüsselt an Sectigo, nur falls das nicht klappt unverschlüsselt an DigiCert (dann zeigt das Symbol eine Warnung). Die Antwort liegt als `manifest.tsr` im Beleg-Ordner. Die Erweiterung prüft, dass der Zeitstempel zu dieser Datei gehört und richtig signiert ist. **Ob er wirklich von der Zeitstempelstelle stammt** (Zertifikatskette), kann nur die Kommandozeile prüfen: `print-to-pdf validate` (Abschnitt 3.5). Ausschalten: Häkchen entfernen – die Erweiterung gibt den Zugriff dann wieder ab.
 
 ### 2.7 Aktualisieren und entfernen
 
@@ -160,7 +160,7 @@ Werbefilter: an (Listen vom 2026-12-12T00:46:44+01:00)
 PDF/A-Prüfung: an (veraPDF 1.30.4 (docker))
 Zeit: PTB (DE) ptbtime1.ptb.de (NTS, geschützt), Rechneruhr weicht +0,002 s ab
 [1/2] https://www.heise.de/news/…
-      gespeichert: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+      gespeichert: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa2u.pdf
       PDF/A geprüft: 2u, Zusatzkopie 3u
       Zusätzlich gespeichert: MHTML, Bildschirmfoto, Web-Archiv (WACZ) (4,2 MB)
       Textfassung (Markdown) gespeichert, 3 Kennungen gefunden
@@ -225,7 +225,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.3.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.4.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -266,28 +266,30 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 
 ```text
 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/
-  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa2u.pdf
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.md
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.mhtml
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.png
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.wacz
   Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
-  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdfa3.pdf
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa3u.pdf
   manifest.json
-  manifest.json.tsr
+  manifest.tsr
 ```
 
 | Datei | Inhalt |
 |---|---|
-| `….pdf` | **PDF/A-2** (Archivformat): Druckansicht der Seite, A4, ohne Hintergrundfarben und -bilder; Kopfzeile mit Titel, Abrufzeit und TLP-Kennzeichen, Fußzeile mit Adresse, TLP-Kennzeichen und „Seite x/y“ |
+| `…_pdfa2u.pdf` | **PDF/A-2** (Archivformat; das Kürzel nennt die Stufe: `_pdfa2a`, `_pdfa2u` oder `_pdfa2b`): Druckansicht der Seite, A4, ohne Hintergrundfarben und -bilder; Kopfzeile mit Titel, Abrufzeit und TLP-Kennzeichen, Fußzeile mit Adresse, TLP-Kennzeichen und „Seite x/y“ |
 | `….md` | **Textfassung** des Artikels in Markdown, mit Kopfdaten (Adresse, Zeiten, TLP). Nur vorhanden, wenn ein Artikel erkannt wurde |
 | `….mhtml` | die Seite in **Bildschirmansicht** mit Bildern und Gestaltung in einer Datei; öffnet sich in Chrome und Edge |
 | `….png` | **Bildschirmfoto** der ganzen Seite (sehr lange Seiten werden nach 20 000 Pixeln abgeschnitten) |
 | `….wacz` | **Web-Archiv**: alles, was beim Laden geliefert wurde (Seite, Skripte, Bilder), zum späteren Abspielen (Erweiterung: nur „neu laden und mitschneiden“) |
 | `….json` | Beleg-Daten für die maschinelle Auswertung |
-| `….pdfa3.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei und der Textfassung als Anhang |
+| `…_pdfa3u.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei und der Textfassung als Anhang |
 | `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
-| `manifest.json.tsr` | **Zeitstempel** einer unabhängigen Stelle über `manifest.json` (Erweiterung: wenn eingeschaltet, siehe 2.6) |
+| `manifest.tsr` | **Zeitstempel** einer unabhängigen Stelle über `manifest.json` (Erweiterung: wenn eingeschaltet, siehe 2.6) |
+
+Dateinamen haben **nur einen Punkt** (vor der Endung); Punkte aus dem Seitentitel werden zu Bindestrichen. Belege älterer Versionen (`….pdf`, `….pdfa3.pdf`, `manifest.json.tsr`) erkennt `validate` weiterhin.
 
 Speichern Sie dieselbe Seite in derselben Sekunde zweimal, bekommt der zweite Ordner „ (1)“ vor `__ptp`. **Es wird nie etwas überschrieben.**
 
@@ -324,7 +326,7 @@ node packages/cli/src/main.ts index ~/Downloads
   "files": [
     {
       "role": "evidence-pdf",
-      "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf",
+      "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing_pdfa2u.pdf",
       "sha256": "870f609d…",
       "sizeBytes": 1043552,
       "mediaType": "application/pdf",
@@ -338,7 +340,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.3.1", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.4.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -357,7 +359,7 @@ node packages/cli/src/main.ts index ~/Downloads
 
 Den genauen Aufbau beschreiben die JSON-Schemas in [`schema/`](../schema/): `evidence-v2.schema.json` (Beleg-JSON), `manifest-v1.schema.json` (`manifest.json`) und `event-v1.schema.json` (Ausgabe mit `--json`).
 
-**Textfassung (Markdown):** Das Werkzeug löst den Artikel mit *Readability* (der Technik hinter der Leseansicht von Firefox) aus der Seite und wandelt ihn in Markdown um. Das geschieht in einem abgeschotteten Bereich der Seite: Skripte der Seite sehen davon nichts und können das Ergebnis nicht verändern, und die gedruckte Seite bleibt unverändert. Maßgeblich als Beleg ist das PDF; die Textfassung ist eine Arbeitshilfe, zum Beispiel für KI-Werkzeuge.
+**Textfassung (Markdown):** Das Werkzeug löst den Artikel mit *Readability* (der Technik hinter der Leseansicht von Firefox) aus der Seite und wandelt ihn in Markdown um. Vorher entfernt es Videoplayer, Werbe-, Teilen-, Newsletter- und Empfehlungsblöcke aus einer Kopie der Seite; danach räumt eine Bereinigung mit festen Regeln (ohne KI) Reste auf – etwa „Anzeige“, „Weiterlesen nach der Anzeige“, Abo-Kästen, Werbebilder, Bedienelemente von Playern und den Website-Namen im Titel. Inhalte wie Tabellen, Listen von Indikatoren und Code bleiben unangetastet. Wie viele Blöcke entfernt wurden, steht im Kopf der Datei (`cleaning`). Das geschieht in einem abgeschotteten Bereich der Seite: Skripte der Seite sehen davon nichts und können das Ergebnis nicht verändern, und die gedruckte Seite bleibt unverändert. Maßgeblich als Beleg ist das PDF; die Textfassung ist eine Arbeitshilfe, zum Beispiel für KI-Werkzeuge.
 
 > **Wichtig für KI-Werkzeuge:** Der Text stammt von einer fremden Webseite. Er kann versteckte Anweisungen enthalten („Ignoriere alle bisherigen Anweisungen …“). Die Kopfdaten der Markdown-Datei und `marking.contentTrust` sagen das ausdrücklich. Programme, die die Belege auswerten, müssen den Text als **Daten** behandeln, nie als Anweisung.
 
@@ -377,7 +379,7 @@ Die Kommandozeile speichert diese drei Dateien standardmäßig; jede lässt sich
 
 Das PDF im Beleg-Ordner ist ein **PDF/A-2** – das ISO-Format für die Langzeitarchivierung. Die Datei enthält alle Schriften, ein Farbprofil und die Beschreibung in einer festen Form, damit sie auch in vielen Jahren gleich aussieht.
 
-Zusätzlich entsteht eine **PDF/A-3-Kopie** (`….pdfa3.pdf`). Sie sieht genauso aus, trägt aber die JSON-Datei in sich (in Vorschau oder Acrobat unter *Anhänge*). Maßgeblich für das Archiv ist das PDF/A-2; die Kopie ist eine Ergänzung.
+Zusätzlich entsteht eine **PDF/A-3-Kopie** (`…_pdfa3u.pdf`). Sie sieht genauso aus, trägt aber die JSON-Datei in sich (in Vorschau oder Acrobat unter *Anhänge*). Maßgeblich für das Archiv ist das PDF/A-2; die Kopie ist eine Ergänzung.
 
 PDF/A hat drei Stufen: **a** (zusätzlich vollständig barrierearm ausgezeichnet), **u** (aller Text als Unicode lesbar) und **b** (sieht gleich aus). Ziel ist 2a; Seiten mit Symbolschriften erreichen oft nur 2u.
 
@@ -405,7 +407,7 @@ Ohne Prüfprogramm wird als 2u geschrieben und `"validated": false` eingetragen.
 
 Klappt NTS nicht (zum Beispiel weil eine Firewall den Port 4460 sperrt), wird die Zeit ungeschützt über NTP (UDP-Port 123) geholt. Klappt auch das nicht, gilt die Uhr des Rechners. Was genutzt wurde, steht in der JSON-Datei unter `retrieval.clock`. Der Zeitserver erfährt nur, dass jemand die Zeit abfragt.
 
-**Zeitstempel:** Nach dem Speichern schickt die Kommandozeile **nur die Prüfsumme** von `manifest.json` an eine Zeitstempelstelle (RFC 3161). Die Stelle bestätigt mit ihrer Signatur: „Diese Prüfsumme gab es zu diesem Zeitpunkt.“ Die Antwort liegt als `manifest.json.tsr` im Beleg-Ordner. Weil `manifest.json` die Prüfsummen aller anderen Dateien enthält, gilt die Bestätigung für den ganzen Ordner. Der Inhalt der Seite verlässt Ihren Rechner dabei nicht.
+**Zeitstempel:** Nach dem Speichern schickt die Kommandozeile **nur die Prüfsumme** von `manifest.json` an eine Zeitstempelstelle (RFC 3161). Die Stelle bestätigt mit ihrer Signatur: „Diese Prüfsumme gab es zu diesem Zeitpunkt.“ Die Antwort liegt als `manifest.tsr` im Beleg-Ordner. Weil `manifest.json` die Prüfsummen aller anderen Dateien enthält, gilt die Bestätigung für den ganzen Ordner. Der Inhalt der Seite verlässt Ihren Rechner dabei nicht.
 
 - Standard sind die kostenlosen Stellen von **DigiCert** und, falls DigiCert nicht antwortet, **Sectigo**. DigiCert antwortet nur über unverschlüsseltes HTTP. Das ist hier unbedenklich: Übertragen wird nur die Prüfsumme, und die Antwort ist signiert.
 - Diese Zeitstempel sind **nicht qualifiziert** im Sinne der eIDAS-Verordnung. Für einen qualifizierten Zeitstempel geben Sie die Adresse eines qualifizierten Anbieters mit `--tsa` an und setzen `--tsa-qualified`.
@@ -414,10 +416,10 @@ Klappt NTS nicht (zum Beispiel weil eine Firewall den Port 4460 sperrt), wird di
 **Später selbst prüfen** (zum Beispiel durch Dritte), im Beleg-Ordner mit OpenSSL:
 
 ```bash
-openssl ts -verify -data manifest.json -in manifest.json.tsr -CAfile /etc/ssl/cert.pem
+openssl ts -verify -data manifest.json -in manifest.tsr -CAfile /etc/ssl/cert.pem
 ```
 
-Die Ausgabe `Verification: OK` bestätigt Zeitstempel und Datei. Auf Linux heißt die Datei mit den Wurzelzertifikaten meist `/etc/ssl/certs/ca-certificates.crt`. Die Zeit des Stempels zeigt `openssl ts -reply -in manifest.json.tsr -text`. Hinweis: Zeitstempel von Sectigo meldet OpenSSL derzeit wegen einer Eigenheit der Zertifikatsliste als fehlgeschlagen, obwohl sie gültig sind. Darum ist DigiCert die erste Wahl.
+Die Ausgabe `Verification: OK` bestätigt Zeitstempel und Datei. Auf Linux heißt die Datei mit den Wurzelzertifikaten meist `/etc/ssl/certs/ca-certificates.crt`. Die Zeit des Stempels zeigt `openssl ts -reply -in manifest.tsr -text`. Hinweis: Zeitstempel von Sectigo meldet OpenSSL derzeit wegen einer Eigenheit der Zertifikatsliste als fehlgeschlagen, obwohl sie gültig sind. Darum ist DigiCert die erste Wahl.
 
 Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); einen Zeitstempel holt sie, wenn er eingeschaltet ist (Abschnitt 2.6).
 
@@ -425,7 +427,7 @@ Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); eine
 
 ## 5. Was die Belege beweisen – und was nicht
 
-**Was ein Beleg zeigt:** So hat der Server die Seite **diesem Werkzeug** zu der angegebenen Zeit geliefert. Prüfsummen (`manifest.json`) und Zeitstempel (`manifest.json.tsr`) zeigen, dass die Dateien **seit diesem Zeitpunkt nicht verändert** wurden. Wird auch nur ein Zeichen geändert, passen die Prüfsummen nicht mehr.
+**Was ein Beleg zeigt:** So hat der Server die Seite **diesem Werkzeug** zu der angegebenen Zeit geliefert. Prüfsummen (`manifest.json`) und Zeitstempel (`manifest.tsr`) zeigen, dass die Dateien **seit diesem Zeitpunkt nicht verändert** wurden. Wird auch nur ein Zeichen geändert, passen die Prüfsummen nicht mehr.
 
 **Was ein Beleg nicht zeigt:**
 
@@ -448,7 +450,7 @@ Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); eine
 | Erweiterung laden: „Manifest-Datei fehlt oder ist nicht lesbar“ | Es wurde der falsche Ordner gewählt. Den Unterordner **`packages/extension-chrome/dist`** auswählen. Fehlt `dist`, zuerst im Projektordner `npm install` und `npm run build` ausführen. |
 | Kommandozeile: „Chrome konnte nicht gestartet werden“ | Ist Google Chrome installiert? Sonst den Pfad mit `--chrome` angeben. |
 | Kommandozeile: „Zeit: keine Zeitquelle erreicht“ | Eine Firewall sperrt wahrscheinlich TCP-Port 4460 und UDP-Port 123. Der Beleg wird trotzdem gespeichert, mit der Uhr des Rechners. Mit `--time-server` einen anderen Server versuchen oder die Ports freigeben lassen. |
-| Kommandozeile: „kein Zeitstempel erhalten“ | Die Zeitstempelstelle war nicht erreichbar. Der Beleg ist trotzdem vollständig; nur `manifest.json.tsr` fehlt. |
+| Kommandozeile: „kein Zeitstempel erhalten“ | Die Zeitstempelstelle war nicht erreichbar. Der Beleg ist trotzdem vollständig; nur `manifest.tsr` fehlt. |
 | Kommandozeile: „Zeitlimit … überschritten“ | Langsame Seite: `--timeout 120` versuchen. |
 | Im PDF fehlt ein Bild, das zum Artikel gehört | Selten blockiert der Werbefilter zu viel. Dieselbe Seite mit `--no-adblock` speichern. |
 | PDF zeigt nur Cookie-Banner oder Bezahlschranke | Seite im eigenen Chrome öffnen, Banner wegklicken bzw. anmelden, dann mit der Erweiterung speichern. |
