@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/manifest-v1.schema.json",
+  "title": "print-to-pdf bundle manifest, version 1",
+  "description": "Lists every file of one evidence folder with its SHA-256, so that missing or changed files can be detected. The RFC 3161 time-stamp (manifest.json.tsr) covers the exact bytes of this file.",
+  "type": "object",
+  "required": ["schema", "schemaVersion", "id", "createdAt", "tlp", "files"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "print-to-pdf/bundle" },
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "description": "Folder name, ends with __ptp" },
+    "createdAt": { "type": "string" },
+    "tlp": { "enum": ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RED"] },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256", "sizeBytes", "mediaType", "role"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "sizeBytes": { "type": "integer", "minimum": 0 },
+          "mediaType": { "type": "string" },
+          "role": { "type": "string" }
+        }
+      }
+    }
+  }
+}
