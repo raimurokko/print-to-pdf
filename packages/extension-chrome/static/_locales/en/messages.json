@@ -120,7 +120,7 @@
     "message": "Warning: personal data in captures"
   },
   "optionsFullDialogText": {
-    "message": "The MHTML file, the screenshot and the web archive show the page exactly as it appears in your browser. If you are signed in, they contain, for example, your name, your email address, account or subscription details and personal recommendations. The MHTML file and the web archive may also contain data that is not visible. Anyone who receives the capture sees all of this. Sign-in cookies and credentials are not put into the web archive."
+    "message": "The MHTML file, the screenshot and the web archive show the page exactly as it appears in your browser. If you are signed in, they contain, for example, your name, your email address, account or subscription details and personal recommendations. The MHTML file and the web archive may also contain data that is not visible. Anyone who receives the capture sees all of this. From the web archive, sign-in cookies, sign-in headers and sent form data are removed and secret values in addresses are blanked out – but content the page itself delivers may still contain personal data or identifiers."
   },
   "optionsFullDialogText2": {
     "message": "The setting stays on until you switch it off here. While it is on, the extension icon shows \"ON\"."
@@ -156,7 +156,7 @@
     "message": "The page did not finish loading in time after the reload."
   },
   "optionsFullArchiveHint": {
-    "message": "While full capture is on, right-clicking the icon also offers \"Reload page and save with web archive (WACZ)\". The page is loaded again; sign-in cookies and credentials are not put into the archive."
+    "message": "While full capture is on, right-clicking the icon also offers \"Reload page and save with web archive (WACZ)\". The page is loaded again – please do not save pages this way that came from sending a form. Removed are sign-in cookies, sign-in headers and sent form and API data; secret values in addresses (for example access codes) are blanked out. What the page itself shows or delivers in its content stays in the archive."
   },
   "optionsStampHeading": {
     "message": "Time-stamp (RFC 3161)"
@@ -183,5 +183,11 @@
         "content": "$1"
       }
     }
+  },
+  "errorArchiveEmpty": {
+    "message": "The web archive stayed empty – nothing saved. Please try again."
+  },
+  "warnTimestampHttp": {
+    "message": "The time-stamp came over an unencrypted connection (DigiCert). Please check it later with \"print-to-pdf validate\"."
   }
 }

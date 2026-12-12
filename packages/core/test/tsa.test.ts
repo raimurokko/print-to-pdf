@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { decodeOid, derChildren, encodeOid, encodeUnsigned, integerHex, readDer, readDerExact } from '../src/der.ts';
-import { buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, TimeStampError } from '../src/tsa.ts';
+import { buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, TimeStampError, verifyTokenSignature } from '../src/tsa.ts';
 
 const FIXTURE = new Uint8Array(readFileSync(new URL('./fixtures/digicert-hello.tsr', import.meta.url)));
 const DIGEST = new Uint8Array(createHash('sha256').update('hello\n').digest());
@@ -85,5 +85,19 @@ describe('readTimeStampResponse and checkTimeStamp', () => {
     assert.throws(() => readTimeStampResponse(rejection), TimeStampError);
     assert.throws(() => readTimeStampResponse(FIXTURE.subarray(0, 500)), RangeError);
     assert.throws(() => readTimeStampResponse(Uint8Array.from([...FIXTURE, 0])), RangeError);
+  });
+});
+
+describe('verifyTokenSignature', () => {
+  it('accepts the real signature and refuses a changed one or a missing certificate', async () => {
+    const token = readTimeStampResponse(FIXTURE);
+    await verifyTokenSignature(token);
+    const signature = Uint8Array.from(token.signer.signature);
+    signature[10] = (signature[10] as number) ^ 1;
+    await assert.rejects(verifyTokenSignature({ ...token, signer: { ...token.signer, signature } }), TimeStampError);
+    const attrs = Uint8Array.from(token.signer.signedAttributes);
+    attrs[attrs.length - 1] = (attrs[attrs.length - 1] as number) ^ 1;
+    await assert.rejects(verifyTokenSignature({ ...token, signer: { ...token.signer, signedAttributes: attrs } }), TimeStampError);
+    await assert.rejects(verifyTokenSignature({ ...token, certificates: [] }), /missing/u);
   });
 });

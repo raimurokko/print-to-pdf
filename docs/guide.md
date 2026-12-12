@@ -110,8 +110,9 @@ While full capture is on, you **always** see it: the extension icon shows an ora
 
 **Web archive (WACZ):** While full capture is on, **right-clicking the icon** offers **"Reload page and save with web archive (WACZ)"**. The extension then loads the page again and records everything the servers deliver. Good to know:
 
-- The page is **loaded again**. Unsaved input on the page is lost; the capture shows the state after the reload. The record then contains `"reloadedForArchive": true`.
-- **Sign-in cookies and credentials** (Cookie, Authorization, Set-Cookie) are **not** put into the archive – otherwise someone could sign in as you with it. Page content you see while signed in is included, though.
+- The page is **loaded again**. Unsaved input on the page is lost; the capture shows the state after the reload. The record then contains `"reloadedForArchive": true`. If the page changes its address while reloading (for example to a sign-in page), nothing is saved. Please do not save pages this way that came from **sending a form** – the reload might send the form again.
+- **Removed** are: sign-in cookies and sign-in headers (Cookie, Set-Cookie, Authorization, API keys, CSRF and session headers) and all **sent form and API data**. **Secret values in addresses** (for example `access_token`, `code`, signed download links) are replaced with `REDACTED`. What the page **itself shows or delivers in its content** stays in the archive – that may include personal data or identifiers. The record states under `webArchive` how many answers were recorded, left out or blanked out.
+- Content from embedded frames of other websites (for example some videos or ads) is missing from the extension's archive.
 - A normal click on the icon still saves without reloading and without a web archive.
 
 ### 2.6 Time-stamp (optional, off by default)
@@ -121,7 +122,7 @@ The extension can also get a **time-stamp** for every capture (like the command 
 1. In the **Options**, tick "Time-stamp (RFC 3161)".
 2. Chrome asks whether the extension may reach `timestamp.digicert.com` and `timestamp.sectigo.com` – confirm with **Allow**.
 
-Only the checksum of `manifest.json` is sent, never page content. The answer is saved as `manifest.json.tsr` in the capture folder. The extension checks that the time-stamp belongs to this file; `print-to-pdf validate` or `openssl ts -verify` (section 4) check the certificates fully. To switch off, remove the tick – the extension then gives the access back.
+Only the checksum of `manifest.json` is sent, never page content – first encrypted to Sectigo, and only if that fails unencrypted to DigiCert (the icon then shows a warning). The answer is saved as `manifest.json.tsr` in the capture folder. The extension checks that the time-stamp belongs to this file and is correctly signed. **Whether it really comes from the time-stamp authority** (certificate chain) can only be checked by the command line: `print-to-pdf validate` (section 3.5). To switch off, remove the tick – the extension then gives the access back.
 
 ### 2.7 Update and remove
 
@@ -222,7 +223,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.3.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.3.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -335,7 +336,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.3.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.3.1", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```

@@ -112,8 +112,9 @@ Solange die Vollaufnahme an ist, sehen Sie das **immer**: Das Symbol der Erweite
 
 **Web-Archiv (WACZ):** Solange die Vollaufnahme an ist, gibt es beim **Rechtsklick auf das Symbol** den Eintrag **„Seite neu laden und mit Web-Archiv (WACZ) speichern“**. Die Erweiterung lädt die Seite dann neu und schneidet dabei alles mit, was die Server liefern. Gut zu wissen:
 
-- Die Seite wird **neu geladen**. Ungespeicherte Eingaben auf der Seite gehen verloren; der Beleg zeigt den Stand nach dem Neuladen. Im Beleg steht dann `"reloadedForArchive": true`.
-- **Anmelde-Cookies und Zugangsdaten** (Cookie, Authorization, Set-Cookie) werden **nicht** ins Archiv übernommen – sonst könnte sich jemand mit dem Archiv als Sie anmelden. Seiteninhalte, die Sie angemeldet sehen, sind aber enthalten.
+- Die Seite wird **neu geladen**. Ungespeicherte Eingaben auf der Seite gehen verloren; der Beleg zeigt den Stand nach dem Neuladen. Im Beleg steht dann `"reloadedForArchive": true`. Wechselt die Seite beim Neuladen ihre Adresse (zum Beispiel auf eine Anmeldeseite), wird nicht gespeichert. Seiten, die durch **Absenden eines Formulars** entstanden sind, bitte nicht so speichern – das Neuladen könnte das Formular erneut senden.
+- **Entfernt** werden: Anmelde-Cookies und Anmelde-Kopfzeilen (Cookie, Set-Cookie, Authorization, API-Schlüssel, CSRF- und Sitzungs-Kopfzeilen) sowie alle **gesendeten Formular- und API-Daten**. **Geheime Werte in Adressen** (zum Beispiel `access_token`, `code`, signierte Download-Links) werden durch `REDACTED` ersetzt. Was die Seite **selbst anzeigt oder in ihren Inhalten mitliefert**, bleibt im Archiv – das kann persönliche Daten oder Kennungen enthalten. Der Beleg nennt unter `webArchive`, wie viele Antworten aufgenommen, ausgelassen oder geschwärzt wurden.
+- Inhalte aus eingebetteten Rahmen anderer Websites (zum Beispiel manche Videos oder Werbung) fehlen im Archiv der Erweiterung.
 - Ein normaler Klick auf das Symbol speichert weiter ohne Neuladen und ohne Web-Archiv.
 
 ### 2.6 Zeitstempel (optional, standardmäßig aus)
@@ -123,7 +124,7 @@ Auch die Erweiterung kann für jeden Beleg einen **Zeitstempel** holen (wie die 
 1. In den **Optionen** bei „Zeitstempel (RFC 3161)“ das Häkchen setzen.
 2. Chrome fragt, ob die Erweiterung `timestamp.digicert.com` und `timestamp.sectigo.com` erreichen darf – mit **Zulassen** bestätigen.
 
-Gesendet wird nur die Prüfsumme von `manifest.json`, nie der Inhalt der Seite. Die Antwort liegt als `manifest.json.tsr` im Beleg-Ordner. Die Erweiterung prüft, dass der Zeitstempel zu dieser Datei gehört; die volle Prüfung der Zertifikate machen `print-to-pdf validate` oder `openssl ts -verify` (Abschnitt 4). Ausschalten: Häkchen entfernen – die Erweiterung gibt den Zugriff dann wieder ab.
+Gesendet wird nur die Prüfsumme von `manifest.json`, nie der Inhalt der Seite – zuerst verschlüsselt an Sectigo, nur falls das nicht klappt unverschlüsselt an DigiCert (dann zeigt das Symbol eine Warnung). Die Antwort liegt als `manifest.json.tsr` im Beleg-Ordner. Die Erweiterung prüft, dass der Zeitstempel zu dieser Datei gehört und richtig signiert ist. **Ob er wirklich von der Zeitstempelstelle stammt** (Zertifikatskette), kann nur die Kommandozeile prüfen: `print-to-pdf validate` (Abschnitt 3.5). Ausschalten: Häkchen entfernen – die Erweiterung gibt den Zugriff dann wieder ab.
 
 ### 2.7 Aktualisieren und entfernen
 
@@ -224,7 +225,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.3.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.3.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -337,7 +338,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.3.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.3.1", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```

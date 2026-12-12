@@ -224,3 +224,84 @@ export async function checkTimeStamp(token: TimeStampToken, digest: Uint8Array, 
 
 /** Re-exported for callers that record serial numbers or digests. */
 export { toHex };
+
+/** Named curves for ECDSA keys, by OID. */
+const CURVES: Readonly<Record<string, { readonly name: string; readonly size: number }>> = {
+  '1.2.840.10045.3.1.7': { name: 'P-256', size: 32 },
+  '1.3.132.0.34': { name: 'P-384', size: 48 },
+  '1.3.132.0.35': { name: 'P-521', size: 66 },
+};
+
+/**
+ * What: Reads serial number and public key (SubjectPublicKeyInfo) from a
+ *   certificate.
+ * Why: To find the signer's certificate and check the token's signature.
+ * Security/quality: Strict structure walk; a certificate that does not fit
+ *   throws.
+ */
+function certificateKey(der: Uint8Array): { serial: string; spki: Uint8Array; keyType: string; curve?: string } {
+  const tbs = derChildren(expectTag(derChildren(expectTag(readDerExact(der), TAG.sequence, 'Certificate'))[0], TAG.sequence, 'tbsCertificate'));
+  const offset = tbs[0]?.tag === 0xa0 ? 1 : 0;
+  const serial = integerHex(tbs[offset] as DerNode);
+  const spki = expectTag(tbs[offset + 5], TAG.sequence, 'SubjectPublicKeyInfo');
+  const alg = derChildren(expectTag(derChildren(spki)[0], TAG.sequence, 'AlgorithmIdentifier'));
+  const keyType = decodeOid(alg[0] as DerNode);
+  const curve = alg[1]?.tag === TAG.oid ? decodeOid(alg[1]) : undefined;
+  return { serial, spki: spki.raw, keyType, ...(curve === undefined ? {} : { curve }) };
+}
+
+/**
+ * What: Converts a DER ECDSA signature (SEQUENCE of r and s) to the raw
+ *   r||s form Web Crypto expects.
+ * Why: CMS stores ECDSA signatures in DER.
+ * Security/quality: Each half is padded or trimmed to the curve size.
+ */
+function ecdsaRaw(signature: Uint8Array, size: number): Uint8Array {
+  const [r, s] = derChildren(expectTag(readDerExact(signature), TAG.sequence, 'ECDSA signature')).map((n) => expectTag(n, TAG.integer, 'INTEGER').value);
+  const out = new Uint8Array(size * 2);
+  for (const [i, part] of [r, s].entries()) {
+    const trimmed = (part as Uint8Array).subarray(Math.max(0, (part as Uint8Array).length - size));
+    out.set(trimmed, size * (i + 1) - trimmed.length);
+  }
+  return out;
+}
+
+/**
+ * What: Checks the token's signature over its signed attributes with the
+ *   public key of the signing certificate included in the token.
+ * Why: Finds damaged tokens and tokens whose signed parts were changed.
+ *   Works with Web Crypto, so also inside the browser extension. It does
+ *   NOT prove who made the token: a forger can include a certificate of
+ *   their own. Only the chain check up to a trusted root (command line,
+ *   "validate") proves that.
+ * Security/quality: RSA (PKCS #1 v1.5) and ECDSA only; anything else is
+ *   refused. This does not prove who the certificate belongs to: the chain
+ *   up to a trusted root is checked by the command line ("validate").
+ */
+export async function verifyTokenSignature(token: TimeStampToken): Promise<void> {
+  const serial = token.signer.serial?.replace(/^0+/u, '');
+  const certs = token.certificates.map((der) => {
+    try {
+      return certificateKey(der);
+    } catch {
+      return undefined;
+    }
+  });
+  const cert = certs.find((c) => c !== undefined && serial !== undefined && c.serial.replace(/^0+/u, '') === serial);
+  if (cert === undefined) throw new TimeStampError('The signing certificate is missing from the time-stamp');
+  const subtle = globalThis.crypto.subtle;
+  const data = new Uint8Array(token.signer.signedAttributes);
+  const signature = new Uint8Array(token.signer.signature);
+  let ok: boolean;
+  if (cert.keyType === '1.2.840.113549.1.1.1' && /^1\.2\.840\.113549\.1\.1\.(1|11|12|13)$/u.test(token.signer.signatureAlgorithm)) {
+    const key = await subtle.importKey('spki', new Uint8Array(cert.spki), { name: 'RSASSA-PKCS1-v1_5', hash: token.signer.hash }, false, ['verify']);
+    ok = await subtle.verify('RSASSA-PKCS1-v1_5', key, signature, data);
+  } else if (cert.keyType === '1.2.840.10045.2.1' && cert.curve !== undefined && CURVES[cert.curve] !== undefined) {
+    const curve = CURVES[cert.curve] as { name: string; size: number };
+    const key = await subtle.importKey('spki', new Uint8Array(cert.spki), { name: 'ECDSA', namedCurve: curve.name }, false, ['verify']);
+    ok = await subtle.verify({ name: 'ECDSA', hash: token.signer.hash }, key, new Uint8Array(ecdsaRaw(signature, curve.size)), data);
+  } else {
+    throw new TimeStampError('Unsupported signature algorithm');
+  }
+  if (!ok) throw new TimeStampError('The signature of the time-stamp is not valid');
+}

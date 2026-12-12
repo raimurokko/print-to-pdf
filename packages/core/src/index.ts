@@ -9,7 +9,7 @@ export { escapeHtml, footerTemplate, headerTemplate, tlpBadge, type FooterInput,
 export { buildPrintSettings, type PrintInput, type PrintSettings, type PrintToPdfParams } from './print-options.ts';
 export {
   buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, EVIDENCE_SCHEMA_VERSION, evidenceToJson, sha256Hex,
-  type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type PdfAStatus, type EvidenceInput, type EvidenceRecord, type PageRecord, type PdfDocumentInfo,
+  type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type PdfAStatus, type EvidenceInput, type EvidenceRecord, type PageRecord, type WebArchiveInfo, type PdfDocumentInfo,
 } from './evidence.ts';
 export { formatIsoWithOffset, formatPdfDate, localOffsetMinutes } from './time.ts';
 export { localeFromTag, messagesFor, type Locale, type Messages } from './messages.ts';
@@ -30,7 +30,7 @@ export {
   type InformationCredibility, type Marking, type Rating, type SourceReliability, type TlpLabel,
 } from './marking.ts';
 export {
-  buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, TimeStampError, TSA_OID, toHex,
+  buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, TimeStampError, TSA_OID, toHex, verifyTokenSignature,
   type TimeStampSigner, type TimeStampToken,
 } from './tsa.ts';
 export {
@@ -41,6 +41,6 @@ export { defang, findIdentifiers, type Identifiers } from './identifiers.ts';
 export { captureFullScreenshot, captureMhtml, MAX_MHTML_BYTES, MAX_SCREENSHOT_HEIGHT } from './archive.ts';
 export { buildZip, compress, concatBytes, crc32, safeEntryName, type ZipEntry } from './zipwrite.ts';
 export {
-  buildWacz, buildWarc, headerPairs, NetworkRecorder, surt, utf8Headers, withoutCredentials,
-  type EventSession, type Exchange, type WarcResult,
+  buildWacz, buildWarc, headerPairs, NetworkRecorder, redactUrlSecrets, surt, utf8Headers, withoutCredentials,
+  type EventSession, type Exchange, type RecorderOptions, type WarcResult,
 } from './webarchive.ts';

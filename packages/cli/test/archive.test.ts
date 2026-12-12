@@ -59,7 +59,42 @@ describe('crc32', () => {
   });
 });
 
+describe('redactUrlSecrets', () => {
+  it('blanks out secret values, fragments and user info, keeps the rest', async () => {
+    const { redactUrlSecrets } = await import('@print-to-pdf/core');
+    const r = redactUrlSecrets('https://u:p@example.org/cb?code=abc&page=2&access_token=t&X-Amz-Signature=s#id_token=x');
+    assert.equal(r.changed, true);
+    assert.equal(r.url, 'https://example.org/cb?code=REDACTED&page=2&access_token=REDACTED&X-Amz-Signature=REDACTED#REDACTED');
+    assert.deepEqual(redactUrlSecrets('https://example.org/a?page=2'), { url: 'https://example.org/a?page=2', changed: false });
+  });
+});
+
 describe('NetworkRecorder without credentials', () => {
+  it('drops request bodies, redacts addresses and catches vendor headers', async () => {
+    const handlers = new Map<string, (p: unknown) => void>();
+    const session: EventSession = {
+      on: (event, handler) => handlers.set(event, handler),
+      send: async (method) => (method === 'Network.getResponseBody' ? { body: 'x', base64Encoded: false } : {}),
+    };
+    const recorder = await NetworkRecorder.start(session, { stripCredentials: true });
+    const fire = (event: string, p: unknown) => handlers.get(event)?.(p);
+    fire('Network.requestWillBeSent', { requestId: 'a', request: { url: 'https://example.org/login?code=123', method: 'POST', postData: 'password=geheim', headers: { 'X-Api-Key': 'k', 'X-CSRFToken': 'c', Accept: '*/*' } } });
+    fire('Network.requestWillBeSent', { requestId: 'a', request: { url: 'https://example.org/home', method: 'GET', headers: {} }, redirectResponse: { status: 302, headers: { Location: 'https://example.org/home?token=zzz', 'X-Session-Id': 's' } } });
+    fire('Network.responseReceived', { requestId: 'a', response: { status: 200, headers: { 'Content-Type': 'text/html' } } });
+    fire('Network.loadingFinished', { requestId: 'a' });
+    fire('Network.requestWillBeSent', { requestId: 'big', request: { url: 'https://example.org/big.bin', method: 'GET', headers: {} } });
+    fire('Network.responseReceived', { requestId: 'big', response: { status: 200, headers: {} } });
+    fire('Network.loadingFinished', { requestId: 'big', encodedDataLength: 60 * 1024 * 1024 });
+    const all = await recorder.finish();
+    const text = JSON.stringify(all.map((x) => ({ ...x, body: new TextDecoder().decode(x.body), requestBody: x.requestBody === undefined ? undefined : new TextDecoder().decode(x.requestBody) })));
+    for (const secret of ['geheim', '123', 'zzz', '"k"', 'X-Api-Key', 'X-CSRFToken', 'X-Session-Id']) assert.ok(!text.includes(secret), secret);
+    assert.match(text, /X-Archive-Request-Body-Removed","15 bytes/u);
+    assert.match(text, /X-Archive-Redacted/u);
+    assert.equal(all[0]?.url, 'https://example.org/login?code=REDACTED');
+    assert.equal(recorder.redacted, 1);
+    assert.equal(recorder.skipped, 1);
+  });
+
   it('drops sign-in headers when asked', async () => {
     const handlers = new Map<string, (p: unknown) => void>();
     const session: EventSession = {

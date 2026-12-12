@@ -142,6 +142,18 @@
     "adBlocking": { "type": "object", "description": "How adverts were filtered: off, browser, unavailable or filter-lists" },
     "privateViewCapture": { "type": "boolean", "description": "Extension only: true if MHTML/screenshot/WACZ of the user's own view were saved (double opt-in)" },
     "reloadedForArchive": { "type": "boolean", "description": "Extension only: the page was loaded again so a web archive (WACZ) could record it; all saved files show that second load" },
+    "webArchive": {
+      "type": "object",
+      "description": "What happened while recording the web archive (WACZ), if one was saved",
+      "required": ["answers", "skippedAnswers", "credentialsRemoved", "redactedAddresses"],
+      "additionalProperties": false,
+      "properties": {
+        "answers": { "type": "integer", "minimum": 0 },
+        "skippedAnswers": { "type": "integer", "minimum": 0, "description": "Left out: too large, or no content available" },
+        "credentialsRemoved": { "type": "boolean", "description": "Sign-in headers and request bodies removed, secret values in addresses replaced (extension: user's own view)" },
+        "redactedAddresses": { "type": "integer", "minimum": 0 }
+      }
+    },
     "tool": {
       "type": "object",
       "required": ["name", "version", "source"],

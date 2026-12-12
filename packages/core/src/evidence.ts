@@ -115,6 +115,20 @@ export interface EvidenceInput {
    * (WACZ) could record it; the saved files show that second load.
    */
   readonly reloadedForArchive?: boolean;
+  /** What happened while recording the web archive, if one was saved. */
+  readonly webArchive?: WebArchiveInfo;
+}
+
+/** Facts about a recorded web archive (WACZ). */
+export interface WebArchiveInfo {
+  /** Answers recorded. */
+  readonly answers: number;
+  /** Answers left out (too large, or no content available). */
+  readonly skippedAnswers: number;
+  /** True if sign-in headers and request bodies were removed (user's own view). */
+  readonly credentialsRemoved: boolean;
+  /** Records whose address had secret values replaced. */
+  readonly redactedAddresses: number;
 }
 
 /** Facts the page states about itself, plus identifiers and a note. */
@@ -153,6 +167,7 @@ export interface EvidenceRecord {
   readonly adBlocking?: AdBlocking;
   readonly privateViewCapture?: boolean;
   readonly reloadedForArchive?: boolean;
+  readonly webArchive?: WebArchiveInfo;
 }
 
 /** Values for the PDF document information dictionary. */
@@ -281,6 +296,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
     ...(input.adBlocking === undefined ? {} : { adBlocking: freezeAdBlocking(input.adBlocking) }),
     ...(input.privateViewCapture === true ? { privateViewCapture: true } : {}),
     ...(input.reloadedForArchive === true ? { reloadedForArchive: true } : {}),
+    ...(input.webArchive === undefined ? {} : { webArchive: Object.freeze({ ...input.webArchive }) }),
   };
   return Object.freeze(record);
 }

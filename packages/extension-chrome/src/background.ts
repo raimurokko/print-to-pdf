@@ -10,7 +10,7 @@
  *   removes Chrome's yellow "debugging" bar. No data leaves the computer.
  */
 import {
-  articleFileFor, buildManifest, buildWacz, NetworkRecorder, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
+  articleFileFor, buildManifest, buildWacz, NetworkRecorder, redactUrlSecrets, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
   MANIFEST_NAME, mediaTypeOf, TIMESTAMP_NAME, pdfa3Copy, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
@@ -19,6 +19,10 @@ import { AUTHORITY_ORIGINS, stampManifest } from './timestamp.ts';
 
 /** Page-reading script, put in by the build (see build.ts). */
 declare const __PTP_EXTRACTOR__: string;
+
+/** Web archive limits in the extension (kept in the service worker's memory). */
+const ARCHIVE_MAX_BODY = 25 * 1024 * 1024;
+const ARCHIVE_MAX_TOTAL = 100 * 1024 * 1024;
 
 /** Longest wait for the page to load again before archiving. */
 const RELOAD_TIMEOUT_MS = 60_000;
@@ -61,6 +65,7 @@ function debuggerEvents(tabId: number): TabEvents {
  *   cannot block the extension.
  */
 async function reloadAndWait(send: CdpSend, events: TabEvents): Promise<void> {
+  const before = await currentUrl(send);
   await send('Page.enable');
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loaded = new Promise<void>((resolve, reject) => {
@@ -74,6 +79,19 @@ async function reloadAndWait(send: CdpSend, events: TabEvents): Promise<void> {
     clearTimeout(timer);
   }
   await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+  // After the reload the page must be the same address (not a sign-in page
+  // or another redirect target); otherwise the archive would mix two pages.
+  if ((await currentUrl(send)) !== before) throw new Error(chrome.i18n.getMessage('errorPageChanged'));
+}
+
+/**
+ * What: Reads the tab's current address from the navigation history.
+ * Why: Compared before and after the reload.
+ * Security/quality: Comes from the browser, not from page scripts.
+ */
+async function currentUrl(send: CdpSend): Promise<string> {
+  const history = (await send('Page.getNavigationHistory')) as { currentIndex?: number; entries?: Array<{ url?: string }> };
+  return history.entries?.[history.currentIndex ?? -1]?.url ?? '';
 }
 
 /** Protocol version requested when attaching. */
@@ -176,7 +194,7 @@ async function claimFolder(capture: Capture, subfolder: string, pdfa: PdfAStatus
  *   that are not http or https are refused by the shared capture code before
  *   anything is printed.
  */
-export async function captureTab(tabId: number, options: { readonly reloadForArchive?: boolean } = {}): Promise<string> {
+export async function captureTab(tabId: number, options: { readonly reloadForArchive?: boolean } = {}): Promise<{ name: string; warning?: string }> {
   const locale = localeFromTag(chrome.i18n.getUILanguage());
   const target: chrome.debugger.Debuggee = { tabId };
   // Read once, so the whole capture follows one decision.
@@ -192,16 +210,22 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   }
   let capture;
   let exchanges: readonly Exchange[] | undefined;
+  let recorder: NetworkRecorder | undefined;
   const events = debuggerEvents(tabId);
   try {
     const send: CdpSend = (method, params) => chrome.debugger.sendCommand(target, method, params);
-    const recorder = archive ? await NetworkRecorder.start({ on: events.on, send }, { stripCredentials: true }) : undefined;
-    // Recording starts before the second load; sign-in headers are removed.
+    // Recording starts before the second load. In the user's own view,
+    // sign-in headers and request bodies are dropped and secrets in
+    // addresses replaced; lower limits keep the service worker's memory in
+    // bounds.
+    recorder = archive
+      ? await NetworkRecorder.start({ on: events.on, send }, { stripCredentials: true, maxBody: ARCHIVE_MAX_BODY, maxTotal: ARCHIVE_MAX_TOTAL })
+      : undefined;
     if (archive) await reloadAndWait(send, events);
     capture = await capturePage(send, { locale, tlp: await loadTlp(), extractor: __PTP_EXTRACTOR__, mhtml: full, screenshot: full });
     exchanges = await recorder?.finish();
   } catch (error) {
-    if (error instanceof TypeError) throw new Error(chrome.i18n.getMessage('errorNotWeb'));
+    if (error instanceof TypeError && /http and https/u.test(error.message)) throw new Error(chrome.i18n.getMessage('errorNotWeb'));
     if (error instanceof Error && error.name === 'PageChangedError') throw new Error(chrome.i18n.getMessage('errorPageChanged'));
     throw error;
   } finally {
@@ -210,6 +234,8 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   }
 
 
+  // An archive was asked for: an empty one is an error, not a silent gap.
+  if (archive && (exchanges === undefined || exchanges.length === 0)) throw new Error(chrome.i18n.getMessage('errorArchiveEmpty'));
   const pdfa: PdfAStatus = { target: capture.pdfaLevel === 'A' ? '2a' : capture.pdfaLevel === 'B' ? '2b' : '2u', validated: false };
   const { id, folderPath, pdf } = await claimFolder(capture, await loadSubfolder(), pdfa);
   const recordFiles: EvidenceFile[] = [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa }];
@@ -222,7 +248,7 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   }
   const wacz = exchanges === undefined || exchanges.length === 0
     ? undefined
-    : await buildWacz(exchanges, { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` });
+    : await buildWacz(exchanges, { url: redactUrlSecrets(capture.finalUrl).url, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` });
   for (const [role, bytes] of [['mhtml', capture.mhtml], ['screenshot', capture.screenshot], ['wacz', wacz]] as const) {
     if (bytes === undefined) continue;
     const file = await download(folderPath, bundleFileName(capture.baseName, role), role, bytes);
@@ -235,6 +261,9 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
     files: recordFiles,
     ...(privateView ? { privateViewCapture: true } : {}),
     ...(archive ? { reloadedForArchive: true } : {}),
+    ...(recorder === undefined || exchanges === undefined
+      ? {}
+      : { webArchive: { answers: exchanges.length, skippedAnswers: recorder.skipped, credentialsRemoved: true, redactedAddresses: recorder.redacted } }),
     source: 'extension',
     adBlocking: { mode: 'browser' },
   });
@@ -264,10 +293,12 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   // Time-stamp over the finished manifest, only if switched on and allowed.
   if (await loadTimestamp(AUTHORITY_ORIGINS)) {
     const stamp = await stampManifest(manifestBytes);
-    if (stamp.response === undefined) throw new Error(chrome.i18n.getMessage('errorTimestamp', [stamp.errors.join('; ')]));
+    // The capture is complete either way: a missing time-stamp is a warning.
+    if (stamp.response === undefined) return { name: `${id}/${pdf.path}`, warning: chrome.i18n.getMessage('errorTimestamp', [stamp.errors.join('; ')]) };
     await downloadRaw(folderPath, TIMESTAMP_NAME, 'application/timestamp-reply', stamp.response);
+    if (stamp.overHttp === true) return { name: `${id}/${pdf.path}`, warning: chrome.i18n.getMessage('warnTimestampHttp') };
   }
-  return `${id}/${pdf.path}`;
+  return { name: `${id}/${pdf.path}` };
 }
 
 /**
@@ -282,8 +313,9 @@ async function onClick(tab: chrome.tabs.Tab, options: { readonly reloadForArchiv
   busyTabs.add(tabId);
   try {
     await showStatus(tabId, '…', '#555555', chrome.i18n.getMessage('busy'));
-    const name = await captureTab(tabId, options);
-    await showStatus(tabId, 'OK', '#1a7f37', chrome.i18n.getMessage('saved', [name]));
+    const result = await captureTab(tabId, options);
+    if (result.warning === undefined) await showStatus(tabId, 'OK', '#1a7f37', chrome.i18n.getMessage('saved', [result.name]));
+    else await showStatus(tabId, 'OK', '#bc4c00', `${chrome.i18n.getMessage('saved', [result.name])}\n${result.warning}`);
   } catch (error) {
     const reason = error instanceof Error ? (error.message.split('\n')[0] ?? '') : String(error);
     await showStatus(tabId, '!', '#cf222e', chrome.i18n.getMessage('errorGeneric', [reason]));
@@ -313,13 +345,28 @@ const ARCHIVE_MENU_ID = 'reload-with-archive';
  * Why: The web archive holds the user's own view, like MHTML and the
  *   screenshot; it falls under the same double opt-in. Without the
  *   opt-in the entry does not exist at all.
- * Security/quality: The menu is rebuilt from the stored setting, so it can
- *   never be left over after switching off.
+ * Security/quality: The menu is rebuilt from the stored setting (read
+ *   inside the queue, so the latest state wins), so it can never be left
+ *   over after switching off; captureTab checks the setting again anyway.
  */
-async function syncArchiveMenu(full: boolean): Promise<void> {
-  await chrome.contextMenus.removeAll();
-  if (full) chrome.contextMenus.create({ id: ARCHIVE_MENU_ID, title: chrome.i18n.getMessage('menuArchive'), contexts: ['action'] });
+async function syncArchiveMenu(): Promise<void> {
+  // Changes run one after the other, so two quick switches cannot leave a
+  // stale entry or create a duplicate.
+  menuQueue = menuQueue.then(async () => {
+    await chrome.contextMenus.removeAll();
+    if (!(await loadFullCapture())) return;
+    await new Promise<void>((resolve) => {
+      chrome.contextMenus.create({ id: ARCHIVE_MENU_ID, title: chrome.i18n.getMessage('menuArchive'), contexts: ['action'] }, () => {
+        void chrome.runtime.lastError;
+        resolve();
+      });
+    });
+  }).catch(() => undefined);
+  await menuQueue;
 }
+
+/** Serialises menu changes (see syncArchiveMenu). */
+let menuQueue: Promise<void> = Promise.resolve();
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === ARCHIVE_MENU_ID && tab !== undefined) void onClick(tab, { reloadForArchive: true });
@@ -343,7 +390,7 @@ async function showIndicator(tabId?: number): Promise<void> {
   await chrome.action.setTitle({ ...scope, title: chrome.i18n.getMessage(full ? 'actionTitleFull' : 'actionTitleTlp', [tlp]) });
   await chrome.action.setBadgeBackgroundColor({ ...scope, color: FULL_CAPTURE_COLOUR });
   await chrome.action.setBadgeText({ ...scope, text: full ? chrome.i18n.getMessage('badgeOn') : '' });
-  if (tabId === undefined) await syncArchiveMenu(full);
+  if (tabId === undefined) await syncArchiveMenu();
 }
 
 chrome.runtime.onStartup.addListener(() => void showIndicator());

@@ -310,8 +310,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     // plainly instead of showing the launcher's bare exit code. The sandbox
     // is never switched off by this tool.
     const sandbox = error instanceof Error && /No usable sandbox/u.test(error.message);
-    io.err(sandbox ? m.chromeSandbox : m.chromeMissing(reason(error, '')));
-    emit('error', { code: 'usage', message: m.chromeMissing(reason(error, '')) });
+    const text = sandbox ? m.chromeSandbox : m.chromeMissing(reason(error, ''));
+    io.err(text);
+    emit('error', { code: 'usage', message: text });
     return EXIT.usage;
   }
 
@@ -394,6 +395,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
               source: 'cli',
               adBlocking,
               clock,
+              ...(result.exchanges === undefined
+                ? {}
+                : { webArchive: { answers: result.exchanges.length, skippedAnswers: result.skippedAnswers ?? 0, credentialsRemoved: false, redactedAddresses: 0 } }),
               ...(options.rating === undefined ? {} : { rating: options.rating }),
             }),
           makePdfA3: async (json) => {

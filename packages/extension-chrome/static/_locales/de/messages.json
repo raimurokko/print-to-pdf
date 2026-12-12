@@ -120,7 +120,7 @@
     "message": "Achtung: persönliche Daten im Beleg"
   },
   "optionsFullDialogText": {
-    "message": "MHTML-Datei, Bildschirmfoto und Web-Archiv zeigen die Seite genau so, wie sie in Ihrem Browser erscheint. Wenn Sie angemeldet sind, stehen darin zum Beispiel Ihr Name, Ihre E-Mail-Adresse, Konto- oder Abo-Angaben und persönliche Empfehlungen. MHTML-Datei und Web-Archiv können auch Daten enthalten, die nicht sichtbar sind. Wer den Beleg bekommt, sieht all das. Anmelde-Cookies und Zugangsdaten werden nicht ins Web-Archiv übernommen."
+    "message": "MHTML-Datei, Bildschirmfoto und Web-Archiv zeigen die Seite genau so, wie sie in Ihrem Browser erscheint. Wenn Sie angemeldet sind, stehen darin zum Beispiel Ihr Name, Ihre E-Mail-Adresse, Konto- oder Abo-Angaben und persönliche Empfehlungen. MHTML-Datei und Web-Archiv können auch Daten enthalten, die nicht sichtbar sind. Wer den Beleg bekommt, sieht all das. Aus dem Web-Archiv entfernt werden Anmelde-Cookies, Anmelde-Kopfzeilen und gesendete Formulardaten, geheime Werte in Adressen werden geschwärzt – Inhalte, die die Seite selbst liefert, können aber weiterhin persönliche Daten oder Kennungen enthalten."
   },
   "optionsFullDialogText2": {
     "message": "Die Einstellung bleibt an, bis Sie sie hier ausschalten. Solange sie an ist, zeigt das Symbol der Erweiterung „AN“."
@@ -156,7 +156,7 @@
     "message": "Die Seite hat nach dem Neuladen nicht rechtzeitig fertig geladen."
   },
   "optionsFullArchiveHint": {
-    "message": "Solange die Vollaufnahme an ist, gibt es beim Rechtsklick auf das Symbol zusätzlich „Seite neu laden und mit Web-Archiv (WACZ) speichern“. Dabei wird die Seite neu geladen; Anmelde-Cookies und Zugangsdaten werden nicht ins Archiv übernommen."
+    "message": "Solange die Vollaufnahme an ist, gibt es beim Rechtsklick auf das Symbol zusätzlich „Seite neu laden und mit Web-Archiv (WACZ) speichern“. Dabei wird die Seite neu geladen – Seiten, die durch Absenden eines Formulars entstanden sind, bitte nicht so speichern. Entfernt werden Anmelde-Cookies, Anmelde-Kopfzeilen und gesendete Formular- und API-Daten; geheime Werte in Adressen (zum Beispiel Zugangscodes) werden geschwärzt. Was die Seite selbst anzeigt oder in ihren Inhalten mitliefert, bleibt im Archiv."
   },
   "optionsStampHeading": {
     "message": "Zeitstempel (RFC 3161)"
@@ -183,5 +183,11 @@
         "content": "$1"
       }
     }
+  },
+  "errorArchiveEmpty": {
+    "message": "Das Web-Archiv ist leer geblieben – nichts gespeichert. Bitte noch einmal versuchen."
+  },
+  "warnTimestampHttp": {
+    "message": "Der Zeitstempel kam über eine unverschlüsselte Verbindung (DigiCert). Bitte später mit „print-to-pdf validate“ prüfen."
   }
 }

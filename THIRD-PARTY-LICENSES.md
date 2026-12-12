@@ -1,6 +1,6 @@
 # Third-party components · Bausteine von Dritten
 
-print-to-pdf 0.3.0 itself is under the MIT licence (see LICENSE). It ships with the following components of other authors. · print-to-pdf 0.3.0 selbst steht unter der MIT-Lizenz (siehe LICENSE). Mitgeliefert werden die folgenden Bausteine anderer Urheberinnen und Urheber.
+print-to-pdf 0.3.1 itself is under the MIT licence (see LICENSE). It ships with the following components of other authors. · print-to-pdf 0.3.1 selbst steht unter der MIT-Lizenz (siehe LICENSE). Mitgeliefert werden die folgenden Bausteine anderer Urheberinnen und Urheber.
 
 Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (CycloneDX 1.6) and [`sbom/print-to-pdf.spdx.json`](sbom/print-to-pdf.spdx.json) (SPDX 2.3). Made with `npm run sbom`; do not edit by hand. · Maschinenlesbar in den zwei Dateien oben. Erzeugt mit `npm run sbom`; bitte nicht von Hand ändern.
 

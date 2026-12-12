@@ -34,23 +34,80 @@ function fromBase64(text: string): Uint8Array {
 }
 
 /** Headers that carry sign-in data and are removed when asked to. */
-const CREDENTIAL_HEADERS = /^(cookie|set-cookie|authorization|proxy-authorization|x-csrf-token|x-xsrf-token)$/iu;
+const CREDENTIAL_HEADERS = /^(cookie|set-cookie|set-cookie2|authorization|proxy-authorization|www-authenticate|x-client-data)$|auth|token|csrf|xsrf|session|api-?key|secret|signature|credential|password/iu;
+
+/** Query parameter names whose values are secrets (sign-in codes, signed links). */
+const SECRET_PARAMS = /^(code|state|nonce|ticket|otp|sid|jwt|key|sig|hmac|x-amz-.*|x-goog-.*|awsaccesskeyid|expires)$|token|secret|signature|session|password|passwd|auth|credential|api-?key/iu;
 
 /**
  * What: Removes headers that carry sign-in data.
  * Why: A web archive of the user's own view must not contain session
  *   cookies or tokens; whoever gets the archive could otherwise sign in as
  *   the user.
- * Security/quality: Matched by name, case-insensitive.
+ * Security/quality: Matched by name, case-insensitive, by a fixed list and
+ *   by name parts (auth, token, csrf, session, api-key, secret …), so
+ *   vendor-specific headers are caught too.
  */
 export function withoutCredentials(headers: ReadonlyArray<readonly [string, string]>): Array<[string, string]> {
   return headers.filter(([name]) => !CREDENTIAL_HEADERS.test(name)).map(([n, v]): [string, string] => [n, v]);
 }
 
-/** Largest single answer recorded. */
+/**
+ * What: Replaces the values of secret-looking query parameters (and any
+ *   fragment) in an address with "REDACTED".
+ * Why: Sign-in codes, access tokens and signed download links often travel
+ *   in addresses; in an archive of the user's own view they must not be
+ *   kept. The address stays recognisable for a reader.
+ * Security/quality: Returns the input unchanged if it cannot be parsed or
+ *   holds nothing secret; `changed` tells the caller to mark the record.
+ */
+export function redactUrlSecrets(url: string): { url: string; changed: boolean } {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { url, changed: false };
+  }
+  let changed = false;
+  for (const name of [...new Set(parsed.searchParams.keys())]) {
+    if (SECRET_PARAMS.test(name)) {
+      parsed.searchParams.set(name, 'REDACTED');
+      changed = true;
+    }
+  }
+  if (parsed.hash !== '') {
+    parsed.hash = 'REDACTED';
+    changed = true;
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    parsed.username = '';
+    parsed.password = '';
+    changed = true;
+  }
+  return changed ? { url: parsed.href, changed } : { url, changed };
+}
+
+/** Headers whose values are addresses and are redacted like the target address. */
+const URL_HEADERS = /^(location|referer|content-location|link)$/iu;
+
+/** Largest single answer recorded (default; the extension uses less). */
 const MAX_BODY = 50 * 1024 * 1024;
-/** Largest total recorded per page. */
+/** Largest total recorded per page (default; the extension uses less). */
 const MAX_TOTAL = 300 * 1024 * 1024;
+/** Largest request body kept when bodies are kept at all. */
+const MAX_REQUEST_BODY = 1024 * 1024;
+
+/** Options of the recorder. */
+export interface RecorderOptions {
+  /**
+   * Archive of the user's own view: remove sign-in headers, drop request
+   * bodies, redact secrets in addresses.
+   */
+  readonly stripCredentials?: boolean;
+  /** Size limits in bytes (defaults: 50 MB per answer, 300 MB in total). */
+  readonly maxBody?: number;
+  readonly maxTotal?: number;
+}
 
 /** One request with its answer. */
 export interface Exchange {
@@ -130,29 +187,61 @@ export class NetworkRecorder {
   private readonly done: Exchange[] = [];
   private readonly reads: Array<Promise<void>> = [];
   private readonly strip: boolean;
+  private readonly maxBody: number;
+  private readonly maxTotal: number;
   private total = 0;
   /** Answers left out because of size limits or missing bodies. */
   skipped = 0;
+  /** Records whose address or headers had secrets replaced. */
+  redacted = 0;
 
-  private constructor(session: EventSession, strip: boolean) {
+  private constructor(session: EventSession, options: RecorderOptions) {
     this.session = session;
-    this.strip = strip;
+    this.strip = options.stripCredentials === true;
+    this.maxBody = options.maxBody ?? MAX_BODY;
+    this.maxTotal = options.maxTotal ?? MAX_TOTAL;
   }
 
-  /** Headers as they go into the archive (sign-in data removed if asked). */
+  /**
+   * What: Headers as they go into the archive.
+   * Why: In the user's own view, sign-in headers are removed and addresses
+   *   in Location/Referer headers are redacted like the target address.
+   * Security/quality: Marks the record when something was replaced.
+   */
   private headers(list: Array<[string, string]>): Array<[string, string]> {
-    return this.strip ? withoutCredentials(list) : list;
+    if (!this.strip) return list;
+    let changed = false;
+    const out = withoutCredentials(list).map(([name, value]): [string, string] => {
+      if (!URL_HEADERS.test(name)) return [name, value];
+      const r = redactUrlSecrets(value);
+      changed ||= r.changed;
+      return [name, r.url];
+    });
+    if (changed) out.push(['X-Archive-Redacted', 'secret values in addresses replaced']);
+    return out;
+  }
+
+  /**
+   * What: The address as it goes into the archive.
+   * Why: See redactUrlSecrets; only in the user's own view.
+   * Security/quality: Counts redactions for the record.
+   */
+  private address(url: string): string {
+    if (!this.strip) return url;
+    const r = redactUrlSecrets(url);
+    if (r.changed) this.redacted += 1;
+    return r.url;
   }
 
   /**
    * What: Starts recording on a session.
    * Why: Enables the network domain with buffers large enough for bodies.
    * Security/quality: Buffer sizes match the recorder's own limits. With
-   *   `stripCredentials`, Cookie, Authorization and Set-Cookie headers are
-   *   never stored.
+   *   `stripCredentials`, sign-in headers and request bodies are never
+   *   stored and secrets in addresses are redacted.
    */
-  static async start(session: EventSession, options: { readonly stripCredentials?: boolean } = {}): Promise<NetworkRecorder> {
-    const recorder = new NetworkRecorder(session, options.stripCredentials === true);
+  static async start(session: EventSession, options: RecorderOptions = {}): Promise<NetworkRecorder> {
+    const recorder = new NetworkRecorder(session, options);
     session.on('Network.requestWillBeSent', (p) => recorder.onRequest(p));
     session.on('Network.responseReceived', (p) => recorder.onResponse(p));
     // "responseReceivedExtraInfo" (raw headers with Set-Cookie) is not used:
@@ -160,7 +249,7 @@ export class NetworkRecorder {
     // id with redirect hops, so its headers could end up on the wrong record.
     session.on('Network.loadingFinished', (p) => recorder.onFinished(p));
     session.on('Network.loadingFailed', (p) => recorder.open.delete(String(p?.requestId)));
-    await session.send('Network.enable', { maxTotalBufferSize: MAX_TOTAL, maxResourceBufferSize: MAX_BODY });
+    await session.send('Network.enable', { maxTotalBufferSize: recorder.maxTotal, maxResourceBufferSize: recorder.maxBody });
     return recorder;
   }
 
@@ -188,11 +277,16 @@ export class NetworkRecorder {
       this.open.delete(id);
       return;
     }
-    const postData = typeof p?.request?.postData === 'string' ? new TextEncoder().encode(p.request.postData) : undefined;
+    // Request bodies (form and API data) can hold passwords or tokens: in
+    // the user's own view they are dropped and only their size is noted.
+    const raw = typeof p?.request?.postData === 'string' ? new TextEncoder().encode(p.request.postData) : undefined;
+    const postData = raw === undefined || this.strip || raw.length > MAX_REQUEST_BODY ? undefined : raw;
+    const requestHeaders = this.headers(headerPairs(p?.request?.headers));
+    if (raw !== undefined && postData === undefined) requestHeaders.push(['X-Archive-Request-Body-Removed', `${raw.length} bytes`]);
     this.open.set(id, {
-      url,
+      url: this.address(url),
       method: String(p?.request?.method ?? 'GET'),
-      requestHeaders: this.headers(headerPairs(p?.request?.headers)),
+      requestHeaders,
       ...(postData === undefined ? {} : { requestBody: postData }),
       date: typeof p?.wallTime === 'number' ? new Date(p.wallTime * 1000) : new Date(),
     });
@@ -217,6 +311,12 @@ export class NetworkRecorder {
     this.open.delete(id);
     if (entry?.response === undefined) return;
     const response = entry.response;
+    // Skip what is too large before fetching it, so it never fills memory.
+    const announced = Number(p?.encodedDataLength);
+    if (Number.isFinite(announced) && (announced > this.maxBody || this.total + announced > this.maxTotal)) {
+      this.skipped += 1;
+      return;
+    }
     this.reads.push(
       this.session.send('Network.getResponseBody', { requestId: id }).then(
         (answer) => {
@@ -227,7 +327,7 @@ export class NetworkRecorder {
           }
           const asText = a.base64Encoded !== true;
           const body = asText ? new TextEncoder().encode(a.body) : fromBase64(a.body);
-          if (body.length > MAX_BODY || this.total + body.length > MAX_TOTAL) {
+          if (body.length > this.maxBody || this.total + body.length > this.maxTotal) {
             this.skipped += 1;
             return;
           }
