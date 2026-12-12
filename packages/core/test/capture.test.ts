@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { PDFDocument } from 'pdf-lib';
-import { capturePage, evidenceForCapture, sha256Hex, type CdpSend } from '../src/index.ts';
+import { PageChangedError, capturePage, evidenceForCapture, sha256Hex, type CdpSend } from '../src/index.ts';
 
 async function samplePdfBase64(): Promise<string> {
   const doc = await PDFDocument.create();
@@ -17,12 +17,14 @@ async function samplePdfBase64(): Promise<string> {
   return Buffer.from(await doc.save({ useObjectStreams: false })).toString('base64');
 }
 
-function fakeBrowser(page: { title: string; url: string }, pdf: string | Error) {
+function fakeBrowser(page: { title: string; url: string }, pdf: string | Error, later?: { title: string; url: string }) {
   const calls: Array<{ method: string; params: Record<string, unknown> | undefined }> = [];
+  let reads = 0;
   const send: CdpSend = async (method, params) => {
     calls.push({ method, params });
     if (method === 'Page.getNavigationHistory') {
-      return { currentIndex: 1, entries: [{ url: 'https://old.example/', title: 'Old' }, page] };
+      reads += 1;
+      return { currentIndex: 1, entries: [{ url: 'https://old.example/', title: 'Old' }, reads > 1 && later !== undefined ? later : page] };
     }
     if (method === 'Page.printToPDF') {
       if (pdf instanceof Error) throw pdf;
@@ -40,7 +42,7 @@ describe('capturePage', () => {
   it('prints with print media, resets it and writes metadata', async () => {
     const { send, calls } = fakeBrowser({ title: 'Jugendherbergen warnen | heise online', url: heise }, await samplePdfBase64());
     const capture = await capturePage(send, { locale: 'de', now, requestedUrl: 'https://heise.de/-11558144' });
-    assert.deepEqual(calls.map((c) => c.method), ['Page.getNavigationHistory', 'Emulation.setEmulatedMedia', 'Page.printToPDF', 'Emulation.setEmulatedMedia']);
+    assert.deepEqual(calls.map((c) => c.method), ['Page.getNavigationHistory', 'Emulation.setEmulatedMedia', 'Page.printToPDF', 'Emulation.setEmulatedMedia', 'Page.getNavigationHistory']);
     assert.deepEqual(calls[1]?.params, { media: 'print' });
     assert.deepEqual(calls[3]?.params, { media: '' });
     assert.equal(calls[2]?.params?.['printBackground'], false);
@@ -77,6 +79,11 @@ describe('capturePage', () => {
     const { send, calls } = fakeBrowser({ title: 'Settings', url: 'chrome://settings/' }, await samplePdfBase64());
     await assert.rejects(capturePage(send, { locale: 'de', now }), TypeError);
     assert.ok(!calls.some((c) => c.method === 'Page.printToPDF'));
+  });
+
+  it('refuses a page that changed its address during the capture', async () => {
+    const { send } = fakeBrowser({ title: 'A', url: 'https://example.com/a' }, await samplePdfBase64(), { title: 'B', url: 'https://evil.example/b' });
+    await assert.rejects(capturePage(send, { locale: 'de', now }), PageChangedError);
   });
 
   it('resets print media when printing fails', async () => {

@@ -12,12 +12,14 @@
  *   reported as such when the index is rebuilt.
  */
 import { appendFile, mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
+import { verifyTimeStamp } from './timestamp.ts';
 import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
   buildManifest, bundleFileName, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
-  mediaTypeOf, readTimeStampResponse, sha256Hex, TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
+  mediaTypeOf, sha256Hex, TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
 
@@ -154,15 +156,19 @@ function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date): IndexEntry
 }
 
 /**
- * What: Reads the time stated in a saved time-stamp answer, if there is one.
- * Why: Rebuilding the index should keep the time-stamp information.
- * Security/quality: Only parses the answer; a missing or broken file simply
- *   means "no time-stamp" in the index. Full checking is a separate step.
+ * What: Reads the time of a saved time-stamp, if it is valid for this
+ *   manifest.
+ * Why: Rebuilding the index should keep the time-stamp information, but
+ *   only for time-stamps that really belong to the capture.
+ * Security/quality: The answer is fully checked (signature, chain, and that
+ *   it stamps exactly these manifest bytes); a copied or forged file means
+ *   "no time-stamp" in the index.
  */
-async function savedStampTime(source: CaptureSource): Promise<Date | undefined> {
+async function savedStampTime(source: CaptureSource, manifestBytes: Uint8Array): Promise<Date | undefined> {
   try {
     const tsr = await source.read(TIMESTAMP_NAME);
-    return tsr === undefined ? undefined : readTimeStampResponse(tsr).genTime;
+    if (tsr === undefined) return undefined;
+    return (await verifyTimeStamp(tsr, createHash('sha256').update(manifestBytes).digest())).token.genTime;
   } catch {
     return undefined;
   }
@@ -194,19 +200,24 @@ export async function rebuildIndex(outDir: string): Promise<IndexRebuild> {
       const source = await openCapture(path);
       const manifestBytes = await source.read(MANIFEST_NAME);
       if (manifestBytes === undefined) throw new Error('no manifest');
-      const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as { files?: Array<{ path?: unknown; role?: unknown }> };
-      const recordFile = manifest.files?.find((file) => file.role === 'evidence-json')?.path;
+      const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as { files?: Array<{ path?: unknown; role?: unknown; sha256?: unknown }> };
+      const entry = manifest.files?.find((file) => file.role === 'evidence-json');
+      const recordFile = entry?.path;
       if (typeof recordFile !== 'string') throw new Error('no record');
       const recordBytes = await source.read(recordFile);
-      if (recordBytes === undefined) throw new Error('no record');
+      // The record must be the one the manifest lists; a changed record is
+      // reported as incomplete instead of being indexed.
+      if (recordBytes === undefined || createHash('sha256').update(recordBytes).digest('hex') !== entry?.sha256) throw new Error('record changed');
       const record = JSON.parse(new TextDecoder().decode(recordBytes)) as EvidenceRecord;
-      lines.push(indexLine(indexEntryFor(record, await savedStampTime(source))));
+      lines.push(indexLine(indexEntryFor(record, await savedStampTime(source, manifestBytes))));
     } catch {
       incomplete.push(basename(path));
     }
   }
-  const temp = join(outDir, `.${INDEX_NAME}.${process.pid}.tmp`);
-  await writeFile(temp, lines.join(''), { mode: 0o644 });
+  // Random name and "must not exist": a planted file or link of the same
+  // name cannot be followed.
+  const temp = join(outDir, `.${INDEX_NAME}.${randomUUID()}.tmp`);
+  await writeFile(temp, lines.join(''), { flag: 'wx', mode: 0o644 });
   await rename(temp, join(outDir, INDEX_NAME));
   return { entries: lines.length, incomplete };
 }

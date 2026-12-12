@@ -12,6 +12,14 @@
 import type { ClockInfo } from '@print-to-pdf/core';
 import { ntpMeasure, ntsMeasure, type Measurement } from './nts.ts';
 
+/**
+ * Largest clock offset accepted from plain, unprotected NTP. Anyone on the
+ * network path can forge an NTP answer; a larger shift is refused and the
+ * computer clock is used instead. NTS answers are authenticated and have no
+ * such limit.
+ */
+export const MAX_NTP_OFFSET_MS = 60_000;
+
 /** Built-in choices: national time institutes or operators that offer NTS. */
 export const TIME_SOURCES: Readonly<Record<string, { readonly label: string; readonly hosts: readonly string[] }>> = Object.freeze({
   de: { label: 'PTB (DE)', hosts: ['ptbtime1.ptb.de', 'ptbtime2.ptb.de', 'ptbtime3.ptb.de', 'ptbtime4.ptb.de'] },
@@ -81,6 +89,10 @@ export async function syncClock(
   for (const host of hosts) {
     try {
       const m = await measurers.ntp(host, timeoutMs);
+      if (Math.abs(m.offsetMs) > MAX_NTP_OFFSET_MS) {
+        problems.push(`${host} (NTP): unprotected answer differs by ${Math.round(m.offsetMs / 1000)} s, refused`);
+        continue;
+      }
       return {
         clock: { method: 'ntp', server: host, offsetMs: tenth(m.offsetMs), roundTripMs: tenth(m.roundTripMs), note: `NTS failed (${problems[0] ?? ''})` },
         offsetMs: m.offsetMs,
@@ -90,5 +102,5 @@ export async function syncClock(
       problems.push(`${host} (NTP): ${(error as Error).message}`);
     }
   }
-  return { clock: { method: 'system', note: `No time server reached (${problems[0] ?? ''})` }, offsetMs: 0, problems };
+  return { clock: { method: 'system', note: `No time server reached (${problems.at(-1) ?? ''})` }, offsetMs: 0, problems };
 }

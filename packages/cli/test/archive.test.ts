@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { crc32, gunzipSync, inflateRawSync } from 'node:zlib';
 import { buildZip, readZip as readZipStrict } from '../src/zip.ts';
-import { buildWacz, buildWarc, headerPairs, NetworkRecorder, surt, type EventSession, type Exchange } from '../src/warc.ts';
+import { buildWacz, buildWarc, headerPairs, NetworkRecorder, surt, utf8Headers, type EventSession, type Exchange } from '../src/warc.ts';
 
 /** Reads all entries of a ZIP via its central directory (test helper). */
 function readZip(zip: Uint8Array): Map<string, Buffer> {
@@ -101,6 +101,12 @@ describe('WARC and WACZ', () => {
   it('splits repeated headers and drops bad ones', () => {
     assert.deepEqual(headerPairs({ 'set-cookie': 'a=1\nb=2', ':status': '200', 'bad name': 'x', ok: 'v\u0007w' }), [
       ['set-cookie', 'a=1'], ['set-cookie', 'b=2'], ['ok', 'v w'],
+    ]);
+  });
+
+  it('marks text bodies as UTF-8 and notes the re-encoding', () => {
+    assert.deepEqual(utf8Headers([['Content-Type', 'text/html; charset=ISO-8859-1'], ['x', 'y']]), [
+      ['Content-Type', 'text/html; charset=utf-8'], ['x', 'y'], ['X-Archive-Body-Note', 'text body decoded by the browser and stored as UTF-8'],
     ]);
   });
 

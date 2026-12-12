@@ -105,7 +105,10 @@ function signerCertificate(token: TimeStampToken, certs: readonly X509Certificat
  * What: Walks from the signing certificate up to a trusted root.
  * Why: A valid signature is worth little if anyone could have made the key.
  * Security/quality: At most six steps; each step checks issuer name and
- *   signature, and each certificate must be valid at the stamped time.
+ *   signature, every issuer must be a CA certificate (basic constraints),
+ *   and each certificate, the root included, must be valid at the stamped
+ *   time. Without the CA check, the holder of any ordinary certificate from
+ *   a trusted CA could issue a "time-stamp" certificate of their own.
  */
 function chainRoot(signer: X509Certificate, extra: readonly X509Certificate[], roots: readonly X509Certificate[], at: Date): string {
   let current = signer;
@@ -113,9 +116,12 @@ function chainRoot(signer: X509Certificate, extra: readonly X509Certificate[], r
     if (at < new Date(current.validFrom) || at > new Date(current.validTo)) {
       throw new Error('A certificate of the time-stamp was not valid at the stamped time');
     }
-    const root = roots.find((r) => current.checkIssued(r) && current.verify(r.publicKey));
-    if (root !== undefined) return root.subject.replace(/\n/gu, ', ');
-    const next = extra.find((c) => c !== current && current.checkIssued(c) && current.verify(c.publicKey));
+    const root = roots.find((r) => r.ca && current.checkIssued(r) && current.verify(r.publicKey));
+    if (root !== undefined) {
+      if (at < new Date(root.validFrom) || at > new Date(root.validTo)) throw new Error('The root certificate was not valid at the stamped time');
+      return root.subject.replace(/\n/gu, ', ');
+    }
+    const next = extra.find((c) => c !== current && c.ca && current.checkIssued(c) && current.verify(c.publicKey));
     if (next === undefined) break;
     current = next;
   }
@@ -156,9 +162,23 @@ export async function postRequest(url: string, body: Uint8Array, timeoutMs: numb
   if (!type.startsWith('application/timestamp-reply')) throw new Error(`Unexpected answer type ${type || '(none)'}`);
   const length = Number(response.headers.get('content-length') ?? '0');
   if (length > MAX_RESPONSE_BYTES) throw new Error('Answer too large');
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length > MAX_RESPONSE_BYTES) throw new Error('Answer too large');
-  return bytes;
+  // Read piece by piece and stop at the limit: an answer without a length
+  // (or with a false one) must not fill the memory.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  if (reader === undefined) throw new Error('Empty answer');
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > MAX_RESPONSE_BYTES) {
+      await reader.cancel();
+      throw new Error('Answer too large');
+    }
+    chunks.push(value);
+  }
+  return new Uint8Array(Buffer.concat(chunks));
 }
 
 /**

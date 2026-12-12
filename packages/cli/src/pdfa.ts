@@ -22,6 +22,8 @@ export interface SettledPdfA {
   readonly bytes: Uint8Array;
   readonly level: PdfALevel;
   readonly status: PdfAStatus;
+  /** True if the validator could not finish; the file is then unchecked. */
+  readonly aborted?: boolean;
 }
 
 /**
@@ -49,8 +51,15 @@ async function settle(
   }
   for (const level of LEVELS.slice(LEVELS.indexOf(start))) {
     const bytes = await build(level);
-    if (await validator.check(bytes, flavour(part, level))) {
+    const verdict = await validator.check(bytes, flavour(part, level));
+    if (verdict === 'pass') {
       return { bytes, level, status: { target: flavour(part, level), validated: true, validator: validator.label, result: 'pass' } };
+    }
+    if (verdict === 'error') {
+      // The validator could not judge the file: record it as unchecked, at
+      // the level the capture itself uses, never as a failure.
+      const keep = level === 'A' ? 'U' : level;
+      return { bytes: keep === level ? bytes : await build(keep), level: keep, status: { target: flavour(part, keep), validated: false }, aborted: true };
     }
   }
   const level: PdfALevel = 'U';

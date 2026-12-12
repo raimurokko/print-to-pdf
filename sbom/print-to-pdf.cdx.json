@@ -1,14 +1,14 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:50ed9c10-35f9-5fac-a93d-f8688126d524",
+  "serialNumber": "urn:uuid:3552c2f1-d18e-5e68-afc2-85c5d40ff950",
   "version": 1,
   "metadata": {
     "component": {
       "type": "application",
       "bom-ref": "print-to-pdf",
       "name": "print-to-pdf",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "licenses": [
         {
           "license": {
@@ -35,7 +35,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/ghostery/adblocker#readme"
+          "url": "https://www.npmjs.com/package/@ghostery/adblocker-content"
         }
       ],
       "properties": [
@@ -61,7 +61,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/ghostery/adblocker#readme"
+          "url": "https://www.npmjs.com/package/@ghostery/adblocker-extended-selectors"
         }
       ],
       "properties": [
@@ -87,7 +87,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/ghostery/adblocker#readme"
+          "url": "https://www.npmjs.com/package/@ghostery/adblocker"
         }
       ],
       "properties": [
@@ -163,7 +163,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/mozilla/readability"
+          "url": "https://www.npmjs.com/package/@mozilla/readability"
         }
       ],
       "properties": [
@@ -215,7 +215,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/remusao/mono#readme"
+          "url": "https://www.npmjs.com/package/@remusao/guess-url-type"
         }
       ],
       "properties": [
@@ -241,7 +241,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/remusao/mono#readme"
+          "url": "https://www.npmjs.com/package/@remusao/small"
         }
       ],
       "properties": [
@@ -267,7 +267,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/remusao/mono#readme"
+          "url": "https://www.npmjs.com/package/@remusao/smaz-compress"
         }
       ],
       "properties": [
@@ -293,7 +293,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/remusao/mono#readme"
+          "url": "https://www.npmjs.com/package/@remusao/smaz-decompress"
         }
       ],
       "properties": [
@@ -319,7 +319,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/remusao/mono#readme"
+          "url": "https://www.npmjs.com/package/@remusao/smaz"
         }
       ],
       "properties": [
@@ -345,7 +345,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/remusao/mono#readme"
+          "url": "https://www.npmjs.com/package/@remusao/trie"
         }
       ],
       "properties": [
@@ -501,7 +501,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://mths.be/emoji-regex"
+          "url": "https://www.npmjs.com/package/emoji-regex"
         }
       ],
       "properties": [
@@ -553,7 +553,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/stefanpenner/get-caller-file#readme"
+          "url": "https://www.npmjs.com/package/get-caller-file"
         }
       ],
       "properties": [
@@ -605,7 +605,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/developit/mitt"
+          "url": "https://www.npmjs.com/package/mitt"
         }
       ],
       "properties": [
@@ -631,7 +631,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/ayuhito/modern-tar"
+          "url": "https://www.npmjs.com/package/modern-tar"
         }
       ],
       "properties": [
@@ -761,7 +761,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/remusao/tldts#readme"
+          "url": "https://www.npmjs.com/package/tldts-core"
         }
       ],
       "properties": [
@@ -787,7 +787,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/remusao/tldts#readme"
+          "url": "https://www.npmjs.com/package/tldts-experimental"
         }
       ],
       "properties": [
@@ -917,7 +917,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/websockets/ws"
+          "url": "https://www.npmjs.com/package/ws"
         }
       ],
       "properties": [
@@ -943,7 +943,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://github.com/yargs/y18n"
+          "url": "https://www.npmjs.com/package/y18n"
         }
       ],
       "properties": [
@@ -995,7 +995,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://yargs.js.org/"
+          "url": "https://www.npmjs.com/package/yargs"
         }
       ],
       "properties": [
@@ -1021,7 +1021,7 @@
       "externalReferences": [
         {
           "type": "website",
-          "url": "https://zod.dev"
+          "url": "https://www.npmjs.com/package/zod"
         }
       ],
       "properties": [

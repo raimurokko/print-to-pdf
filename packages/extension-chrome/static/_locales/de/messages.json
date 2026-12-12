@@ -139,5 +139,11 @@
   },
   "optionsFullOff": {
     "message": "Vollaufnahme ausgeschaltet."
+  },
+  "errorPageChanged": {
+    "message": "Die Seite hat während des Speicherns ihre Adresse gewechselt. Bitte noch einmal speichern."
+  },
+  "errorFolderTaken": {
+    "message": "Der Beleg-Ordner ist schon belegt. Bitte in einer Sekunde noch einmal speichern."
   }
 }

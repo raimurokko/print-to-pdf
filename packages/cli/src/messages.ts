@@ -47,6 +47,8 @@ export interface CliMessages {
   readonly stampOk: (authority: string, time: string) => string;
   readonly stampFailed: (reasons: string) => string;
   readonly stampOff: string;
+  readonly stampGap: (minutes: number) => string;
+  readonly pageChanged: string;
   readonly articleOff: string;
   readonly articleUnavailable: (reason: string) => string;
   readonly articleSaved: (identifiers: number) => string;
@@ -58,7 +60,8 @@ export interface CliMessages {
   readonly validating: (folders: number, pdfa: boolean) => string;
   readonly folderOk: (id: string, files: number, stampedAt: string | undefined) => string;
   readonly folderBad: (id: string) => string;
-  readonly folderDetail: (kind: 'missing' | 'changed' | 'unlisted' | 'stamp' | 'pdfa' | 'manifest', detail: string) => string;
+  readonly folderDetail: (kind: 'missing' | 'changed' | 'unlisted' | 'stamp' | 'pdfa' | 'pdfa-error' | 'manifest', detail: string) => string;
+  readonly checkAborted: string;
   readonly validateSummary: (ok: number, bad: number) => string;
   readonly noFolders: (path: string) => string;
   readonly waczSkipped: (count: number) => string;
@@ -173,6 +176,7 @@ const de: CliMessages = {
     'Anleitung zur Prüfung: siehe docs/anleitung.md, Abschnitt PDF/A.',
   checkOff: 'PDF/A-Prüfung: aus',
   checkResult: (pdf, pdfa3) => `      PDF/A geprüft: ${pdf}, Zusatzkopie ${pdfa3}`,
+  checkAborted: '      Hinweis: Die PDF/A-Prüfung wurde abgebrochen (zum Beispiel zu wenig Speicher). Die Datei ist gespeichert und als „nicht geprüft“ vermerkt.',
   checkFailed: '      Achtung: Die PDF/A-Prüfung ist fehlgeschlagen. Die Datei ist gespeichert, aber nicht als PDF/A bestätigt.',
   badTimeServer: 'Unbekannte Zeitquelle. Erlaubt: de, at, se, nl oder ein Servername wie ptbtime1.ptb.de.',
   badTsa: 'Die Adresse der Zeitstempelstelle muss mit http:// oder https:// beginnen.',
@@ -183,6 +187,8 @@ const de: CliMessages = {
   stampOk: (authority, time) => `      Zeitstempel: ${authority}, ${time}`,
   stampFailed: (reasons) => `      Achtung: kein Zeitstempel erhalten (${reasons}). Der Beleg ist trotzdem gespeichert.`,
   stampOff: 'Zeitstempel: aus',
+  pageChanged: 'Die Seite hat während des Speicherns ihre Adresse gewechselt. Nicht gespeichert, damit Adresse und Inhalt sicher zusammenpassen.',
+  stampGap: (n) => `      Achtung: Zeitstempel und Abrufzeit liegen ${n} Minuten auseinander. Eine Uhr stimmt nicht – bitte prüfen.`,
   articleOff: 'Textfassung: aus',
   articleUnavailable: (reason) => `Textfassung: nicht verfügbar (${reason}). Es wird ohne Textfassung gespeichert.`,
   articleSaved: (n) => `      Textfassung (Markdown) gespeichert, ${n} Kennungen gefunden`,
@@ -194,9 +200,9 @@ const de: CliMessages = {
   waczEmpty: '      Hinweis: Web-Archiv leer, es wurde nichts mitgeschnitten',
   badBundle: 'Unbekannter Wert für --bundle. Erlaubt: folder, zip.',
   validating: (n, pdfa) => `Prüfe ${n} Beleg-Ordner${pdfa ? ' (mit PDF/A-Prüfung, das dauert je PDF etwa 15 Sekunden)' : ''} …`,
-  folderOk: (id, n, at) => `OK      ${id} – ${n} Dateien unverändert${at === undefined ? ', kein Zeitstempel' : `, Zeitstempel gültig (${at})`}`,
+  folderOk: (id, n, at) => `OK      ${id} – ${n} Dateien unverändert${at === undefined ? ', kein Zeitstempel (nur gegen das Manifest geprüft)' : `, Zeitstempel gültig (${at})`}`,
   folderBad: (id) => `FEHLER  ${id}`,
-  folderDetail: (kind, detail) => `        ${{ missing: 'fehlt', changed: 'verändert', unlisted: 'nicht im Manifest', stamp: 'Zeitstempel ungültig', pdfa: 'PDF/A nicht bestätigt', manifest: 'Manifest unlesbar' }[kind]}: ${detail}`,
+  folderDetail: (kind, detail) => `        ${{ missing: 'fehlt', changed: 'verändert', unlisted: 'nicht im Manifest', stamp: 'Zeitstempel ungültig', pdfa: 'PDF/A nicht bestätigt', 'pdfa-error': 'PDF/A-Prüfung abgebrochen (kein Urteil über die Datei)', manifest: 'Manifest unlesbar' }[kind]}: ${detail}`,
   validateSummary: (ok, bad) => `Fertig: ${ok} in Ordnung, ${bad} mit Fehlern.`,
   noFolders: (path) => `Keine Beleg-Ordner (…__ptp) gefunden in: ${path}`,
   waczSkipped: (n) => `      Hinweis: ${n} Antworten nicht im Web-Archiv (zu groß oder ohne Inhalt)`,
@@ -277,6 +283,7 @@ const en: CliMessages = {
     'How to set up the check: see docs/guide.md, section PDF/A.',
   checkOff: 'PDF/A check: off',
   checkResult: (pdf, pdfa3) => `      PDF/A checked: ${pdf}, extra copy ${pdfa3}`,
+  checkAborted: '      Note: the PDF/A check stopped (for example not enough memory). The file is saved and marked "not checked".',
   checkFailed: '      Warning: the PDF/A check failed. The file is saved but not confirmed as PDF/A.',
   badTimeServer: 'Unknown time source. Allowed: de, at, se, nl or a server name like ptbtime1.ptb.de.',
   badTsa: 'The address of the time-stamp authority must start with http:// or https://.',
@@ -287,6 +294,8 @@ const en: CliMessages = {
   stampOk: (authority, time) => `      Time-stamp: ${authority}, ${time}`,
   stampFailed: (reasons) => `      Warning: no time-stamp received (${reasons}). The capture is saved anyway.`,
   stampOff: 'Time-stamp: off',
+  pageChanged: 'The page changed its address while it was being saved. Not saved, so that address and content are sure to match.',
+  stampGap: (n) => `      Warning: time-stamp and retrieval time are ${n} minutes apart. One of the clocks is wrong – please check.`,
   articleOff: 'Text version: off',
   articleUnavailable: (reason) => `Text version: not available (${reason}). Saving without text version.`,
   articleSaved: (n) => `      Text version (Markdown) saved, ${n} identifiers found`,
@@ -298,9 +307,9 @@ const en: CliMessages = {
   waczEmpty: '      Note: web archive empty, nothing was recorded',
   badBundle: 'Unknown value for --bundle. Allowed: folder, zip.',
   validating: (n, pdfa) => `Checking ${n} capture folders${pdfa ? ' (with PDF/A check, about 15 seconds per PDF)' : ''} …`,
-  folderOk: (id, n, at) => `OK      ${id} – ${n} files unchanged${at === undefined ? ', no time-stamp' : `, time-stamp valid (${at})`}`,
+  folderOk: (id, n, at) => `OK      ${id} – ${n} files unchanged${at === undefined ? ', no time-stamp (checked against the manifest only)' : `, time-stamp valid (${at})`}`,
   folderBad: (id) => `ERROR   ${id}`,
-  folderDetail: (kind, detail) => `        ${{ missing: 'missing', changed: 'changed', unlisted: 'not in manifest', stamp: 'time-stamp not valid', pdfa: 'PDF/A not confirmed', manifest: 'manifest unreadable' }[kind]}: ${detail}`,
+  folderDetail: (kind, detail) => `        ${{ missing: 'missing', changed: 'changed', unlisted: 'not in manifest', stamp: 'time-stamp not valid', pdfa: 'PDF/A not confirmed', 'pdfa-error': 'PDF/A check stopped (no verdict on the file)', manifest: 'manifest unreadable' }[kind]}: ${detail}`,
   validateSummary: (ok, bad) => `Done: ${ok} fine, ${bad} with errors.`,
   noFolders: (path) => `No capture folders (…__ptp) found in: ${path}`,
   waczSkipped: (n) => `      Note: ${n} answers not in the web archive (too large or without content)`,

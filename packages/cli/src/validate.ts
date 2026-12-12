@@ -31,8 +31,11 @@ export interface Validator {
   readonly kind: ValidatorKind;
   /** Name and version for the record, e.g. "veraPDF 1.30.4 (docker)". */
   readonly label: string;
-  /** Returns true if `pdf` conforms to `flavour` (e.g. "2a"). */
-  readonly check: (pdf: Uint8Array, flavour: string) => Promise<boolean>;
+  /**
+   * Checks `pdf` against `flavour` (e.g. "2a"): "pass", "fail", or "error"
+   * if the validator itself could not finish (for example out of memory).
+   */
+  readonly check: (pdf: Uint8Array, flavour: string) => Promise<Verdict>;
 }
 
 /**
@@ -52,22 +55,35 @@ function run(command: string, args: readonly string[], timeout = RUN_TIMEOUT_MS)
 
 /**
  * What: Reads veraPDF's JSON report and tells whether every job passed.
- * Why: Exit codes differ between versions; the report is reliable.
- * Security/quality: Anything unexpected counts as "not compliant".
+ * Why: Exit codes differ between versions; the report is reliable. A
+ *   validator that crashed (for example "Java heap space") has not judged
+ *   the file; recording that as "not PDF/A" would put a false statement
+ *   into the evidence.
+ * Security/quality: Only an explicit "compliant: true" for every result is
+ *   a pass and only an explicit "compliant: false" is a fail; anything else
+ *   (no report, an exception, unreadable output) is "error".
  */
-export function reportIsCompliant(json: string): boolean {
+export function reportVerdict(json: string): Verdict {
   try {
-    const report = (JSON.parse(json) as { report?: { jobs?: Array<{ validationResult?: unknown }> } }).report;
+    const report = (JSON.parse(json) as { report?: { jobs?: Array<{ validationResult?: unknown; taskException?: unknown }> } }).report;
     const jobs = report?.jobs ?? [];
-    if (jobs.length === 0) return false;
-    return jobs.every((job) => {
+    if (jobs.length === 0) return 'error';
+    const flags: unknown[] = [];
+    for (const job of jobs) {
+      if (job.taskException !== undefined) return 'error';
       const results = Array.isArray(job.validationResult) ? job.validationResult : [job.validationResult];
-      return results.length > 0 && results.every((r) => (r as { compliant?: unknown } | undefined)?.compliant === true);
-    });
+      if (results.length === 0) return 'error';
+      for (const r of results) flags.push((r as { compliant?: unknown } | undefined)?.compliant);
+    }
+    if (flags.every((f) => f === true)) return 'pass';
+    return flags.every((f) => f === true || f === false) ? 'fail' : 'error';
   } catch {
-    return false;
+    return 'error';
   }
 }
+
+/** Outcome of one validation. */
+export type Verdict = 'pass' | 'fail' | 'error';
 
 /**
  * What: Writes the PDF to a fresh private temporary folder, calls `inner`
@@ -101,7 +117,9 @@ export function containerArgs(folder: string, flavour: string): string[] {
   if (folder.includes(',')) throw new Error('Temporary folder path must not contain a comma');
   return [
     'run', '--rm', '--network', 'none', '--read-only', '--tmpfs', '/tmp:rw,size=256m', '--cap-drop', 'ALL',
-    '--security-opt', 'no-new-privileges', '--memory', '1g', '--pids-limit', '256',
+    // 2 GB for the container and 1.5 GB Java heap: large pages (15 MB PDFs)
+    // ran out of memory with 1 GB.
+    '--security-opt', 'no-new-privileges', '--memory', '2g', '--pids-limit', '256', '--env', 'JAVA_OPTS=-Xmx1536m',
     '--mount', `type=bind,source=${folder},target=/data,readonly`, VERAPDF_IMAGE, '--flavour', flavour, ...VERAPDF_ARGS, '/data/input.pdf',
   ];
 }
@@ -124,7 +142,7 @@ export async function findValidator(preferred: ValidatorKind | 'auto' = 'auto'):
         label: 'veraPDF (local)',
         check: (pdf, flavour) =>
           withTempPdf(pdf, async (folder) =>
-            reportIsCompliant((await run('verapdf', ['--flavour', flavour, ...VERAPDF_ARGS, join(folder, 'input.pdf')])).stdout),
+            reportVerdict((await run('verapdf', ['--flavour', flavour, ...VERAPDF_ARGS, join(folder, 'input.pdf')])).stdout),
           ),
       };
     }
@@ -133,8 +151,8 @@ export async function findValidator(preferred: ValidatorKind | 'auto' = 'auto'):
       kind,
       label: `${VERAPDF_LABEL} (${kind})`,
       check: (pdf, flavour) =>
-        withTempPdf(pdf, async (folder) => reportIsCompliant((await run(kind, containerArgs(folder, flavour))).stdout)),
+        withTempPdf(pdf, async (folder) => reportVerdict((await run(kind, containerArgs(folder, flavour))).stdout)),
     };
   }
-  return { kind: 'none', label: '', check: () => Promise.resolve(false) };
+  return { kind: 'none', label: '', check: () => Promise.resolve('error') };
 }

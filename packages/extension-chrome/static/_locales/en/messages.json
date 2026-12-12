@@ -139,5 +139,11 @@
   },
   "optionsFullOff": {
     "message": "Full capture switched off."
+  },
+  "errorPageChanged": {
+    "message": "The page changed its address while it was being saved. Please save it again."
+  },
+  "errorFolderTaken": {
+    "message": "The capture folder is already in use. Please save again in a second."
   }
 }

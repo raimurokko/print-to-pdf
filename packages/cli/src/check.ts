@@ -16,7 +16,7 @@ import { basename, join } from 'node:path';
 import { isBundleFolderName, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_NAME } from '@print-to-pdf/core';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { Validator } from './validate.ts';
-import { readZip } from './zip.ts';
+import { openZip } from './zip.ts';
 
 /** Ending of a capture packed as ZIP (see --bundle zip). */
 export const BUNDLE_ZIP_ENDING = '.zip';
@@ -39,10 +39,16 @@ export async function openCapture(path: string): Promise<CaptureSource> {
   const name = basename(path);
   if (name.endsWith(BUNDLE_ZIP_ENDING)) {
     const id = name.slice(0, -BUNDLE_ZIP_ENDING.length);
-    const entries = readZip(new Uint8Array(await readFile(path)));
-    const files = new Map<string, Uint8Array>();
-    for (const [entry, data] of entries) if (entry.startsWith(`${id}/`) && !entry.slice(id.length + 1).includes('/')) files.set(entry.slice(id.length + 1), data);
-    return { id, names: [...files.keys()].sort(), read: (file) => Promise.resolve(files.get(file)) };
+    const zip = openZip(new Uint8Array(await readFile(path)));
+    const prefix = `${id}/`;
+    // Entries outside the capture's own folder are listed under their full
+    // name, so the check reports them as not belonging to the manifest.
+    const names = zip.names.map((entry) => (entry.startsWith(prefix) && !entry.slice(prefix.length).includes('/') ? entry.slice(prefix.length) : `(zip) ${entry}`));
+    return {
+      id,
+      names: names.sort(),
+      read: (file) => Promise.resolve(file.includes('/') || file.startsWith('(zip) ') ? undefined : zip.read(`${prefix}${file}`)),
+    };
   }
   return {
     id: name,
@@ -62,7 +68,11 @@ export async function openCapture(path: string): Promise<CaptureSource> {
 export interface FolderCheck {
   readonly folder: string;
   readonly id: string;
-  /** True if every listed file is present and unchanged and the time-stamp, if any, is valid. */
+  /**
+   * True if every listed file is present and unchanged and the time-stamp,
+   * if any, is valid. Without a time-stamp, "unchanged" only means "matches
+   * the manifest": whoever changes a file can also change the manifest.
+   */
   readonly ok: boolean;
   readonly checkedFiles: number;
   readonly missing: readonly string[];
@@ -70,7 +80,8 @@ export interface FolderCheck {
   /** Files in the folder that the manifest does not list. */
   readonly unlisted: readonly string[];
   readonly timestamp: { readonly status: 'valid' | 'invalid' | 'none'; readonly genTime?: Date; readonly problem?: string };
-  readonly pdfa: ReadonlyArray<{ readonly path: string; readonly target: string; readonly result: 'pass' | 'fail' }>;
+  /** "error": the validator could not finish; this is not a finding about the file. */
+  readonly pdfa: ReadonlyArray<{ readonly path: string; readonly target: string; readonly result: 'pass' | 'fail' | 'error' }>;
   /** Set if the manifest itself could not be read. */
   readonly problem?: string;
 }
@@ -133,7 +144,7 @@ export async function checkFolder(folder: string, validator?: Validator): Promis
   }
   const missing: string[] = [];
   const changed: string[] = [];
-  const pdfa: Array<{ path: string; target: string; result: 'pass' | 'fail' }> = [];
+  const pdfa: Array<{ path: string; target: string; result: 'pass' | 'fail' | 'error' }> = [];
   const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME]);
   for (const file of files) {
     const name = typeof file.path === 'string' ? file.path : '';
@@ -154,7 +165,7 @@ export async function checkFolder(folder: string, validator?: Validator): Promis
     }
     const target = file.pdfa?.target;
     if (validator !== undefined && validator.kind !== 'none' && typeof target === 'string' && /^[23][abu]$/u.test(target)) {
-      pdfa.push({ path: name, target, result: (await validator.check(data, target)) ? 'pass' : 'fail' });
+      pdfa.push({ path: name, target, result: await validator.check(data, target) });
     }
   }
   const unlisted = source.names.filter((name) => !listed.has(name)).sort();
@@ -169,6 +180,6 @@ export async function checkFolder(folder: string, validator?: Validator): Promis
       timestamp = { status: 'invalid', problem: (error as Error).message };
     }
   }
-  const ok = missing.length === 0 && changed.length === 0 && timestamp.status !== 'invalid' && pdfa.every((p) => p.result === 'pass');
+  const ok = missing.length === 0 && changed.length === 0 && timestamp.status !== 'invalid' && pdfa.every((p) => p.result !== 'fail');
   return { folder, id, ok, checkedFiles: files.length - missing.length - changed.length, missing, changed, unlisted, timestamp, pdfa };
 }

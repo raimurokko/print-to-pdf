@@ -41,7 +41,7 @@ describe('checkFolder', () => {
     assert.deepEqual(await captureFolders(saved.folder), [saved.folder]);
 
     const seen: string[] = [];
-    const validator: Validator = { kind: 'docker', label: 'test', check: (_pdf, flavour) => (seen.push(flavour), Promise.resolve(true)) };
+    const validator: Validator = { kind: 'docker', label: 'test', check: (_pdf, flavour) => (seen.push(flavour), Promise.resolve('pass' as const)) };
     const good = await checkFolder(saved.folder, validator);
     assert.equal(good.ok, true);
     assert.equal(good.checkedFiles, 3);
@@ -91,5 +91,24 @@ describe('checkFolder', () => {
     const notOurs = join(root, '2026-12-12_110001_x__ptp');
     await (await import('node:fs/promises')).mkdir(notOurs);
     assert.match((await checkFolder(notOurs)).problem ?? '', /manifest\.json/u);
+  });
+});
+
+describe('openCapture on ZIPs', () => {
+  it('lists entries outside the capture folder so the check reports them', async () => {
+    const { buildZip } = await import('../src/zip.ts');
+    const { openCapture } = await import('../src/check.ts');
+    const dir = await mkdtemp(join(tmpdir(), 'ptp-zipx-'));
+    const id = '2026-12-12_103015_a__ptp';
+    const path = join(dir, `${id}.zip`);
+    await writeFile(path, buildZip([
+      { name: `${id}/manifest.json`, data: new TextEncoder().encode('{}'), deflate: true },
+      { name: 'other/evil.pdf', data: Uint8Array.of(1), deflate: false },
+      { name: `${id}/deeper/x`, data: Uint8Array.of(1), deflate: false },
+    ], new Date()));
+    const source = await openCapture(path);
+    assert.deepEqual(source.names, [`(zip) ${id}/deeper/x`, '(zip) other/evil.pdf', 'manifest.json']);
+    assert.equal(await source.read('../other/evil.pdf'), undefined);
+    await rm(dir, { recursive: true, force: true });
   });
 });

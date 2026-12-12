@@ -110,27 +110,35 @@ export function buildZip(entries: readonly ZipEntry[], date: Date): Uint8Array {
 const MAX_READ_ENTRIES = 64;
 /** Largest single entry read, uncompressed. */
 const MAX_READ_BYTES = 1024 * 1024 * 1024;
+/** Largest total of all entries, uncompressed. */
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024 * 1024;
+
+/** An opened ZIP: entry names, and reading one entry at a time. */
+export interface ZipArchive {
+  readonly names: readonly string[];
+  read(name: string): Uint8Array | undefined;
+}
 
 /**
- * What: Reads all entries of a ZIP made by this tool (classic ZIP, stored or
- *   deflated) into memory.
+ * What: Opens a ZIP made by this tool (classic ZIP, stored or deflated):
+ *   reads the directory now, unpacks each entry only when asked.
  * Why: Lets "validate" and the index rebuild look inside capture ZIPs
- *   without unpacking them to disk.
- * Security/quality: The archive is untrusted. Only the central directory
- *   is trusted for positions, and every position and size is checked
- *   against the buffer; names must be plain file names (no folders, no
- *   ".."); entry count and sizes are capped; inflating stops at the
- *   declared size (no "zip bomb"); every CRC is checked. Anything odd
- *   throws.
+ *   without unpacking them to disk, and without holding every entry in
+ *   memory at once.
+ * Security/quality: The archive is untrusted. Every position and size is
+ *   checked against the buffer; names must pass safeEntryName; entry count,
+ *   entry size and total size are capped; inflating stops at the declared
+ *   size (no "zip bomb"); every CRC is checked when an entry is read.
  */
-export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
+export function openZip(bytes: Uint8Array): ZipArchive {
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const end = buf.length - 22;
   if (end < 0 || buf.readUInt32LE(end) !== 0x06054b50) throw new Error('Not a ZIP file (or one with a comment)');
   const count = buf.readUInt16LE(end + 10);
   if (count > MAX_READ_ENTRIES) throw new Error('Too many entries');
   let at = buf.readUInt32LE(end + 16);
-  const out = new Map<string, Uint8Array>();
+  let total = 0;
+  const entries = new Map<string, { method: number; crc: number; size: number; raw: Buffer }>();
   for (let i = 0; i < count; i += 1) {
     if (at + 46 > buf.length || buf.readUInt32LE(at) !== 0x02014b50) throw new Error('Broken central directory');
     const method = buf.readUInt16LE(at + 10);
@@ -142,16 +150,33 @@ export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
     const commentLength = buf.readUInt16LE(at + 32);
     const local = buf.readUInt32LE(at + 42);
     const name = buf.subarray(at + 46, at + 46 + nameLength).toString('utf8');
-    if (!safeEntryName(name, true) || out.has(name)) throw new Error('Bad entry name');
-    if (size > MAX_READ_BYTES || (method !== 0 && method !== 8)) throw new Error('Unsupported entry');
+    if (!safeEntryName(name, true) || entries.has(name)) throw new Error('Bad entry name');
+    total += size;
+    if (size > MAX_READ_BYTES || total > MAX_TOTAL_BYTES || (method !== 0 && method !== 8)) throw new Error('Unsupported or too large entry');
     if (local + 30 > buf.length || buf.readUInt32LE(local) !== 0x04034b50) throw new Error('Broken local header');
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
     if (start + packed > buf.length) throw new Error('Entry runs past the end');
-    const raw = buf.subarray(start, start + packed);
-    const data = method === 8 ? inflateRawSync(raw, { maxOutputLength: Math.max(size, 1) }) : raw;
-    if (data.length !== size || crc32(data) !== crc) throw new Error(`Damaged entry ${name}`);
-    out.set(name, new Uint8Array(data));
+    entries.set(name, { method, crc, size, raw: buf.subarray(start, start + packed) });
     at += 46 + nameLength + extraLength + commentLength;
   }
-  return out;
+  return {
+    names: [...entries.keys()],
+    read(name) {
+      const entry = entries.get(name);
+      if (entry === undefined) return undefined;
+      const data = entry.method === 8 ? inflateRawSync(entry.raw, { maxOutputLength: Math.max(entry.size, 1) }) : entry.raw;
+      if (data.length !== entry.size || crc32(data) !== entry.crc) throw new Error(`Damaged entry ${name}`);
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    },
+  };
+}
+
+/**
+ * What: Reads all entries of a ZIP into memory.
+ * Why: Used to compare a ZIP this tool has just written with its sources.
+ * Security/quality: Same checks as openZip.
+ */
+export function readZip(bytes: Uint8Array): Map<string, Uint8Array> {
+  const zip = openZip(bytes);
+  return new Map(zip.names.map((name) => [name, zip.read(name) as Uint8Array]));
 }

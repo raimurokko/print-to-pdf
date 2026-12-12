@@ -74,6 +74,9 @@ function reason(error: unknown, timedOut: string): string {
   return String(error);
 }
 
+/** Largest accepted gap between retrieval time and time-stamp time. */
+const MAX_STAMP_GAP_MS = 10 * 60_000;
+
 /** Name and version of the event format written with --json. */
 export const EVENT_SCHEMA = 'print-to-pdf/event';
 export const EVENT_SCHEMA_VERSION = 1;
@@ -199,6 +202,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (r.timestamp.status === 'invalid') io.err(m.folderDetail('stamp', r.timestamp.problem ?? ''));
         for (const p of r.pdfa) if (p.result === 'fail') io.err(m.folderDetail('pdfa', `${p.path} (${p.target})`));
       }
+      for (const p of r.pdfa) {
+        if (p.result === 'error') io.err(m.folderDetail('pdfa-error', `${p.path} (${p.target})`));
+      }
       for (const name of r.unlisted) io.err(m.folderDetail('unlisted', name));
       emit('validated', {
         id: r.id,
@@ -263,7 +269,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     io.out(m.filtersOff);
   }
 
-  let validator: Validator = { kind: 'none', label: '', check: () => Promise.resolve(false) };
+  let validator: Validator = { kind: 'none', label: '', check: () => Promise.resolve('error' as const) };
   if (options.pdfaCheck === 'off') {
     io.out(m.checkOff);
   } else {
@@ -362,7 +368,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (result.exchanges.length > 0) {
             extras.push({
               role: 'wacz',
-              data: buildWacz(result.exchanges, { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }),
+              // The browser stamps answers with its own wall clock; apply the
+              // same correction as for the retrieval time.
+              data: buildWacz(result.exchanges.map((x) => ({ ...x, date: new Date(x.date.getTime() - clockOffsetMs) })), { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }),
             });
           }
         }
@@ -420,7 +428,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           notes: capture.notes.map((n) => n.kind),
           ...(filters === undefined ? {} : { blockedRequests: result.blockedRequests }),
         });
-        if (main.status.validated) {
+        if (main.aborted === true) io.err(m.checkAborted);
+        else if (main.status.validated) {
           io.out(main.status.result === 'pass' ? m.checkResult(main.status.target, copyStatus) : m.checkFailed);
         }
         if (extras.length > 0) io.out(m.extrasSaved(extras.map((e) => e.role), extras.reduce((sum, e) => sum + e.data.length, 0)));
@@ -428,6 +437,11 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (result.exchanges !== undefined && result.exchanges.length === 0) io.err(m.waczEmpty);
         if ((result.skippedAnswers ?? 0) > 0) io.err(m.waczSkipped(result.skippedAnswers ?? 0));
         if (extractor !== undefined) io.out(article === undefined ? m.articleMissing(capture.page?.note ?? '') : m.articleSaved(countIds(capture)));
+        // Cross-check: the authority's time must lie close to the stated
+        // retrieval time; a large gap points to a wrong clock somewhere.
+        if (bundle.timestampedAt !== undefined && Math.abs(bundle.timestampedAt.getTime() - capture.retrievedAt.getTime()) > MAX_STAMP_GAP_MS) {
+          io.err(m.stampGap(Math.round(Math.abs(bundle.timestampedAt.getTime() - capture.retrievedAt.getTime()) / 60_000)));
+        }
         if (bundle.timestampedAt !== undefined) {
           io.out(m.stampOk(stampAuthority, formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt))));
         } else if (stampProblem !== undefined) {
@@ -435,7 +449,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
         if (filters !== undefined) io.out(m.blockedCount(result.blockedRequests));
       } catch (error) {
-        const why = reason(error, timedOut);
+        const why = error instanceof Error && error.name === 'PageChangedError' ? m.pageChanged : reason(error, timedOut);
         failures.push({ url, reason: why });
         io.out(m.failed(why));
         emit('failed', { url, reason: why });

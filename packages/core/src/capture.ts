@@ -95,6 +95,14 @@ export type CaptureNote =
   | { readonly kind: 'mhtml-failed' | 'screenshot-failed'; readonly detail: string }
   | { readonly kind: 'screenshot-cut'; readonly heightPx: number };
 
+/** The page changed its address while it was being saved. */
+export class PageChangedError extends Error {
+  override readonly name = 'PageChangedError';
+  constructor(before: string, after: string) {
+    super(`The page changed its address while it was being saved (${before} → ${after})`);
+  }
+}
+
 /**
  * What: Reads title and address of the current page from the browser's
  *   navigation history.
@@ -194,6 +202,11 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   const data = (printed as { data?: unknown } | undefined)?.data;
   if (typeof data !== 'string' || data === '') throw new Error('The browser returned no PDF');
 
+  // The page must still be the one whose address and title were read at the
+  // start; a page that navigates away (or rewrites its address) during the
+  // capture would otherwise be saved under the wrong address.
+  const after = await readPageInfo(send);
+  if (after.url !== info.url) throw new PageChangedError(info.url, after.url);
   const docInfo = buildPdfDocumentInfo({ url: info.url, title: info.title, retrievedAt, offsetMinutes });
   const rawPdf = base64ToBytes(data);
   const pdf = await toPdfA(rawPdf, docInfo, { part: 2, level: DEFAULT_LEVEL });

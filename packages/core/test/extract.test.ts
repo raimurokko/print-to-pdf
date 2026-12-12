@@ -21,7 +21,7 @@ describe('normaliseDate', () => {
   });
 
   it('refuses anything else', () => {
-    for (const bad of ['11.12.2026', 'yesterday', '2026-13-45', '', 42, null, '2026-12-11T15:11:47+01:00<script>']) {
+    for (const bad of ['11.12.2026', 'yesterday', '2026-13-45', '2024-02-31', '2024-01-01T99:99', '2024-01-01T10:00+25:00', '', 42, null, '2026-12-11T15:11:47+01:00<script>']) {
       assert.equal(normaliseDate(bad), undefined);
     }
   });
@@ -78,6 +78,8 @@ describe('articleMarkdown', () => {
     assert.match(md, /^contentTrust: "untrusted-external"$/mu);
     assert.match(md, /^tlp: "TLP:AMBER"$/mu);
     assert.match(md, /^# Titel "mit" --- evil: yes$/mu);
+    const html = articleMarkdown({ title: '<img src=x onerror=alert(1)>\u202e', url: PAGE, finalUrl: PAGE, retrievedAt: 'x', tlp: 'TLP:CLEAR', facts: {} }, '');
+    assert.match(html, /^# \\<img src=x onerror=alert\(1\)>$/mu);
     assert.ok(md.endsWith('Text **fett**\n'));
   });
 

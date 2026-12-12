@@ -139,6 +139,10 @@ describe('syncClock', () => {
     const second: Measurers = { nts: (h) => (calls++, h === 'ptbtime2.ptb.de' ? ok(1)() : fail()), ntp: fail };
     assert.equal((await syncClock('de', { measurers: second })).clock.server, 'ptbtime2.ptb.de');
     assert.equal(calls, 2);
+    const forged = await syncClock('se', { measurers: { nts: fail, ntp: ok(365 * 24 * 3600 * 1000) } });
+    assert.equal(forged.clock.method, 'system');
+    assert.equal(forged.offsetMs, 0);
+    assert.match(forged.clock.note ?? '', /refused/u);
     const ntp = await syncClock('se', { measurers: { nts: fail, ntp: ok(-3) } });
     assert.equal(ntp.clock.method, 'ntp');
     assert.match(ntp.clock.note ?? '', /NTS failed/u);

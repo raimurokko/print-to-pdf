@@ -49,7 +49,6 @@ interface Open {
   requestBody?: Uint8Array;
   date: Date;
   response?: { status: number; statusText: string; headers: Array<[string, string]>; mime: string };
-  rawHeaders?: Array<[string, string]>;
 }
 
 /**
@@ -66,6 +65,24 @@ export function headerPairs(headers: unknown): Array<[string, string]> {
     if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u.test(name) || typeof value !== 'string') continue;
     for (const line of value.split('\n')) out.push([name, line.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim()]);
   }
+  return out;
+}
+
+/**
+ * What: Marks a text body as UTF-8 in its headers.
+ * Why: For text, the browser hands over the decoded characters, not the
+ *   original bytes; they are stored as UTF-8. The charset must say so, or a
+ *   replay would decode the bytes wrongly. A note header records that the
+ *   body is not byte-identical with what the server sent.
+ * Security/quality: Only the charset parameter changes; other headers stay.
+ */
+export function utf8Headers(headers: ReadonlyArray<readonly [string, string]>): Array<[string, string]> {
+  const out = headers.map(([name, value]): [string, string] => {
+    if (name.toLowerCase() !== 'content-type') return [name, value];
+    const base = value.split(';').filter((part) => !/^\s*charset=/iu.test(part)).join(';').trim();
+    return [name, `${base}; charset=utf-8`];
+  });
+  out.push(['X-Archive-Body-Note', 'text body decoded by the browser and stored as UTF-8']);
   return out;
 }
 
@@ -98,7 +115,9 @@ export class NetworkRecorder {
     const recorder = new NetworkRecorder(session);
     session.on('Network.requestWillBeSent', (p) => recorder.onRequest(p));
     session.on('Network.responseReceived', (p) => recorder.onResponse(p));
-    session.on('Network.responseReceivedExtraInfo', (p) => recorder.onExtraInfo(p));
+    // "responseReceivedExtraInfo" (raw headers with Set-Cookie) is not used:
+    // it can arrive before or after the answer it belongs to and shares its
+    // id with redirect hops, so its headers could end up on the wrong record.
     session.on('Network.loadingFinished', (p) => recorder.onFinished(p));
     session.on('Network.loadingFailed', (p) => recorder.open.delete(String(p?.requestId)));
     await session.send('Network.enable', { maxTotalBufferSize: MAX_TOTAL, maxResourceBufferSize: MAX_BODY });
@@ -119,7 +138,7 @@ export class NetworkRecorder {
         ...previous,
         status: Number(r.status) || 0,
         statusText: String(r.statusText ?? ''),
-        responseHeaders: previous.rawHeaders ?? headerPairs(r.headers),
+        responseHeaders: headerPairs(r.headers),
         body: new Uint8Array(0),
         mime: String(r.mimeType ?? ''),
       });
@@ -147,12 +166,6 @@ export class NetworkRecorder {
     entry.response = { status: Number(r.status) || 0, statusText: String(r.statusText ?? ''), headers: headerPairs(r.headers), mime: String(r.mimeType ?? '') };
   }
 
-  /** Keeps the raw headers (with Set-Cookie) where the browser offers them. */
-  private onExtraInfo(p: any): void {
-    const entry = this.open.get(String(p?.requestId));
-    if (entry !== undefined) entry.rawHeaders = headerPairs(p?.headers);
-  }
-
   /**
    * What: Reads the body of a finished answer.
    * Why: Bodies are only available after loading finished.
@@ -172,7 +185,8 @@ export class NetworkRecorder {
             this.skipped += 1;
             return;
           }
-          const body = a.base64Encoded === true ? new Uint8Array(Buffer.from(a.body, 'base64')) : new TextEncoder().encode(a.body);
+          const asText = a.base64Encoded !== true;
+          const body = asText ? new TextEncoder().encode(a.body) : new Uint8Array(Buffer.from(a.body, 'base64'));
           if (body.length > MAX_BODY || this.total + body.length > MAX_TOTAL) {
             this.skipped += 1;
             return;
@@ -185,7 +199,7 @@ export class NetworkRecorder {
             ...(entry.requestBody === undefined ? {} : { requestBody: entry.requestBody }),
             status: response.status,
             statusText: response.statusText,
-            responseHeaders: entry.rawHeaders ?? response.headers,
+            responseHeaders: asText ? utf8Headers(response.headers) : response.headers,
             body,
             mime: response.mime,
             date: entry.date,

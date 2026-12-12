@@ -15,11 +15,12 @@ import {
   buildPdfDocumentInfo, evidenceForCapture, sha256Hex, type Capture, type EvidenceFile, type EvidenceRecord, type Manifest,
 } from '@print-to-pdf/core';
 import { parseLinkList } from '../src/link-list.ts';
+import { checkSchema } from '../../core/test/schema-check.ts';
 import { homedir } from 'node:os';
 import { OptionError, readOptions, resolveOutDir } from '../src/options.ts';
 import { EXIT, run } from '../src/run.ts';
 import { buildPdfA3, settlePdfA2 } from '../src/pdfa.ts';
-import { containerArgs, reportIsCompliant, VERAPDF_IMAGE, type Validator } from '../src/validate.ts';
+import { containerArgs, reportVerdict, VERAPDF_IMAGE, type Validator } from '../src/validate.ts';
 import { rebuildIndex, saveBundle, type BundleContent } from '../src/writer.ts';
 
 describe('parseLinkList', () => {
@@ -161,7 +162,10 @@ describe('saveBundle and rebuildIndex', () => {
     const rebuiltLines = (await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n');
     assert.equal(rebuiltLines.length, 2);
     const stampedLine = rebuiltLines.find((line) => (JSON.parse(line) as { id: string }).id === second.id) ?? '';
-    assert.equal(new Date(stampedAt(stampedLine)!).toISOString(), '2026-12-12T20:22:34.000Z');
+    // The test time-stamp belongs to other bytes, not to this manifest: the
+    // rebuilt index must not take its time over.
+    assert.ok(stampedLine !== '');
+    assert.equal(stampedAt(stampedLine), undefined);
     assert.ok(!(await readdir(folder)).some((n) => n.endsWith('.tmp')));
   });
 });
@@ -211,6 +215,8 @@ describe('run without browser', () => {
     assert.equal(await run(['--json', 'index', dir], {}, index.io), EXIT.ok);
     assert.deepEqual(JSON.parse(index.out[0] ?? '{}'), { schema: 'print-to-pdf/event', schemaVersion: 1, event: 'index', folder: dir, entries: 0, incomplete: [] });
     assert.ok(index.err.length > 0);
+    const eventSchema = JSON.parse(await readFile(new URL('../../../schema/event-v1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+    for (const line of [...bad.out, ...none.out, ...index.out]) assert.deepEqual(checkSchema(JSON.parse(line), eventSchema), []);
     await rm(dir, { recursive: true, force: true });
   });
 });
@@ -231,11 +237,12 @@ describe('PDF/A check', () => {
   });
   it('reads veraPDF reports strictly', () => {
     const job = (compliant: unknown) => JSON.stringify({ report: { jobs: [{ validationResult: [{ compliant }] }] } });
-    assert.equal(reportIsCompliant(job(true)), true);
-    assert.equal(reportIsCompliant(job(false)), false);
-    assert.equal(reportIsCompliant(job('true')), false);
-    assert.equal(reportIsCompliant('{"report":{"jobs":[]}}'), false);
-    assert.equal(reportIsCompliant('nicht json'), false);
+    assert.equal(reportVerdict(job(true)), 'pass');
+    assert.equal(reportVerdict(job(false)), 'fail');
+    assert.equal(reportVerdict(job('true')), 'error');
+    assert.equal(reportVerdict('{"report":{"jobs":[]}}'), 'error');
+    assert.equal(reportVerdict('nicht json'), 'error');
+    assert.equal(reportVerdict(JSON.stringify({ report: { jobs: [{ taskException: { exceptionMessage: 'Java heap space' } }] } })), 'error');
   });
   it('falls back from level A to U and records the validator', async () => {
     const raw = new TextEncoder().encode(MINI_PDF);
@@ -247,7 +254,7 @@ describe('PDF/A check', () => {
       label: 'veraPDF test',
       check: (_pdf, flavour) => {
         seen.push(flavour);
-        return Promise.resolve(flavour !== '2a' && flavour !== '3a');
+        return Promise.resolve(flavour !== '2a' && flavour !== '3a' ? 'pass' : 'fail');
       },
     };
     const main = await settlePdfA2(c, validator);
@@ -259,8 +266,11 @@ describe('PDF/A check', () => {
     assert.match(copyText, /\/AFRelationship \/Data/u);
     assert.match(copyText, /\(a\.md\)/u);
     assert.deepEqual(seen, ['2a', '2u', '3u']);
-    const none = await settlePdfA2(c, { kind: 'none', label: '', check: () => Promise.resolve(false) });
+    const none = await settlePdfA2(c, { kind: 'none', label: '', check: () => Promise.resolve('error') });
     assert.deepEqual(none.status, { target: '2u', validated: false });
+    const crashed = await settlePdfA2(c, { kind: 'docker', label: 'x', check: () => Promise.resolve('error') });
+    assert.deepEqual(crashed.status, { target: '2u', validated: false });
+    assert.equal(crashed.aborted, true);
   });
 });
 

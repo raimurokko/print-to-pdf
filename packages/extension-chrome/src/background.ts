@@ -11,7 +11,7 @@
  */
 import {
   articleFileFor, buildManifest, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
-  MANIFEST_NAME, mediaTypeOf, pdfa3Copy, sha256Hex, type BundleFile, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
+  MANIFEST_NAME, mediaTypeOf, pdfa3Copy, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
 import { downloadPath, FULL_CAPTURE_KEY, loadFullCapture, loadSubfolder, loadTlp, TLP_KEY } from './settings.ts';
@@ -44,18 +44,54 @@ async function showStatus(tabId: number, badge: string, colour: string, title: s
  * Security/quality: Files are built here as data URLs, never fetched from
  *   the page. "uniquify" makes Chrome add " (1)" instead of overwriting.
  */
-async function download(folderPath: string, name: string, role: FileRole, bytes: Uint8Array, pdfa?: PdfAStatus): Promise<BundleFile> {
-  const id = await chrome.downloads.download({
+async function downloadAny(folderPath: string, name: string, role: FileRole, bytes: Uint8Array, pdfa?: PdfAStatus): Promise<{ file: BundleFile; downloadId: number }> {
+  const downloadId = await chrome.downloads.download({
     url: dataUrl(mediaTypeOf(role), bytes),
     filename: `${folderPath}/${name}`,
     conflictAction: 'uniquify',
     saveAs: false,
   });
-  const path = baseName(await waitForDownload(id));
+  const path = baseName(await waitForDownload(downloadId));
   return {
-    path, sha256: await sha256Hex(bytes), sizeBytes: bytes.byteLength, mediaType: mediaTypeOf(role), role,
-    ...(pdfa === undefined ? {} : { pdfa }),
+    downloadId,
+    file: {
+      path, sha256: await sha256Hex(bytes), sizeBytes: bytes.byteLength, mediaType: mediaTypeOf(role), role,
+      ...(pdfa === undefined ? {} : { pdfa }),
+    },
   };
+}
+
+/**
+ * What: Downloads one more file into a folder this capture already owns.
+ * Why: Inside its own folder every file must get exactly its name; a
+ *   renamed file would mean another capture is writing into the same
+ *   folder.
+ * Security/quality: Fails instead of mixing two captures.
+ */
+async function download(folderPath: string, name: string, role: FileRole, bytes: Uint8Array, pdfa?: PdfAStatus): Promise<BundleFile> {
+  const { file } = await downloadAny(folderPath, name, role, bytes, pdfa);
+  if (file.path !== name) throw new Error(chrome.i18n.getMessage('errorFolderTaken'));
+  return file;
+}
+
+/**
+ * What: Claims a fresh capture folder by saving the PDF into it.
+ * Why: The extension cannot create or test folders. If Chrome has to rename
+ *   the PDF, the folder is already used (same page saved twice in one
+ *   second); that file is removed again and the next name " (1)" is tried.
+ * Security/quality: Never writes a second capture into an existing folder.
+ */
+async function claimFolder(capture: Capture, subfolder: string, pdfa: PdfAStatus): Promise<{ id: string; folderPath: string; pdf: BundleFile }> {
+  const name = bundleFileName(capture.baseName, 'evidence-pdf');
+  for (let counter = 0; counter < 10; counter += 1) {
+    const id = bundleFolderName(capture.baseName, capture.retrievedAt, capture.offsetMinutes, counter);
+    const folderPath = downloadPath(subfolder, id);
+    const { file, downloadId } = await downloadAny(folderPath, name, 'evidence-pdf', capture.pdf, pdfa);
+    if (file.path === name) return { id, folderPath, pdf: file };
+    await chrome.downloads.removeFile(downloadId).catch(() => undefined);
+    await chrome.downloads.erase({ id: downloadId }).catch(() => undefined);
+  }
+  throw new Error(chrome.i18n.getMessage('errorFolderTaken'));
 }
 
 /**
@@ -88,15 +124,15 @@ export async function captureTab(tabId: number): Promise<string> {
     capture = await capturePage(send, { locale, tlp: await loadTlp(), extractor: __PTP_EXTRACTOR__, mhtml: full, screenshot: full });
   } catch (error) {
     if (error instanceof TypeError) throw new Error(chrome.i18n.getMessage('errorNotWeb'));
+    if (error instanceof Error && error.name === 'PageChangedError') throw new Error(chrome.i18n.getMessage('errorPageChanged'));
     throw error;
   } finally {
     await chrome.debugger.detach(target).catch(() => undefined);
   }
 
-  const id = bundleFolderName(capture.baseName, capture.retrievedAt, capture.offsetMinutes);
-  const folderPath = downloadPath(await loadSubfolder(), id);
+
   const pdfa: PdfAStatus = { target: capture.pdfaLevel === 'A' ? '2a' : capture.pdfaLevel === 'B' ? '2b' : '2u', validated: false };
-  const pdf = await download(folderPath, bundleFileName(capture.baseName, 'evidence-pdf'), 'evidence-pdf', capture.pdf, pdfa);
+  const { id, folderPath, pdf } = await claimFolder(capture, await loadSubfolder(), pdfa);
   const recordFiles: EvidenceFile[] = [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa }];
   const articleBytes = articleFileFor(capture);
   const extra: BundleFile[] = [];
