@@ -1,7 +1,7 @@
 /**
  * What: Service worker of the Chrome extension. A click on the toolbar button
- *   saves the open tab as an evidence PDF plus JSON record in the downloads
- *   folder.
+ *   saves the open tab as a capture folder (PDF, JSON record, manifest) in
+ *   the downloads folder.
  * Why: In the user's own browser, pages show the content the user is signed
  *   in to and has already dismissed cookie banners for; a headless browser
  *   cannot do that.
@@ -10,7 +10,8 @@
  *   removes Chrome's yellow "debugging" bar. No data leaves the computer.
  */
 import {
-  capturePage, evidenceForCapture, evidenceToJson, localeFromTag, sidecarFilename, type CdpSend,
+  buildManifest, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
+  MANIFEST_NAME, mediaTypeOf, sha256Hex, type BundleFile, type CdpSend, type FileRole,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
 import { downloadPath, loadSubfolder } from './settings.ts';
@@ -33,13 +34,33 @@ async function showStatus(tabId: number, badge: string, colour: string, title: s
 }
 
 /**
- * What: Saves one tab: attach, capture, detach, download PDF, then download
- *   the JSON record naming the PDF's final file name.
- * Why: Order matters: the record can only name the PDF once Chrome has
- *   settled its name.
+ * What: Hands one file of the capture folder to the download manager and
+ *   describes the file that was really written.
+ * Why: Chrome settles the final name only while downloading; the record and
+ *   the manifest must name the real file.
+ * Security/quality: Files are built here as data URLs, never fetched from
+ *   the page. "uniquify" makes Chrome add " (1)" instead of overwriting.
+ */
+async function download(folderPath: string, name: string, role: FileRole, bytes: Uint8Array): Promise<BundleFile> {
+  const id = await chrome.downloads.download({
+    url: dataUrl(mediaTypeOf(role), bytes),
+    filename: `${folderPath}/${name}`,
+    conflictAction: 'uniquify',
+    saveAs: false,
+  });
+  const path = baseName(await waitForDownload(id));
+  return { path, sha256: await sha256Hex(bytes), sizeBytes: bytes.byteLength, mediaType: mediaTypeOf(role), role };
+}
+
+/**
+ * What: Saves one tab: attach, capture, detach, then download PDF, JSON
+ *   record and manifest into a new capture folder.
+ * Why: Order matters: the record names the PDF's final file name, the
+ *   manifest lists both with their checksums.
  * Security/quality: Files go to the chosen subfolder inside Downloads,
- *   which is cleaned again before use. Detaches in a finally block. Pages that are not http or
- *   https are refused by the shared capture code before anything is printed.
+ *   which is cleaned again before use. Detaches in a finally block. Pages
+ *   that are not http or https are refused by the shared capture code before
+ *   anything is printed.
  */
 export async function captureTab(tabId: number): Promise<string> {
   const locale = localeFromTag(chrome.i18n.getUILanguage());
@@ -60,23 +81,22 @@ export async function captureTab(tabId: number): Promise<string> {
     await chrome.debugger.detach(target).catch(() => undefined);
   }
 
-  const subfolder = await loadSubfolder();
-  const pdfId = await chrome.downloads.download({
-    url: dataUrl('application/pdf', capture.pdf),
-    filename: downloadPath(subfolder, capture.suggestedName),
-    conflictAction: 'uniquify',
-    saveAs: false,
+  const id = bundleFolderName(capture.baseName, capture.retrievedAt, capture.offsetMinutes);
+  const folderPath = downloadPath(await loadSubfolder(), id);
+  const pdf = await download(folderPath, bundleFileName(capture.baseName, 'evidence-pdf'), 'evidence-pdf', capture.pdf);
+  const record = evidenceForCapture(capture, {
+    id,
+    files: [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes }],
+    source: 'extension',
+    adBlocking: { mode: 'browser' },
   });
-  const pdfName = baseName(await waitForDownload(pdfId));
-  const json = new TextEncoder().encode(evidenceToJson(evidenceForCapture(capture, pdfName, 'extension', { mode: 'browser' })));
-  const jsonId = await chrome.downloads.download({
-    url: dataUrl('application/json', json),
-    filename: downloadPath(subfolder, sidecarFilename(pdfName)),
-    conflictAction: 'uniquify',
-    saveAs: false,
+  const jsonBytes = new TextEncoder().encode(evidenceToJson(record));
+  const json = await download(folderPath, bundleFileName(capture.baseName, 'evidence-json'), 'evidence-json', jsonBytes);
+  const manifest = buildManifest({
+    id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, json],
   });
-  await waitForDownload(jsonId);
-  return pdfName;
+  await download(folderPath, MANIFEST_NAME, 'evidence-json', new TextEncoder().encode(manifestToJson(manifest)));
+  return `${id}/${pdf.path}`;
 }
 
 /**

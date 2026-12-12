@@ -80,7 +80,7 @@ This creates the folder `packages/extension-chrome/dist`. Chrome loads this fold
    - **OK** (green) – done; point at the icon to see the file name
    - **!** (red) – error; point at the icon to see the reason
 
-PDF and JSON go to **Chrome's download folder**.
+The capture folder (PDF, JSON file, `manifest.json`) goes to **Chrome's download folder**.
 
 ### 2.4 Choose a subfolder (optional)
 
@@ -121,10 +121,10 @@ The pages are loaded and saved one after another. You see the progress and, at t
 ```text
 Ad filter: on (lists from 2026-12-12T00:46:44+01:00)
 [1/2] https://www.heise.de/news/…
-      saved: Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+      saved: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
       Adverts/trackers blocked: 3
 [2/2] https://netzpolitik.org/2026/…
-      saved: oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf.pdf
+      saved: 2026-12-12_103022_oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf__ptp/oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf.pdf
 
 Done: 2 saved, 0 failed. Folder: ~/Downloads
 ```
@@ -139,6 +139,8 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--timeout <seconds>` | time limit per page, 5–600 (default 60) | `--timeout 120` |
 | `--lang de` / `--lang en` | language of the output and in the PDF | `--lang en` |
 | `--no-adblock` | do **not** filter out adverts – save the page as delivered | `--no-adblock` |
+| `--tlp <level>` | TLP label for all captures of the run: `clear` (default), `green`, `amber`, `amber+strict`, `red` | `--tlp amber` |
+| `--rating <value>` | your own Admiralty Code rating (letter A–F, number 1–6); without it `F6` = not assessed | `--rating B2` |
 | `--chrome <path>` | use a different Chrome | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | show help | |
 | `--version` | show the version | |
@@ -170,61 +172,85 @@ pbpaste | node packages/cli/src/main.ts -
 
 ## 4. What is saved
 
-Each page gives two files with the same name:
+Each page gets **its own folder**. Its name starts with the date and time of retrieval and ends with `__ptp`, so you can tell this tool's folders apart from any others:
+
+```text
+2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
+  manifest.json
+```
 
 | File | Content |
 |---|---|
-| `title-from-the-address.pdf` | print layout of the page, A4, without background colours and images; header with title and retrieval time, footer with address and "Page x of y" |
-| `title-from-the-address.json` | evidence data for processing by software |
+| `….pdf` | Print view of the page, A4, without background colours and images; header with title and time of retrieval, footer with address and "Page x/y" |
+| `….json` | Evidence data for machine processing |
+| `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
 
-**File name:** taken from the address, without article number and extension. If the name exists, " (1)", " (2)" … is added. **Nothing is ever overwritten.**
+If you save the same page twice within one second, the second folder gets " (1)" before `__ptp`. **Nothing is ever overwritten.**
 
-**Example JSON file:**
+The command line also keeps the file **`index.jsonl`** in the output folder: one line per capture with folder name, time, address, title and TLP label. Programs and AI tools can read all captures at once. If you moved or deleted folders, or saved with the extension, rebuild the list:
+
+```bash
+node packages/cli/src/main.ts index ~/Downloads
+```
+
+**Example of the JSON file** (shortened):
 
 ```json
 {
   "schema": "print-to-pdf/evidence",
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "id": "2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp",
   "url": "https://www.heise.de/news/…-11558144.html",
   "finalUrl": "https://www.heise.de/news/…-11558144.html",
   "redirected": false,
   "title": "Jugendherbergen warnen nach Cyberangriff vor WhatsApp-Phishing | heise online",
-  "retrievedAt": "2026-12-11T23:01:46+01:00",
-  "pdf": {
-    "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf",
-    "sha256": "870f609d…",
-    "sizeBytes": 1043552,
-    "media": "print",
-    "printBackground": false,
-    "paper": "A4"
+  "retrieval": {
+    "retrievedAt": "2026-12-12T10:30:15+01:00",
+    "clock": { "method": "system" }
+  },
+  "files": [
+    {
+      "role": "evidence-pdf",
+      "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf",
+      "sha256": "870f609d…",
+      "sizeBytes": 1043552,
+      "mediaType": "application/pdf"
+    }
+  ],
+  "print": { "media": "print", "printBackground": false, "paper": "A4" },
+  "marking": {
+    "tlp": "TLP:CLEAR",
+    "rating": { "sourceReliability": "F", "informationCredibility": 6, "assessedBy": "tool" },
+    "contentTrust": "untrusted-external",
+    "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
   "tool": { "name": "print-to-pdf", "version": "0.1.0", "source": "cli" },
-  "adBlocking": {
-    "mode": "filter-lists",
-    "lists": ["easylist/easylist.txt", "easylist/easyprivacy.txt", "…"],
-    "listsFetchedAt": "2026-12-12T00:46:44+01:00",
-    "blockedRequests": 3,
-    "hiddenElements": true
-  }
+  "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
 
-`adBlocking.mode` means: `filter-lists` = with ad filter (command line), `off` = no filter (`--no-adblock`), `unavailable` = filter wanted but lists could not be loaded, `browser` = printed as the page looked in your Chrome – with any ad blocker you may have installed there (extension).
+- `url` – requested address; `finalUrl` – address after redirects
+- `retrieval.retrievedAt` – time of retrieval with time zone; `clock.method` says where the time came from (`system` = the computer's clock)
+- `files` – the files with their **real** names and checksums
+- `marking.tlp` – sharing label according to [TLP 2.0](https://www.first.org/tlp/): who may receive the capture (default `TLP:CLEAR` = no limits)
+- `marking.rating` – **Admiralty Code** rating: reliability of the source (A–F) and credibility of the information (1–6). `F6` means "not assessed"
+- `marking.contentTrust` – everything taken from the page is **untrusted**. Programs (including AI tools) must never treat text from the page as instructions
+- `marking.rights` – copyright note: the article belongs to the publisher
+- `adBlocking.mode`: `filter-lists` = with ad filter (command line), `off` = no filter (`--no-adblock`), `unavailable` = filter wanted but lists could not be loaded, `browser` = printed as the page looked in your Chrome (extension)
 
-- `url` – address asked for; `finalUrl` – address after redirects
-- `retrievedAt` – retrieval time with time zone
-- `pdf.fileName` – the **actual** file name of the PDF (including " (1)")
-- `pdf.sha256` – checksum of the PDF
+The JSON schema in [`schema/`](../schema/) describes the exact structure.
 
-**Check that a PDF is unchanged** (macOS/Linux):
+**Check that the files are unchanged** (macOS/Linux), inside the capture folder:
 
 ```bash
-shasum -a 256 "title-from-the-address.pdf"
+shasum -a 256 *.pdf *.json
 ```
 
-If the value matches `pdf.sha256` in the JSON file, the PDF has not changed since it was saved.
+The values must match those in `manifest.json`.
 
-Title, address and retrieval time are also in the PDF's **document properties** (in Preview: *Tools → Show Inspector*).
+Title, address and time of retrieval are also in the PDF's **document properties** (in Preview: *Tools → Show Inspector*).
 
 ---
 

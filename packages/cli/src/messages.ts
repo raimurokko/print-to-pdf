@@ -29,14 +29,20 @@ export interface CliMessages {
   readonly filtersUnavailable: (reason: string) => string;
   readonly filtersOff: string;
   readonly blockedCount: (count: number) => string;
+  readonly badTlp: string;
+  readonly badRating: string;
+  readonly indexRebuilt: (entries: number, folder: string) => string;
+  readonly incompleteFolder: (name: string) => string;
 }
 
 const de: CliMessages = {
   usage: [
     'Aufruf: print-to-pdf [Optionen] <linkliste.txt>',
     '        print-to-pdf [Optionen] -        (Liste von der Standardeingabe)',
+    '        print-to-pdf index [Ordner]      (index.jsonl neu aufbauen)',
     '',
-    'Speichert jede Adresse der Liste als Beleg-PDF mit JSON-Datei.',
+    'Speichert jede Adresse der Liste in einem eigenen Beleg-Ordner',
+    '(Datum_Uhrzeit_Name__ptp) mit PDF, JSON-Datei und manifest.json.',
     'Eine Adresse pro Zeile. Leere Zeilen und Zeilen mit # werden übersprungen.',
     '',
     'Optionen:',
@@ -45,6 +51,10 @@ const de: CliMessages = {
     '  --out, -o <Ordner>    Zielordner (Standard: ~/Downloads;',
     '                        auch über die Variable PRINT_TO_PDF_OUT)',
     '  --no-adblock          Werbung nicht herausfiltern (Seite wie geliefert)',
+    '  --tlp <Stufe>         TLP-Kennzeichen: clear, green, amber, amber+strict, red',
+    '                        (Standard: clear)',
+    '  --rating <Wert>       eigene Bewertung nach Admiralty Code, z. B. B2',
+    '                        (Standard: F6 = nicht bewertet)',
     '  --chrome <Pfad>       Pfad zu Chrome (Standard: installiertes Google Chrome)',
     '  --help                Diese Hilfe',
     '  --version             Version anzeigen',
@@ -72,14 +82,20 @@ const de: CliMessages = {
   filtersUnavailable: (reason) => `Werbefilter: nicht verfügbar (${reason}). Es wird ohne Filter gespeichert.`,
   filtersOff: 'Werbefilter: aus',
   blockedCount: (n) => `      Werbung/Tracker blockiert: ${n}`,
+  badTlp: 'Unbekanntes TLP-Kennzeichen. Erlaubt: clear, green, amber, amber+strict, red.',
+  badRating: 'Unbekannte Bewertung. Erlaubt: Buchstabe A–F und Zahl 1–6, z. B. B2.',
+  indexRebuilt: (n, folder) => `index.jsonl neu aufgebaut: ${n} Belege in ${folder}`,
+  incompleteFolder: (name) => `Unvollständig (keine manifest.json oder JSON-Datei): ${name}`,
 };
 
 const en: CliMessages = {
   usage: [
     'Usage: print-to-pdf [options] <link-list.txt>',
     '       print-to-pdf [options] -          (read the list from standard input)',
+    '       print-to-pdf index [folder]       (rebuild index.jsonl)',
     '',
-    'Saves every address in the list as an evidence PDF with a JSON file.',
+    'Saves every address in the list in its own evidence folder',
+    '(date_time_name__ptp) with PDF, JSON file and manifest.json.',
     'One address per line. Empty lines and lines starting with # are skipped.',
     '',
     'Options:',
@@ -88,6 +104,10 @@ const en: CliMessages = {
     '  --out, -o <folder>    Output folder (default: ~/Downloads;',
     '                        also set by the variable PRINT_TO_PDF_OUT)',
     '  --no-adblock          Do not filter out adverts (page as delivered)',
+    '  --tlp <level>         TLP label: clear, green, amber, amber+strict, red',
+    '                        (default: clear)',
+    '  --rating <value>      your own Admiralty Code rating, e.g. B2',
+    '                        (default: F6 = not assessed)',
     '  --chrome <path>       Path to Chrome (default: installed Google Chrome)',
     '  --help                Show this help',
     '  --version             Show the version',
@@ -115,6 +135,10 @@ const en: CliMessages = {
   filtersUnavailable: (reason) => `Ad filter: not available (${reason}). Saving without filter.`,
   filtersOff: 'Ad filter: off',
   blockedCount: (n) => `      Adverts/trackers blocked: ${n}`,
+  badTlp: 'Unknown TLP label. Allowed: clear, green, amber, amber+strict, red.',
+  badRating: 'Unknown rating. Allowed: a letter A–F and a number 1–6, e.g. B2.',
+  indexRebuilt: (n, folder) => `index.jsonl rebuilt: ${n} captures in ${folder}`,
+  incompleteFolder: (name) => `Incomplete (no manifest.json or JSON file): ${name}`,
 };
 
 /**

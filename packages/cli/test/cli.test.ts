@@ -1,22 +1,24 @@
 /**
- * What: Tests for link-list parsing, option reading, collision-safe writing
- *   and the run's usage errors (without starting a browser).
+ * What: Tests for link-list parsing, option reading, capture folders, the
+ *   index and the run's usage errors (without starting a browser).
  * Why: These parts decide what is saved where; they must be correct without
  *   a network.
  * Security/quality: Writing is tested in a temporary folder, never in the
  *   real Downloads folder.
  */
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { buildEvidenceRecord } from '@print-to-pdf/core';
+import {
+  evidenceForCapture, sha256Hex, type Capture, type EvidenceFile, type EvidenceRecord, type Manifest,
+} from '@print-to-pdf/core';
 import { parseLinkList } from '../src/link-list.ts';
 import { homedir } from 'node:os';
-import { readOptions, resolveOutDir } from '../src/options.ts';
+import { OptionError, readOptions, resolveOutDir } from '../src/options.ts';
 import { EXIT, run } from '../src/run.ts';
-import { saveCapture } from '../src/writer.ts';
+import { rebuildIndex, saveBundle } from '../src/writer.ts';
 
 describe('parseLinkList', () => {
   it('reads addresses, skips comments and blank lines, reports bad lines', () => {
@@ -54,6 +56,18 @@ describe('readOptions', () => {
     assert.equal(readOptions(['x'], {}).adblock, true);
     assert.equal(readOptions(['--no-adblock', 'x'], {}).adblock, false);
   });
+  it('reads TLP, rating and the index command', () => {
+    const o = readOptions(['--tlp', 'amber', '--rating', 'b2', 'x'], {});
+    assert.equal(o.tlp, 'TLP:AMBER');
+    assert.equal(o.rating?.sourceReliability, 'B');
+    assert.equal(readOptions(['x'], {}).tlp, 'TLP:CLEAR');
+    assert.equal(readOptions(['x'], {}).command, 'save');
+    const idx = readOptions(['index', '/tmp/belege'], {});
+    assert.equal(idx.command, 'index');
+    assert.equal(idx.input, '/tmp/belege');
+    assert.throws(() => readOptions(['--tlp', 'orange', 'x'], {}), OptionError);
+    assert.throws(() => readOptions(['--rating', 'Z9', 'x'], {}), OptionError);
+  });
   it('rejects bad time limits and unknown options', () => {
     assert.throws(() => readOptions(['--timeout', '2', 'x'], {}), RangeError);
     assert.throws(() => readOptions(['--timeout', 'abc', 'x'], {}), RangeError);
@@ -61,29 +75,56 @@ describe('readOptions', () => {
   });
 });
 
-describe('saveCapture', () => {
+describe('saveBundle and rebuildIndex', () => {
   let folder = '';
   after(async () => {
     if (folder !== '') await rm(folder, { recursive: true, force: true });
   });
-  const record = (name: string) =>
-    buildEvidenceRecord({
-      url: 'https://example.com/a', retrievedAt: new Date(), pdfFileName: name,
-      pdfSha256: 'a'.repeat(64), pdfSizeBytes: 3, source: 'cli',
-    });
+  const capture = (bytes: number[]): Capture => ({
+    pdf: new Uint8Array(bytes),
+    sha256: '',
+    suggestedName: 'a.pdf',
+    baseName: 'a',
+    url: 'https://example.com/a',
+    finalUrl: 'https://example.com/a',
+    title: 'Titel\nzwei',
+    retrievedAt: new Date('2026-12-12T09:30:15Z'),
+    offsetMinutes: 60,
+  });
+  const make = (c: Capture) => (id: string, files: readonly EvidenceFile[]) =>
+    evidenceForCapture(c, { id, files, source: 'cli', tlp: 'TLP:AMBER' });
 
-  it('writes PDF and JSON and never overwrites', async () => {
+  it('writes a folder with PDF, JSON and manifest, never overwrites, keeps the index', async () => {
     folder = await mkdtemp(join(tmpdir(), 'ptp-test-'));
-    const first = await saveCapture(folder, 'a.pdf', new Uint8Array([1, 2, 3]), record);
-    const second = await saveCapture(folder, 'a.pdf', new Uint8Array([4, 5, 6]), record);
-    await writeFile(join(folder, 'b-orphan.json'), '{}');
-    const third = await saveCapture(folder, 'b-orphan.pdf', new Uint8Array([7]), record);
-    assert.deepEqual(first, { pdfName: 'a.pdf', jsonName: 'a.json' });
-    assert.deepEqual(second, { pdfName: 'a (1).pdf', jsonName: 'a (1).json' });
-    assert.equal(third.pdfName, 'b-orphan (1).pdf');
-    assert.deepEqual([...(await readFile(join(folder, 'a.pdf')))], [1, 2, 3]);
-    const json = JSON.parse(await readFile(join(folder, 'a (1).json'), 'utf8')) as { pdf: { fileName: string } };
-    assert.equal(json.pdf.fileName, 'a (1).pdf');
+    const c1 = capture([1, 2, 3]);
+    const c2 = capture([4, 5, 6]);
+    const first = await saveBundle(folder, c1, 'TLP:AMBER', make(c1));
+    const second = await saveBundle(folder, c2, 'TLP:AMBER', make(c2));
+    assert.equal(first.id, '2026-12-12_103015_a__ptp');
+    assert.equal(second.id, '2026-12-12_103015_a (1)__ptp');
+    assert.deepEqual((await readdir(join(folder, first.id))).sort(), ['a.json', 'a.pdf', 'manifest.json']);
+    assert.deepEqual([...(await readFile(join(folder, first.id, 'a.pdf')))], [1, 2, 3]);
+
+    const manifest = JSON.parse(await readFile(join(folder, first.id, 'manifest.json'), 'utf8')) as Manifest;
+    assert.equal(manifest.tlp, 'TLP:AMBER');
+    const jsonBytes = await readFile(join(folder, first.id, 'a.json'));
+    assert.deepEqual(manifest.files.map((f) => f.path), ['a.pdf', 'a.json']);
+    assert.equal(manifest.files[1]?.sha256, await sha256Hex(jsonBytes));
+    const record = JSON.parse(jsonBytes.toString('utf8')) as EvidenceRecord;
+    assert.equal(record.files[0]?.sha256, await sha256Hex(new Uint8Array([1, 2, 3])));
+    assert.equal(record.marking.tlp, 'TLP:AMBER');
+
+    const index = (await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n');
+    assert.equal(index.length, 2);
+    assert.equal((JSON.parse(index[1]!) as { id: string }).id, second.id);
+
+    await mkdir(join(folder, '2026-12-12_110000_kaputt__ptp'));
+    await mkdir(join(folder, 'Fremder Ordner'));
+    await writeFile(join(folder, 'index.jsonl'), '');
+    const rebuilt = await rebuildIndex(folder);
+    assert.equal(rebuilt.entries, 2);
+    assert.deepEqual(rebuilt.incomplete, ['2026-12-12_110000_kaputt__ptp']);
+    assert.equal((await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n').length, 2);
     assert.ok(!(await readdir(folder)).some((n) => n.endsWith('.tmp')));
   });
 });

@@ -10,6 +10,8 @@
  *   value. Records are frozen after creation.
  */
 
+import { mediaTypeOf, validateBundleFile, type FileRole } from './bundle.ts';
+import { buildMarking, type Marking, type Rating, type TlpLabel } from './marking.ts';
 import { cleanText, parseWebUrl, redactUrl } from './text.ts';
 import { formatIsoWithOffset, formatPdfDate } from './time.ts';
 import { TOOL_NAME, TOOL_VERSION } from './version.ts';
@@ -17,7 +19,7 @@ import { TOOL_NAME, TOOL_VERSION } from './version.ts';
 /** Identifier of the record format; changes only with a new schema version. */
 export const EVIDENCE_SCHEMA = 'print-to-pdf/evidence';
 /** Version of the record format; raise on any incompatible change. */
-export const EVIDENCE_SCHEMA_VERSION = 1;
+export const EVIDENCE_SCHEMA_VERSION = 2;
 
 /** Which front end captured the page. */
 export type CaptureSource = 'cli' | 'extension';
@@ -43,8 +45,33 @@ export type AdBlocking =
       readonly hiddenElements: boolean;
     };
 
+/**
+ * How the retrieval time was obtained: "system" is the computer clock only;
+ * "ntp" and "nts" name a reference time server (nts = authenticated).
+ */
+export interface ClockInfo {
+  readonly method: 'system' | 'ntp' | 'nts';
+  readonly server?: string;
+  /** Computer clock minus reference time, in milliseconds. */
+  readonly offsetMs?: number;
+  readonly roundTripMs?: number;
+  readonly note?: string;
+}
+
+/** A file of the capture, as listed in the record. */
+export interface EvidenceFile {
+  readonly role: Exclude<FileRole, 'evidence-json' | 'evidence-pdfa3'>;
+  readonly fileName: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  /** True if made by our own processing (e.g. Markdown), not by the browser. */
+  readonly derived?: boolean;
+}
+
 /** Input for buildEvidenceRecord. */
 export interface EvidenceInput {
+  /** Folder name of the capture. */
+  readonly id: string;
   /** URL that was requested; untrusted. */
   readonly url: string;
   /** URL after redirects; defaults to `url`. */
@@ -54,34 +81,37 @@ export interface EvidenceInput {
   readonly retrievedAt: Date;
   /** UTC offset in minutes; defaults to the machine's offset at that time. */
   readonly offsetMinutes?: number;
-  /** File name of the saved PDF (no directory). */
-  readonly pdfFileName: string;
-  /** SHA-256 of the final PDF bytes, as 64 hexadecimal characters. */
-  readonly pdfSha256: string;
-  /** Size of the final PDF in bytes. */
-  readonly pdfSizeBytes: number;
+  /** How the time was obtained; defaults to the computer clock. */
+  readonly clock?: ClockInfo;
+  /** Files of the capture, without the record itself. */
+  readonly files: readonly EvidenceFile[];
   readonly source: CaptureSource;
   /** How advertising was filtered; omitted if unknown. */
   readonly adBlocking?: AdBlocking;
+  readonly tlp?: TlpLabel;
+  readonly rating?: Rating;
 }
 
-/** The JSON sidecar written next to each PDF. */
+/** The JSON record written into each capture folder. */
 export interface EvidenceRecord {
   readonly schema: typeof EVIDENCE_SCHEMA;
   readonly schemaVersion: typeof EVIDENCE_SCHEMA_VERSION;
+  readonly id: string;
   readonly url: string;
   readonly finalUrl: string;
   readonly redirected: boolean;
   readonly title: string;
-  readonly retrievedAt: string;
-  readonly pdf: {
-    readonly fileName: string;
-    readonly sha256: string;
-    readonly sizeBytes: number;
+  readonly retrieval: {
+    readonly retrievedAt: string;
+    readonly clock: ClockInfo;
+  };
+  readonly files: readonly (EvidenceFile & { readonly mediaType: string })[];
+  readonly print: {
     readonly media: 'print';
     readonly printBackground: false;
     readonly paper: 'A4';
   };
+  readonly marking: Marking;
   readonly tool: {
     readonly name: string;
     readonly version: string;
@@ -153,38 +183,51 @@ function freezeAdBlocking(value: AdBlocking): AdBlocking {
 }
 
 /**
- * What: Builds and validates the evidence record for one saved PDF.
+ * What: Builds and validates the evidence record for one capture.
  * Why: One fixed structure lets later tools rely on field names and formats.
- * Security/quality: Rejects non-web URLs, malformed checksums, negative or
- *   fractional sizes and file names with path parts. The checksum is stored
- *   in lower case so records compare reliably.
+ * Security/quality: Rejects non-web URLs, malformed checksums, bad sizes,
+ *   file names with path parts and a record without its main PDF. Checksums
+ *   are stored in lower case so records compare reliably. All page text is
+ *   marked as untrusted external content.
  */
 export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
   const url = requireWebUrl(input.url, 'url');
   const finalUrl = requireWebUrl(input.finalUrl ?? input.url, 'finalUrl');
-  const sha256 = input.pdfSha256.toLowerCase();
-  if (!/^[0-9a-f]{64}$/u.test(sha256)) throw new TypeError('pdfSha256 must be 64 hexadecimal characters');
-  if (!Number.isSafeInteger(input.pdfSizeBytes) || input.pdfSizeBytes < 0) {
-    throw new TypeError('pdfSizeBytes must be a non-negative integer');
-  }
-  if (input.pdfFileName === '' || /[/\\]/u.test(input.pdfFileName)) {
-    throw new TypeError('pdfFileName must be a plain file name');
-  }
+  const files = input.files.map((file) => {
+    const checked = validateBundleFile({
+      path: file.fileName,
+      sha256: file.sha256.toLowerCase(),
+      sizeBytes: file.sizeBytes,
+      mediaType: mediaTypeOf(file.role),
+      role: file.role,
+    });
+    return Object.freeze({
+      role: file.role,
+      fileName: checked.path,
+      sha256: checked.sha256,
+      sizeBytes: checked.sizeBytes,
+      mediaType: checked.mediaType,
+      ...(file.derived === undefined ? {} : { derived: file.derived }),
+    });
+  });
+  if (!files.some((file) => file.role === 'evidence-pdf')) throw new TypeError('The record needs the evidence PDF');
   const record: EvidenceRecord = {
     schema: EVIDENCE_SCHEMA,
     schemaVersion: EVIDENCE_SCHEMA_VERSION,
+    id: input.id,
     url,
     finalUrl,
     redirected: url !== finalUrl,
     title: cleanText(input.title ?? ''),
-    retrievedAt: isoTime(input.retrievedAt, input.offsetMinutes),
-    pdf: Object.freeze({
-      fileName: input.pdfFileName,
-      sha256,
-      sizeBytes: input.pdfSizeBytes,
-      media: 'print',
-      printBackground: false,
-      paper: 'A4',
+    retrieval: Object.freeze({
+      retrievedAt: isoTime(input.retrievedAt, input.offsetMinutes),
+      clock: Object.freeze({ ...(input.clock ?? { method: 'system' as const }) }),
+    }),
+    files: Object.freeze(files),
+    print: Object.freeze({ media: 'print', printBackground: false, paper: 'A4' }),
+    marking: buildMarking({
+      ...(input.tlp === undefined ? {} : { tlp: input.tlp }),
+      ...(input.rating === undefined ? {} : { rating: input.rating }),
     }),
     tool: Object.freeze({ name: TOOL_NAME, version: TOOL_VERSION, source: input.source }),
     ...(input.adBlocking === undefined ? {} : { adBlocking: freezeAdBlocking(input.adBlocking) }),

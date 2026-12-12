@@ -8,7 +8,7 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { localeFromTag, type Locale } from '@print-to-pdf/core';
+import { localeFromTag, parseRating, parseTlp, type Locale, type Rating, type TlpLabel } from '@print-to-pdf/core';
 
 /** Parsed options of one run. */
 export interface CliOptions {
@@ -20,8 +20,24 @@ export interface CliOptions {
   readonly outDir: string;
   /** Block adverts and trackers with filter lists (default true). */
   readonly adblock: boolean;
+  /** TLP label for all captures of the run (default TLP:CLEAR). */
+  readonly tlp: TlpLabel;
+  /** Admiralty Code rating given by the user, if any. */
+  readonly rating?: Rating;
+  /** "index": rebuild index.jsonl of the output folder instead of saving pages. */
+  readonly command: 'save' | 'index';
   readonly help: boolean;
   readonly version: boolean;
+}
+
+/** A value given for an option that is not allowed; `option` names it. */
+export class OptionError extends Error {
+  readonly option: 'tlp' | 'rating';
+  constructor(option: 'tlp' | 'rating') {
+    super(option);
+    this.name = 'OptionError';
+    this.option = option;
+  }
 }
 
 /** Environment variable that sets the output folder. */
@@ -58,6 +74,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       chrome: { type: 'string' },
       out: { type: 'string', short: 'o' },
       'no-adblock': { type: 'boolean', default: false },
+      tlp: { type: 'string' },
+      rating: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -67,12 +85,21 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   if (!Number.isFinite(timeoutSeconds) || timeoutSeconds < 5 || timeoutSeconds > 600) {
     throw new RangeError('timeout');
   }
+  const tlp = values.tlp === undefined ? 'TLP:CLEAR' : parseTlp(values.tlp);
+  if (tlp === undefined) throw new OptionError('tlp');
+  const rating = values.rating === undefined ? undefined : parseRating(values.rating);
+  if (values.rating !== undefined && rating === undefined) throw new OptionError('rating');
+  const command = positionals[0] === 'index' ? 'index' : 'save';
+  const input = command === 'index' ? positionals[1] : positionals[0];
   const outValue = values.out ?? env[OUT_DIR_ENV];
   const outDir = outValue === undefined || outValue.trim() === '' ? join(homedir(), 'Downloads') : resolveOutDir(outValue.trim(), cwd);
   return {
     outDir,
     adblock: values['no-adblock'] !== true,
-    ...(positionals[0] === undefined ? {} : { input: positionals[0] }),
+    tlp,
+    ...(rating === undefined ? {} : { rating }),
+    command,
+    ...(input === undefined ? {} : { input }),
     ...(values.chrome === undefined ? {} : { chromePath: values.chrome }),
     timeoutSeconds,
     locale,

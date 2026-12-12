@@ -20,11 +20,11 @@ const base = {
   title: ' Titel\nmit Umbruch ',
   retrievedAt: new Date('2026-12-11T21:15:03Z'),
   offsetMinutes: 60,
-  pdfFileName: 'x.pdf',
-  pdfSha256: HASH,
-  pdfSizeBytes: 1234,
+  id: '2026-12-11_221503_x__ptp',
+  files: [{ role: 'evidence-pdf' as const, fileName: 'x.pdf', sha256: HASH, sizeBytes: 1234 }],
   source: 'cli' as const,
 };
+const withPdf = (file: Partial<(typeof base.files)[number]>) => ({ ...base, files: [{ ...base.files[0]!, ...file }] });
 
 describe('sha256Hex', () => {
   it('hashes empty input', async () => assert.equal(await sha256Hex(new Uint8Array()), HASH.toLowerCase()));
@@ -41,14 +41,22 @@ describe('buildEvidenceRecord', () => {
   const record = buildEvidenceRecord(base);
   it('has schema, version and all fields', () => {
     assert.equal(record.schema, EVIDENCE_SCHEMA);
-    assert.equal(record.schemaVersion, 1);
+    assert.equal(record.schemaVersion, 2);
+    assert.equal(record.id, base.id);
     assert.equal(record.url, base.url);
     assert.equal(record.finalUrl, base.finalUrl);
     assert.equal(record.redirected, true);
     assert.equal(record.title, 'Titel mit Umbruch');
-    assert.equal(record.retrievedAt, '2026-12-11T22:15:03+01:00');
-    assert.deepEqual(record.pdf, {
-      fileName: 'x.pdf', sha256: HASH.toLowerCase(), sizeBytes: 1234, media: 'print', printBackground: false, paper: 'A4',
+    assert.deepEqual(record.retrieval, { retrievedAt: '2026-12-11T22:15:03+01:00', clock: { method: 'system' } });
+    assert.deepEqual(record.files, [
+      { role: 'evidence-pdf', fileName: 'x.pdf', sha256: HASH.toLowerCase(), sizeBytes: 1234, mediaType: 'application/pdf' },
+    ]);
+    assert.deepEqual(record.print, { media: 'print', printBackground: false, paper: 'A4' });
+    assert.deepEqual(record.marking, {
+      tlp: 'TLP:CLEAR',
+      rating: { sourceReliability: 'F', informationCredibility: 6, assessedBy: 'tool' },
+      contentTrust: 'untrusted-external',
+      rights: 'Third-party content; rights remain with the publisher; for internal analysis only.',
     });
     assert.deepEqual(record.tool, { name: TOOL_NAME, version: TOOL_VERSION, source: 'cli' });
   });
@@ -68,16 +76,28 @@ describe('buildEvidenceRecord', () => {
     assert.ok(json.endsWith('}\n'));
     assert.deepEqual(JSON.parse(json), JSON.parse(JSON.stringify(record)));
   });
-  it('is frozen', () => assert.ok(Object.isFrozen(record) && Object.isFrozen(record.pdf)));
+  it('is frozen', () => assert.ok(Object.isFrozen(record) && Object.isFrozen(record.files) && Object.isFrozen(record.marking)));
+  it('takes TLP, rating and clock from the caller', () => {
+    const r = buildEvidenceRecord({
+      ...base,
+      tlp: 'TLP:AMBER',
+      rating: { sourceReliability: 'B', informationCredibility: 2, assessedBy: 'human' },
+      clock: { method: 'nts', server: 'ptbtime1.ptb.de', offsetMs: -12, roundTripMs: 30 },
+    });
+    assert.equal(r.marking.tlp, 'TLP:AMBER');
+    assert.equal(r.marking.rating.sourceReliability, 'B');
+    assert.equal(r.retrieval.clock.method, 'nts');
+  });
   it('rejects invalid input', () => {
     assert.throws(() => buildEvidenceRecord({ ...base, url: 'file:///x' }), TypeError);
     assert.throws(() => buildEvidenceRecord({ ...base, finalUrl: 'javascript:1' }), TypeError);
-    assert.throws(() => buildEvidenceRecord({ ...base, pdfSha256: 'abc' }), TypeError);
-    assert.throws(() => buildEvidenceRecord({ ...base, pdfSha256: 'g'.repeat(64) }), TypeError);
-    assert.throws(() => buildEvidenceRecord({ ...base, pdfSizeBytes: -1 }), TypeError);
-    assert.throws(() => buildEvidenceRecord({ ...base, pdfSizeBytes: 1.5 }), TypeError);
-    assert.throws(() => buildEvidenceRecord({ ...base, pdfFileName: '../x.pdf' }), TypeError);
-    assert.throws(() => buildEvidenceRecord({ ...base, pdfFileName: '' }), TypeError);
+    assert.throws(() => buildEvidenceRecord(withPdf({ sha256: 'abc' })), TypeError);
+    assert.throws(() => buildEvidenceRecord(withPdf({ sha256: 'g'.repeat(64) })), TypeError);
+    assert.throws(() => buildEvidenceRecord(withPdf({ sizeBytes: -1 })), TypeError);
+    assert.throws(() => buildEvidenceRecord(withPdf({ sizeBytes: 1.5 })), TypeError);
+    assert.throws(() => buildEvidenceRecord(withPdf({ fileName: '../x.pdf' })), TypeError);
+    assert.throws(() => buildEvidenceRecord(withPdf({ fileName: '' })), TypeError);
+    assert.throws(() => buildEvidenceRecord({ ...base, files: [] }), TypeError);
   });
 });
 

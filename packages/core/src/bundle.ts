@@ -1,0 +1,185 @@
+/**
+ * What: Names and describes an evidence folder: one folder per capture,
+ *   "2026-12-12_103015_<name>__ptp", holding the PDF, the JSON record, other
+ *   formats and a manifest that lists every file with its SHA-256 checksum.
+ * Why: A capture now consists of several files that must stay together. The
+ *   date in front sorts folders by time; the fixed "__ptp" ending marks
+ *   folders made by this tool among any other folders. The manifest lets
+ *   anyone check later that no file is missing or changed.
+ * Security/quality: Names are built only from already cleaned parts; file
+ *   entries are validated (plain names, real checksums, no duplicates).
+ */
+import { truncateUtf8 } from './filename.ts';
+import type { TlpLabel } from './marking.ts';
+import { formatIsoWithOffset } from './time.ts';
+
+/** Ending that marks folders made by this tool. */
+export const BUNDLE_SUFFIX = '__ptp';
+/** File name of the manifest inside each folder. */
+export const MANIFEST_NAME = 'manifest.json';
+/** Identifier and version of the manifest format. */
+export const MANIFEST_SCHEMA = 'print-to-pdf/bundle';
+export const MANIFEST_SCHEMA_VERSION = 1;
+/** File in the output folder that lists all captures, one JSON object per line. */
+export const INDEX_NAME = 'index.jsonl';
+
+/** What a file in the folder is. */
+export type FileRole =
+  | 'evidence-pdf'
+  | 'evidence-pdfa3'
+  | 'evidence-json'
+  | 'article-markdown'
+  | 'mhtml'
+  | 'screenshot'
+  | 'wacz';
+
+/** File ending and media type for each role. */
+const ROLE_FILES: Readonly<Record<FileRole, { readonly ending: string; readonly mediaType: string }>> = {
+  'evidence-pdf': { ending: '.pdf', mediaType: 'application/pdf' },
+  'evidence-pdfa3': { ending: '.pdfa3.pdf', mediaType: 'application/pdf' },
+  'evidence-json': { ending: '.json', mediaType: 'application/json' },
+  'article-markdown': { ending: '.md', mediaType: 'text/markdown' },
+  mhtml: { ending: '.mhtml', mediaType: 'multipart/related' },
+  screenshot: { ending: '.png', mediaType: 'image/png' },
+  wacz: { ending: '.wacz', mediaType: 'application/wacz' },
+};
+
+/** Longest name part kept in a folder name (bytes); leaves room for date, suffix and counter. */
+const MAX_FOLDER_BASE_BYTES = 200;
+
+/**
+ * What: Builds the folder name for a capture.
+ * Why: Local date and time first (sortable, no colons so it works on every
+ *   file system), then the name from the address, then "__ptp". A counter
+ *   " (n)" goes before the ending, so the marker always stays last.
+ * Security/quality: `baseName` must already be a cleaned file name (see
+ *   baseNameFromUrl); it is shortened by bytes so the whole name stays well
+ *   below the usual 255-byte limit.
+ */
+export function bundleFolderName(baseName: string, date: Date, offsetMinutes: number, counter = 0): string {
+  const iso = formatIsoWithOffset(date, offsetMinutes);
+  const stamp = `${iso.slice(0, 10)}_${iso.slice(11, 13)}${iso.slice(14, 16)}${iso.slice(17, 19)}`;
+  const base = truncateUtf8(baseName, MAX_FOLDER_BASE_BYTES);
+  const count = counter > 0 ? ` (${counter})` : '';
+  return `${stamp}_${base}${count}${BUNDLE_SUFFIX}`;
+}
+
+/**
+ * What: Tells whether a folder name looks like one made by this tool.
+ * Why: Used to find capture folders among other folders.
+ * Security/quality: Checks date shape and ending; the manifest inside is the
+ *   real proof and is read separately.
+ */
+export function isBundleFolderName(name: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}_\d{6}_.+__ptp$/u.test(name);
+}
+
+/**
+ * What: Returns the file name for a role, for example "<name>.pdf".
+ * Why: Files keep the readable name, so a file taken out of its folder still
+ *   shows what it is.
+ * Security/quality: The ending comes from a fixed table.
+ */
+export function bundleFileName(baseName: string, role: FileRole): string {
+  return `${baseName}${ROLE_FILES[role].ending}`;
+}
+
+/** Media type of a role. */
+export function mediaTypeOf(role: FileRole): string {
+  return ROLE_FILES[role].mediaType;
+}
+
+/** One file listed in the manifest. */
+export interface BundleFile {
+  readonly path: string;
+  readonly sha256: string;
+  readonly sizeBytes: number;
+  readonly mediaType: string;
+  readonly role: FileRole;
+}
+
+/** The manifest of one folder. */
+export interface Manifest {
+  readonly schema: typeof MANIFEST_SCHEMA;
+  readonly schemaVersion: typeof MANIFEST_SCHEMA_VERSION;
+  readonly id: string;
+  readonly createdAt: string;
+  readonly tlp: TlpLabel;
+  readonly files: readonly BundleFile[];
+}
+
+/**
+ * What: Checks one file entry.
+ * Why: The manifest is the integrity list; a wrong entry would defeat it.
+ * Security/quality: Plain names only (no folders, no "..", no control
+ *   characters), lower-case SHA-256, whole non-negative sizes.
+ */
+export function validateBundleFile(file: BundleFile): BundleFile {
+  if (file.path === '' || file.path === '.' || file.path === '..' || /[/\\\u0000-\u001f]/u.test(file.path)) {
+    throw new TypeError(`Not a plain file name: ${file.path}`);
+  }
+  if (!/^[0-9a-f]{64}$/u.test(file.sha256)) throw new TypeError(`Bad SHA-256 for ${file.path}`);
+  if (!Number.isSafeInteger(file.sizeBytes) || file.sizeBytes < 0) throw new TypeError(`Bad size for ${file.path}`);
+  if (!(file.role in ROLE_FILES)) throw new TypeError(`Unknown role for ${file.path}`);
+  return Object.freeze({ ...file });
+}
+
+/**
+ * What: Builds the manifest of a folder.
+ * Why: Written last, after all other files, so it covers all of them; an
+ *   RFC 3161 time-stamp can later be taken over its exact bytes.
+ * Security/quality: Rejects duplicate names and bad entries; the result is
+ *   frozen.
+ */
+export function buildManifest(input: {
+  readonly id: string;
+  readonly createdAt: Date;
+  readonly offsetMinutes: number;
+  readonly tlp: TlpLabel;
+  readonly files: readonly BundleFile[];
+}): Manifest {
+  if (!isBundleFolderName(input.id)) throw new TypeError('Bad folder name');
+  const seen = new Set<string>();
+  const files = input.files.map((file) => {
+    const key = file.path.normalize('NFC').toLowerCase();
+    if (seen.has(key)) throw new TypeError(`Duplicate file: ${file.path}`);
+    seen.add(key);
+    return validateBundleFile(file);
+  });
+  return Object.freeze({
+    schema: MANIFEST_SCHEMA,
+    schemaVersion: MANIFEST_SCHEMA_VERSION,
+    id: input.id,
+    createdAt: formatIsoWithOffset(input.createdAt, input.offsetMinutes),
+    tlp: input.tlp,
+    files: Object.freeze(files),
+  });
+}
+
+/**
+ * What: Serialises a manifest as pretty-printed JSON with a final newline.
+ * Why: Readable and stable; the exact bytes are what a time-stamp covers.
+ * Security/quality: Plain JSON.stringify.
+ */
+export function manifestToJson(manifest: Manifest): string {
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+/** One line of index.jsonl. */
+export interface IndexEntry {
+  readonly id: string;
+  readonly retrievedAt: string;
+  readonly url: string;
+  readonly title: string;
+  readonly tlp: TlpLabel;
+}
+
+/**
+ * What: Serialises one index line.
+ * Why: One JSON object per line lets tools read many captures in one go.
+ * Security/quality: JSON.stringify escapes line breaks inside titles, so a
+ *   page title can never break the one-line-per-capture rule.
+ */
+export function indexLine(entry: IndexEntry): string {
+  return `${JSON.stringify({ id: entry.id, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp })}\n`;
+}

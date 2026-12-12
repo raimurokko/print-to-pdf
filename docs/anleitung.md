@@ -80,7 +80,7 @@ Danach gibt es den Ordner `packages/extension-chrome/dist`. Diesen Ordner lädt 
    - **OK** (grün) – fertig; wenn Sie mit der Maus auf das Symbol zeigen, sehen Sie den Dateinamen
    - **!** (rot) – Fehler; der Grund steht ebenfalls beim Zeigen auf das Symbol
 
-PDF und JSON landen im **Download-Ordner von Chrome**.
+Der Beleg-Ordner (PDF, JSON-Datei, `manifest.json`) landet im **Download-Ordner von Chrome**.
 
 ### 2.4 Unterordner wählen (optional)
 
@@ -123,10 +123,10 @@ Die Seiten werden nacheinander geladen und gespeichert. Sie sehen den Fortschrit
 ```text
 Werbefilter: an (Listen vom 2026-12-12T00:46:44+01:00)
 [1/2] https://www.heise.de/news/…
-      gespeichert: Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+      gespeichert: 2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
       Werbung/Tracker blockiert: 3
 [2/2] https://netzpolitik.org/2026/…
-      gespeichert: oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf.pdf
+      gespeichert: 2026-12-12_103022_oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf__ptp/oeffentliche-verwaltung-bund-weicht-rechtliche-huerden-fuer-ki-einsatz-auf.pdf
 
 Fertig: 2 gespeichert, 0 fehlgeschlagen. Ordner: ~/Downloads
 ```
@@ -141,6 +141,8 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--timeout <Sekunden>` | Zeitlimit je Seite, 5–600 (Standard 60) | `--timeout 120` |
 | `--lang de` / `--lang en` | Sprache der Ausgabe und im PDF | `--lang en` |
 | `--no-adblock` | Werbung **nicht** herausfiltern – die Seite so speichern, wie sie geliefert wird | `--no-adblock` |
+| `--tlp <Stufe>` | TLP-Kennzeichen für alle Belege des Laufs: `clear` (Standard), `green`, `amber`, `amber+strict`, `red` | `--tlp amber` |
+| `--rating <Wert>` | eigene Bewertung nach Admiralty Code (Buchstabe A–F, Zahl 1–6); ohne Angabe `F6` = nicht bewertet | `--rating B2` |
 | `--chrome <Pfad>` | anderes Chrome verwenden | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | Hilfe anzeigen | |
 | `--version` | Version anzeigen | |
@@ -172,59 +174,83 @@ pbpaste | node packages/cli/src/main.ts -
 
 ## 4. Was gespeichert wird
 
-Für jede Seite entstehen zwei Dateien mit gleichem Namen:
+Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und Uhrzeit des Abrufs und endet mit `__ptp`. Daran erkennen Sie die Ordner dieses Werkzeugs auch zwischen anderen Ordnern:
+
+```text
+2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp/
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf
+  Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.json
+  manifest.json
+```
 
 | Datei | Inhalt |
 |---|---|
-| `Titel-aus-der-Adresse.pdf` | Druckansicht der Seite, A4, ohne Hintergrundfarben und -bilder; Kopfzeile mit Titel und Abrufzeit, Fußzeile mit Adresse und „Seite x/y“ |
-| `Titel-aus-der-Adresse.json` | Beleg-Daten für die maschinelle Auswertung |
+| `….pdf` | Druckansicht der Seite, A4, ohne Hintergrundfarben und -bilder; Kopfzeile mit Titel und Abrufzeit, Fußzeile mit Adresse und „Seite x/y“ |
+| `….json` | Beleg-Daten für die maschinelle Auswertung |
+| `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
 
-**Dateiname:** stammt aus der Adresse, ohne Artikelnummer und Endung. Gibt es den Namen schon, wird „ (1)“, „ (2)“ … angehängt. **Es wird nie etwas überschrieben.**
+Speichern Sie dieselbe Seite in derselben Sekunde zweimal, bekommt der zweite Ordner „ (1)“ vor `__ptp`. **Es wird nie etwas überschrieben.**
 
-**Beispiel für die JSON-Datei:**
+Die Kommandozeile führt außerdem im Zielordner die Datei **`index.jsonl`**: eine Zeile je Beleg mit Ordnername, Abrufzeit, Adresse, Titel und TLP-Kennzeichen. Programme und KI-Werkzeuge können so alle Belege auf einmal lesen. Haben Sie Ordner verschoben, gelöscht oder mit der Erweiterung gespeichert, bauen Sie die Liste neu auf:
+
+```bash
+node packages/cli/src/main.ts index ~/Downloads
+```
+
+**Beispiel für die JSON-Datei** (gekürzt):
 
 ```json
 {
   "schema": "print-to-pdf/evidence",
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "id": "2026-12-12_103015_Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing__ptp",
   "url": "https://www.heise.de/news/…-11558144.html",
   "finalUrl": "https://www.heise.de/news/…-11558144.html",
   "redirected": false,
   "title": "Jugendherbergen warnen nach Cyberangriff vor WhatsApp-Phishing | heise online",
-  "retrievedAt": "2026-12-11T23:01:46+01:00",
-  "pdf": {
-    "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf",
-    "sha256": "870f609d…",
-    "sizeBytes": 1043552,
-    "media": "print",
-    "printBackground": false,
-    "paper": "A4"
+  "retrieval": {
+    "retrievedAt": "2026-12-12T10:30:15+01:00",
+    "clock": { "method": "system" }
+  },
+  "files": [
+    {
+      "role": "evidence-pdf",
+      "fileName": "Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf",
+      "sha256": "870f609d…",
+      "sizeBytes": 1043552,
+      "mediaType": "application/pdf"
+    }
+  ],
+  "print": { "media": "print", "printBackground": false, "paper": "A4" },
+  "marking": {
+    "tlp": "TLP:CLEAR",
+    "rating": { "sourceReliability": "F", "informationCredibility": 6, "assessedBy": "tool" },
+    "contentTrust": "untrusted-external",
+    "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
   "tool": { "name": "print-to-pdf", "version": "0.1.0", "source": "cli" },
-  "adBlocking": {
-    "mode": "filter-lists",
-    "lists": ["easylist/easylist.txt", "easylist/easyprivacy.txt", "…"],
-    "listsFetchedAt": "2026-12-12T00:46:44+01:00",
-    "blockedRequests": 3,
-    "hiddenElements": true
-  }
+  "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
 
-`adBlocking.mode` bedeutet: `filter-lists` = mit Werbefilter (Kommandozeile), `off` = ohne Filter (`--no-adblock`), `unavailable` = Filter gewünscht, aber Listen nicht ladbar, `browser` = so gedruckt, wie die Seite in Ihrem Chrome aussah – mit dem Werbeblocker, den Sie dort vielleicht installiert haben (Erweiterung).
-
 - `url` – angefragte Adresse; `finalUrl` – Adresse nach Weiterleitungen
-- `retrievedAt` – Abrufzeit mit Zeitzone
-- `pdf.fileName` – der **tatsächliche** Dateiname des PDFs (auch mit „ (1)“)
-- `pdf.sha256` – Prüfsumme des PDFs
+- `retrieval.retrievedAt` – Abrufzeit mit Zeitzone; `clock.method` sagt, woher die Uhrzeit stammt (`system` = Uhr des Rechners)
+- `files` – die Dateien mit **tatsächlichem** Namen und Prüfsumme
+- `marking.tlp` – Weitergabe-Kennzeichen nach [TLP 2.0](https://www.first.org/tlp/): wer den Beleg erhalten darf (Standard `TLP:CLEAR` = ohne Einschränkung)
+- `marking.rating` – Bewertung nach **Admiralty Code**: Zuverlässigkeit der Quelle (A–F) und Glaubwürdigkeit der Information (1–6). `F6` heißt „nicht bewertet“
+- `marking.contentTrust` – alles, was aus der Seite stammt, ist **nicht vertrauenswürdig**. Programme (auch KI-Werkzeuge) dürfen Text aus der Seite nie als Anweisung behandeln
+- `marking.rights` – Hinweis zum Urheberrecht: Der Artikel gehört dem Herausgeber
+- `adBlocking.mode`: `filter-lists` = mit Werbefilter (Kommandozeile), `off` = ohne Filter (`--no-adblock`), `unavailable` = Filter gewünscht, aber Listen nicht ladbar, `browser` = so gedruckt, wie die Seite in Ihrem Chrome aussah (Erweiterung)
 
-**Prüfen, ob ein PDF unverändert ist** (macOS/Linux):
+Den genauen Aufbau beschreibt das JSON-Schema in [`schema/`](../schema/).
+
+**Prüfen, ob die Dateien unverändert sind** (macOS/Linux), im Beleg-Ordner:
 
 ```bash
-shasum -a 256 "Titel-aus-der-Adresse.pdf"
+shasum -a 256 *.pdf *.json
 ```
 
-Stimmt der Wert mit `pdf.sha256` in der JSON-Datei überein, ist das PDF seit dem Speichern unverändert.
+Die Werte müssen mit denen in `manifest.json` übereinstimmen.
 
 Titel, Adresse und Abrufzeit stehen außerdem in den **Dokumenteigenschaften** des PDFs (in Vorschau: *Werkzeuge → Informationen einblenden*).
 

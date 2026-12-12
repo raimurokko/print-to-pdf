@@ -99,7 +99,7 @@
         "required": ["role", "fileName", "sha256", "sizeBytes", "mediaType"],
         "additionalProperties": false,
         "properties": {
-          "role": { "enum": ["evidence-pdfa2", "article-markdown", "mhtml", "screenshot", "wacz"], "description": "The PDF/A-3 copy is not listed here because it embeds this record; manifest.json lists it." },
+          "role": { "enum": ["evidence-pdf", "article-markdown", "mhtml", "screenshot", "wacz"], "description": "The PDF/A-3 copy is not listed here because it embeds this record; manifest.json lists it." },
           "derived": { "type": "boolean", "description": "True if produced by our own processing (e.g. Markdown), not by the browser" },
           "fileName": { "type": "string" },
           "sha256": { "$ref": "#/$defs/sha256" },

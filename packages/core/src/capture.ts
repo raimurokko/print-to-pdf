@@ -12,8 +12,11 @@
  */
 
 import { applyPdfMetadata } from './pdf-metadata.ts';
-import { buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type EvidenceRecord } from './evidence.ts';
-import { filenameFromUrl } from './filename.ts';
+import {
+  buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type EvidenceFile, type EvidenceRecord,
+} from './evidence.ts';
+import type { Rating, TlpLabel } from './marking.ts';
+import { baseNameFromUrl, filenameFromUrl } from './filename.ts';
 import type { Locale } from './messages.ts';
 import { buildPrintSettings } from './print-options.ts';
 import { parseWebUrl } from './text.ts';
@@ -38,6 +41,8 @@ export interface Capture {
   readonly sha256: string;
   /** Suggested file name; the caller still resolves collisions. */
   readonly suggestedName: string;
+  /** File name without extension, shared by all files of the capture. */
+  readonly baseName: string;
   readonly url: string;
   readonly finalUrl: string;
   readonly title: string;
@@ -115,6 +120,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     pdf,
     sha256: await sha256Hex(pdf),
     suggestedName: filenameFromUrl(info.url, info.title),
+    baseName: baseNameFromUrl(info.url, info.title),
     url,
     finalUrl: info.url,
     title: info.title,
@@ -124,15 +130,22 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
 }
 
 /**
- * What: Builds the evidence record for a capture once its file name is final.
- * Why: The file name is only known after the caller has resolved collisions.
+ * What: Builds the evidence record for a capture once its folder and file
+ *   names are final.
+ * Why: Names are only known after the caller has resolved collisions; other
+ *   files (Markdown, MHTML …) are added by the caller.
  * Security/quality: Delegates all validation to buildEvidenceRecord.
  */
 export function evidenceForCapture(
   capture: Capture,
-  fileName: string,
-  source: CaptureSource,
-  adBlocking?: AdBlocking,
+  options: {
+    readonly id: string;
+    readonly files: readonly EvidenceFile[];
+    readonly source: CaptureSource;
+    readonly adBlocking?: AdBlocking;
+    readonly tlp?: TlpLabel;
+    readonly rating?: Rating;
+  },
 ): EvidenceRecord {
   return buildEvidenceRecord({
     url: capture.url,
@@ -140,10 +153,6 @@ export function evidenceForCapture(
     title: capture.title,
     retrievedAt: capture.retrievedAt,
     offsetMinutes: capture.offsetMinutes,
-    pdfFileName: fileName,
-    pdfSha256: capture.sha256,
-    pdfSizeBytes: capture.pdf.byteLength,
-    source,
-    ...(adBlocking === undefined ? {} : { adBlocking }),
+    ...options,
   });
 }

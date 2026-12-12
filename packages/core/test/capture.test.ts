@@ -53,12 +53,17 @@ describe('capturePage', () => {
     assert.equal(doc.getCreationDate()?.toISOString(), '2026-12-11T21:15:03.000Z');
     assert.match(doc.getCreator() ?? '', /^print-to-pdf /);
 
-    const record = evidenceForCapture(capture, 'x (1).pdf', 'cli');
+    assert.equal(capture.baseName, 'Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing');
+    const record = evidenceForCapture(capture, {
+      id: '2026-12-11_221503_x__ptp',
+      files: [{ role: 'evidence-pdf', fileName: 'x.pdf', sha256: capture.sha256, sizeBytes: capture.pdf.byteLength }],
+      source: 'cli',
+    });
     assert.equal(record.url, 'https://heise.de/-11558144');
     assert.equal(record.finalUrl, heise);
     assert.equal(record.redirected, true);
-    assert.equal(record.pdf.fileName, 'x (1).pdf');
-    assert.equal(record.pdf.sizeBytes, capture.pdf.byteLength);
+    assert.equal(record.files[0]?.fileName, 'x.pdf');
+    assert.equal(record.files[0]?.sizeBytes, capture.pdf.byteLength);
   });
 
   it('keeps umlauts in the PDF title', async () => {

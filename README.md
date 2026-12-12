@@ -7,7 +7,7 @@ Speichert Webseiten als Beleg-PDF: in der Druckansicht der Seite, ohne Hintergr�
 `https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
 → `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
 
-Neben jedem PDF liegt eine JSON-Datei mit Adresse, Adresse nach Weiterleitungen, Titel, Abrufzeit, SHA-256-Prüfsumme des PDFs und Programmversion. So lassen sich die Belege später maschinell auswerten.
+Jede Seite bekommt einen eigenen Ordner `Datum_Uhrzeit_Name__ptp` mit dem PDF, einer JSON-Datei (Adresse, Abrufzeit, Prüfsumme, TLP-Kennzeichen, Bewertung nach Admiralty Code, Hinweis „nicht vertrauenswürdiger Inhalt“) und einer `manifest.json` mit den Prüfsummen aller Dateien. So lassen sich die Belege später maschinell auswerten; der Aufbau ist als JSON-Schema in [`schema/`](schema/) beschrieben.
 
 **Stand:** Kernmodul, Kommandozeile und Chrome-Erweiterung funktionieren. Safari folgt später.
 
@@ -33,7 +33,7 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-PDF und JSON landen in `~/Downloads` oder im gewählten Ordner. Gibt es den Namen schon, wird „ (1)“, „ (2)“ … angehängt, wie bei Chrome; nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--chrome <Pfad>`, `--help`.
+Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt das Werkzeug zusätzlich `index.jsonl` (eine Zeile je Beleg, neu aufbauen mit `print-to-pdf index <Ordner>`). Nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--tlp <Stufe>`, `--rating <Wert>`, `--chrome <Pfad>`, `--help`.
 
 **Werbefilter:** Standardmäßig werden Werbung und Tracker mit öffentlichen Filterlisten (EasyList, EasyPrivacy, uBlock-Origin-Listen) blockiert und Werbeflächen ausgeblendet. Die Listen werden höchstens einmal pro Woche geladen; der Filter fügt keine Skripte in die Seite ein und stimmt nichts zu. Die JSON-Datei vermerkt unter `adBlocking`, ob gefiltert wurde. `--no-adblock` speichert die Seite wie geliefert.
 
@@ -53,7 +53,7 @@ npm run build
 2. **Entpackte Erweiterung laden** wählen und den Ordner `packages/extension-chrome/dist` auswählen.
 3. Auf einer Seite das Symbol „Beleg-PDF“ in der Symbolleiste klicken (ggf. über das Puzzle-Symbol anheften).
 
-Während des Speicherns zeigt Chrome kurz die gelbe Leiste „… hat begonnen, diesen Browser zu debuggen“. Das ist normal: Die Erweiterung braucht diesen Zugriff, um die Seite als PDF zu drucken. PDF und JSON landen im Download-Ordner von Chrome. In den Einstellungen der Erweiterung (Rechtsklick auf das Symbol → Optionen) lässt sich ein Unterordner wählen, zum Beispiel `Belege/Cyber`. Gibt es den Namen schon, hängt Chrome „ (1)“ an.
+Während des Speicherns zeigt Chrome kurz die gelbe Leiste „… hat begonnen, diesen Browser zu debuggen“. Das ist normal: Die Erweiterung braucht diesen Zugriff, um die Seite als PDF zu drucken. Der Beleg-Ordner landet im Download-Ordner von Chrome. In den Einstellungen der Erweiterung (Rechtsklick auf das Symbol → Optionen) lässt sich ein Unterordner wählen, zum Beispiel `Belege/Cyber`.
 
 ### Kernmodul
 
@@ -84,7 +84,7 @@ Saves web pages as evidence PDFs: using the page's print layout, without backgro
 `https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
 → `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
 
-Next to each PDF there is a JSON file with the address, the address after redirects, the title, the retrieval time, the SHA-256 checksum of the PDF and the program version. This makes the evidence easy to process by software later.
+Each page gets its own folder `date_time_name__ptp` with the PDF, a JSON file (address, time of retrieval, checksum, TLP label, Admiralty Code rating, note "untrusted content") and a `manifest.json` with the checksums of all files. This makes the evidence easy to process by software later; the structure is described as JSON schema in [`schema/`](schema/).
 
 **Status:** Core module, command-line tool and Chrome extension work. Safari comes later.
 
@@ -110,7 +110,7 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-PDF and JSON go to `~/Downloads` or the chosen folder. If a name exists, " (1)", " (2)" … is added, as Chrome does; nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--chrome <path>`, `--help`.
+The capture folders go to `~/Downloads` or the chosen folder; there the tool also keeps `index.jsonl` (one line per capture; rebuild with `print-to-pdf index <folder>`). Nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--tlp <level>`, `--rating <value>`, `--chrome <path>`, `--help`.
 
 **Ad filter:** By default, adverts and trackers are blocked with public filter lists (EasyList, EasyPrivacy, uBlock Origin lists) and ad boxes are hidden. The lists are downloaded at most once a week; the filter adds no scripts to the page and accepts nothing. The JSON file notes under `adBlocking` whether the page was filtered. `--no-adblock` saves the page as delivered.
 
@@ -130,7 +130,7 @@ npm run build
 2. Choose **Load unpacked** and select the folder `packages/extension-chrome/dist`.
 3. On a page, click the "Evidence PDF" icon in the toolbar (pin it via the puzzle icon if needed).
 
-While saving, Chrome briefly shows the yellow bar "… started debugging this browser". This is expected: the extension needs this access to print the page as PDF. PDF and JSON go to Chrome's download folder. In the extension's settings (right-click the icon → Options) you can choose a subfolder, for example `Evidence/Cyber`. If a name exists, Chrome adds " (1)".
+While saving, Chrome briefly shows the yellow bar "… started debugging this browser". This is expected: the extension needs this access to print the page as PDF. The capture folder goes to Chrome's download folder. In the extension's settings (right-click the icon → Options) you can choose a subfolder, for example `Evidence/Cyber`.
 
 ### Core module
 

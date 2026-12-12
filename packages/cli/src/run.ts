@@ -14,8 +14,8 @@ import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
 import { cliMessages } from './messages.ts';
-import { readOptions } from './options.ts';
-import { saveCapture } from './writer.ts';
+import { OptionError, readOptions, resolveOutDir } from './options.ts';
+import { rebuildIndex, saveBundle } from './writer.ts';
 
 /** Where text output goes; replaceable in tests. */
 export interface Output {
@@ -78,7 +78,11 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
     options = readOptions(argv, env);
   } catch (error) {
     const m = cliMessages('de');
-    io.err(error instanceof RangeError ? m.badTimeout : String((error as Error).message));
+    const text =
+      error instanceof RangeError ? m.badTimeout
+      : error instanceof OptionError ? (error.option === 'tlp' ? m.badTlp : m.badRating)
+      : String((error as Error).message);
+    io.err(text);
     io.err(m.usage);
     return EXIT.usage;
   }
@@ -90,6 +94,18 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
   if (options.version) {
     io.out(`${TOOL_NAME} ${TOOL_VERSION}`);
     return EXIT.ok;
+  }
+  if (options.command === 'index') {
+    const folder = options.input === undefined ? options.outDir : resolveOutDir(options.input, process.cwd());
+    try {
+      const result = await rebuildIndex(folder);
+      for (const name of result.incomplete) io.err(m.incompleteFolder(name));
+      io.out(m.indexRebuilt(result.entries, folder));
+      return result.incomplete.length > 0 ? EXIT.someFailed : EXIT.ok;
+    } catch (error) {
+      io.err(m.cannotRead(folder, reason(error, '')));
+      return EXIT.usage;
+    }
   }
   if (options.input === undefined) {
     io.err(m.noInput);
@@ -172,11 +188,18 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
               ? { mode: 'unavailable', reason: unavailable }
               : { mode: 'off' };
         const capture = result.capture;
-        const files = await saveCapture(folder, capture.suggestedName, capture.pdf, (name) =>
-          evidenceForCapture(capture, name, 'cli', adBlocking),
+        const bundle = await saveBundle(folder, capture, options.tlp, (id, files) =>
+          evidenceForCapture(capture, {
+            id,
+            files,
+            source: 'cli',
+            adBlocking,
+            tlp: options.tlp,
+            ...(options.rating === undefined ? {} : { rating: options.rating }),
+          }),
         );
         saved += 1;
-        io.out(m.saved(files.pdfName));
+        io.out(m.saved(`${bundle.id}/${bundle.pdfName}`));
         if (filters !== undefined) io.out(m.blockedCount(result.blockedRequests));
       } catch (error) {
         const why = reason(error, timedOut);
