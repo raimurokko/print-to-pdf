@@ -162,6 +162,8 @@ describe('time options', () => {
     assert.equal(o.timeSource, 'de');
     assert.equal(o.timestamp, true);
     assert.equal(o.tsa, undefined);
+    assert.equal(o.article, true);
+    assert.equal(readOptions(['--no-article', 'x'], {}).article, false);
   });
 
   it('switches both off and takes an own authority', () => {

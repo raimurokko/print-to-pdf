@@ -47,6 +47,10 @@ export interface CliMessages {
   readonly stampOk: (authority: string, time: string) => string;
   readonly stampFailed: (reasons: string) => string;
   readonly stampOff: string;
+  readonly articleOff: string;
+  readonly articleUnavailable: (reason: string) => string;
+  readonly articleSaved: (identifiers: number) => string;
+  readonly articleMissing: (reason: string) => string;
 }
 
 /**
@@ -87,6 +91,7 @@ const de: CliMessages = {
     '  --no-timestamp        keinen Zeitstempel (RFC 3161) für manifest.json holen',
     '  --tsa <Adresse>       eigene Zeitstempelstelle (Standard: DigiCert, dann Sectigo)',
     '  --tsa-qualified       die eigene Stelle ist qualifiziert (eIDAS)',
+    '  --no-article          keine Textfassung (Markdown), keine Seitendaten',
     '  --chrome <Pfad>       Pfad zu Chrome (Standard: installiertes Google Chrome)',
     '  --help                Diese Hilfe',
     '  --version             Version anzeigen',
@@ -135,6 +140,10 @@ const de: CliMessages = {
   stampOk: (authority, time) => `      Zeitstempel: ${authority}, ${time}`,
   stampFailed: (reasons) => `      Achtung: kein Zeitstempel erhalten (${reasons}). Der Beleg ist trotzdem gespeichert.`,
   stampOff: 'Zeitstempel: aus',
+  articleOff: 'Textfassung: aus',
+  articleUnavailable: (reason) => `Textfassung: nicht verfügbar (${reason}). Es wird ohne Textfassung gespeichert.`,
+  articleSaved: (n) => `      Textfassung (Markdown) gespeichert, ${n} Kennungen gefunden`,
+  articleMissing: (reason) => `      Kein Artikeltext erkannt${reason === '' ? '' : ` (${reason})`}; Seitendaten sind im JSON`,
 };
 
 const en: CliMessages = {
@@ -165,6 +174,7 @@ const en: CliMessages = {
     '  --no-timestamp        do not get a time-stamp (RFC 3161) for manifest.json',
     '  --tsa <address>       your own time-stamp authority (default: DigiCert, then Sectigo)',
     '  --tsa-qualified       your own authority is qualified (eIDAS)',
+    '  --no-article          no text version (Markdown), no page facts',
     '  --chrome <path>       Path to Chrome (default: installed Google Chrome)',
     '  --help                Show this help',
     '  --version             Show the version',
@@ -213,6 +223,10 @@ const en: CliMessages = {
   stampOk: (authority, time) => `      Time-stamp: ${authority}, ${time}`,
   stampFailed: (reasons) => `      Warning: no time-stamp received (${reasons}). The capture is saved anyway.`,
   stampOff: 'Time-stamp: off',
+  articleOff: 'Text version: off',
+  articleUnavailable: (reason) => `Text version: not available (${reason}). Saving without text version.`,
+  articleSaved: (n) => `      Text version (Markdown) saved, ${n} identifiers found`,
+  articleMissing: (reason) => `      No article text found${reason === '' ? '' : ` (${reason})`}; page facts are in the JSON`,
 };
 
 /**

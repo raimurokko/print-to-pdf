@@ -9,13 +9,14 @@
  *   tells scripts whether everything worked.
  */
 import { mkdir, readFile } from 'node:fs/promises';
-import { evidenceForCapture, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type ClockInfo } from '@print-to-pdf/core';
+import { articleFileFor, evidenceForCapture, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
 import { buildPdfA3, settlePdfA2 } from './pdfa.ts';
 import { findValidator, type Validator } from './validate.ts';
 import { syncClock, TIME_SOURCES } from './timesync.ts';
+import { loadExtractor } from './extractor.ts';
 import { DEFAULT_AUTHORITIES, stampBytes } from './timestamp.ts';
 import { cliMessages } from './messages.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
@@ -69,6 +70,16 @@ function reason(error: unknown, timedOut: string): string {
     return error.name === 'TimeoutError' ? timedOut : error.message.split('\n')[0] ?? error.name;
   }
   return String(error);
+}
+
+/**
+ * What: Counts identifier candidates of a capture.
+ * Why: Shown in the progress output as a quick hint.
+ * Security/quality: Pure helper.
+ */
+function countIds(capture: Capture): number {
+  const ids: Identifiers = capture.page?.identifiers ?? {};
+  return Object.values(ids).reduce((sum: number, list: readonly string[] | undefined) => sum + (list?.length ?? 0), 0);
 }
 
 /**
@@ -190,6 +201,16 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
   const now = (): Date => new Date(Date.now() - clockOffsetMs);
   const authorities = options.tsa === undefined ? DEFAULT_AUTHORITIES : [options.tsa];
   if (!options.timestamp) io.out(m.stampOff);
+  let extractor: string | undefined;
+  if (options.article) {
+    try {
+      extractor = await loadExtractor();
+    } catch (error) {
+      io.err(m.articleUnavailable(reason(error, '')));
+    }
+  } else {
+    io.out(m.articleOff);
+  }
 
   let browser;
   try {
@@ -214,6 +235,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
             timeoutMs,
             httpError: m.httpError,
             now,
+            ...(extractor === undefined ? {} : { extractor }),
             ...(filters === undefined ? {} : { filters: filters.engine }),
           }),
           timeoutMs * 2,
@@ -233,6 +255,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
               : { mode: 'off' };
         const capture = result.capture;
         const main = await settlePdfA2(capture, validator);
+        const article = articleFileFor(capture);
         let copyStatus: string = '';
         let stampProblem: string | undefined;
         let stampAuthority = '';
@@ -240,6 +263,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
           pdf: main.bytes,
           pdfa: main.status,
           tlp: options.tlp,
+          ...(article === undefined ? {} : { article }),
           makeRecord: (id, files) =>
             evidenceForCapture(capture, {
               id,
@@ -250,7 +274,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
               ...(options.rating === undefined ? {} : { rating: options.rating }),
             }),
           makePdfA3: async (json) => {
-            const copy = await buildPdfA3(capture, main.level, json, validator);
+            const copy = await buildPdfA3(capture, main.level, json, validator, article);
             copyStatus = copy.status.result === 'pass' ? copy.status.target : '–';
             return { bytes: copy.bytes, pdfa: copy.status };
           },
@@ -273,6 +297,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, io: O
         if (main.status.validated) {
           io.out(main.status.result === 'pass' ? m.checkResult(main.status.target, copyStatus) : m.checkFailed);
         }
+        if (extractor !== undefined) io.out(article === undefined ? m.articleMissing(capture.page?.note ?? '') : m.articleSaved(countIds(capture)));
         if (bundle.timestampedAt !== undefined) {
           io.out(m.stampOk(stampAuthority, formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt))));
         } else if (stampProblem !== undefined) {

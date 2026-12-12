@@ -64,6 +64,8 @@ export interface BundleContent {
   readonly pdf: Uint8Array;
   readonly pdfa: PdfAStatus;
   readonly tlp: TlpLabel;
+  /** Article text as a Markdown file, if one was found. */
+  readonly article?: Uint8Array;
   readonly makeRecord: (id: string, files: readonly EvidenceFile[]) => EvidenceRecord;
   /** Builds the PDF/A-3 copy that embeds the finished JSON record. */
   readonly makePdfA3?: (recordJson: Uint8Array) => Promise<{ readonly bytes: Uint8Array; readonly pdfa: PdfAStatus }>;
@@ -82,11 +84,13 @@ export interface SavedBundle {
 }
 
 /**
- * What: Saves a capture as a folder: PDF/A-2, JSON record, PDF/A-3 copy
- *   (which embeds the record), manifest; then adds a line to index.jsonl.
- * Why: Order matters: the record lists the PDF's checksum, the PDF/A-3 copy
- *   embeds the finished record, the manifest lists all of them, and the
- *   index points to the finished folder.
+ * What: Saves a capture as a folder: PDF/A-2, article text (Markdown), JSON
+ *   record, PDF/A-3 copy (which embeds the record and the Markdown),
+ *   manifest, time-stamp; then adds a line to index.jsonl.
+ * Why: Order matters: the record lists the checksums of PDF and Markdown,
+ *   the PDF/A-3 copy embeds the finished record, the manifest lists all of
+ *   them, the time-stamp covers the manifest, and the index points to the
+ *   finished folder.
  * Security/quality: `makeRecord` receives the final folder name and file
  *   list, so the record always describes the files that really exist.
  */
@@ -94,12 +98,19 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   const { id, path } = await claimFolder(outDir, capture);
   const pdfName = bundleFileName(capture.baseName, 'evidence-pdf');
   const pdf = await addFile(path, pdfName, 'evidence-pdf', content.pdf, content.pdfa);
-  const record = content.makeRecord(id, [
+  const recordFiles: EvidenceFile[] = [
     { role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa: content.pdfa },
-  ]);
+  ];
+  const extra: BundleFile[] = [];
+  if (content.article !== undefined) {
+    const md = await addFile(path, bundleFileName(capture.baseName, 'article-markdown'), 'article-markdown', content.article);
+    extra.push(md);
+    recordFiles.push({ role: 'article-markdown', fileName: md.path, sha256: md.sha256, sizeBytes: md.sizeBytes, derived: true });
+  }
+  const record = content.makeRecord(id, recordFiles);
   const jsonBytes = new TextEncoder().encode(evidenceToJson(record));
   const json = await addFile(path, bundleFileName(capture.baseName, 'evidence-json'), 'evidence-json', jsonBytes);
-  const files = [pdf, json];
+  const files = [pdf, ...extra, json];
   if (content.makePdfA3 !== undefined) {
     const copy = await content.makePdfA3(jsonBytes);
     files.push(await addFile(path, bundleFileName(capture.baseName, 'evidence-pdfa3'), 'evidence-pdfa3', copy.bytes, copy.pdfa));

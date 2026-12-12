@@ -10,11 +10,14 @@
  *   removes Chrome's yellow "debugging" bar. No data leaves the computer.
  */
 import {
-  buildManifest, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
-  MANIFEST_NAME, mediaTypeOf, pdfa3Copy, sha256Hex, type BundleFile, type CdpSend, type FileRole, type PdfAStatus,
+  articleFileFor, buildManifest, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
+  MANIFEST_NAME, mediaTypeOf, pdfa3Copy, sha256Hex, type BundleFile, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
 import { downloadPath, loadSubfolder, loadTlp, TLP_KEY } from './settings.ts';
+
+/** Page-reading script, put in by the build (see build.ts). */
+declare const __PTP_EXTRACTOR__: string;
 
 /** Protocol version requested when attaching. */
 const PROTOCOL_VERSION = '1.3';
@@ -59,7 +62,8 @@ async function download(folderPath: string, name: string, role: FileRole, bytes:
  * What: Saves one tab: attach, capture, detach, then download the PDF/A-2
  *   file, the JSON record, the PDF/A-3 copy (with the record embedded) and
  *   the manifest into a new capture folder.
- * Why: Order matters: the record names the PDF's final file name, the
+ * Why: Order matters (the Markdown text, if an article was found, comes
+ *   right after the PDF): the record names the PDF's final file name, the
  *   PDF/A-3 copy embeds the finished record, the manifest lists all of them
  *   with their checksums. The browser cannot run a PDF/A validator, so both
  *   files are marked "not validated"; the command line can check them later.
@@ -79,7 +83,7 @@ export async function captureTab(tabId: number): Promise<string> {
   let capture;
   try {
     const send: CdpSend = (method, params) => chrome.debugger.sendCommand(target, method, params);
-    capture = await capturePage(send, { locale, tlp: await loadTlp() });
+    capture = await capturePage(send, { locale, tlp: await loadTlp(), extractor: __PTP_EXTRACTOR__ });
   } catch (error) {
     if (error instanceof TypeError) throw new Error(chrome.i18n.getMessage('errorNotWeb'));
     throw error;
@@ -91,23 +95,38 @@ export async function captureTab(tabId: number): Promise<string> {
   const folderPath = downloadPath(await loadSubfolder(), id);
   const pdfa: PdfAStatus = { target: capture.pdfaLevel === 'A' ? '2a' : capture.pdfaLevel === 'B' ? '2b' : '2u', validated: false };
   const pdf = await download(folderPath, bundleFileName(capture.baseName, 'evidence-pdf'), 'evidence-pdf', capture.pdf, pdfa);
+  const recordFiles: EvidenceFile[] = [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa }];
+  const articleBytes = articleFileFor(capture);
+  const extra: BundleFile[] = [];
+  if (articleBytes !== undefined) {
+    const md = await download(folderPath, bundleFileName(capture.baseName, 'article-markdown'), 'article-markdown', articleBytes);
+    extra.push(md);
+    recordFiles.push({ role: 'article-markdown', fileName: md.path, sha256: md.sha256, sizeBytes: md.sizeBytes, derived: true });
+  }
   const record = evidenceForCapture(capture, {
     id,
-    files: [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa }],
+    files: recordFiles,
     source: 'extension',
     adBlocking: { mode: 'browser' },
   });
   const jsonBytes = new TextEncoder().encode(evidenceToJson(record));
   const json = await download(folderPath, bundleFileName(capture.baseName, 'evidence-json'), 'evidence-json', jsonBytes);
-  const copyBytes = await pdfa3Copy(capture, capture.pdfaLevel, [
+  const attachments: PdfAttachment[] = [
     { name: json.path, mediaType: 'application/json', data: jsonBytes, description: 'Evidence record (JSON) for this capture', relationship: 'Data' },
-  ]);
+  ];
+  if (articleBytes !== undefined && extra[0] !== undefined) {
+    attachments.push({
+      name: extra[0].path, mediaType: 'text/markdown', data: articleBytes,
+      description: 'Article text (Markdown), derived from the page; untrusted content', relationship: 'Alternative',
+    });
+  }
+  const copyBytes = await pdfa3Copy(capture, capture.pdfaLevel, attachments);
   const copy = await download(folderPath, bundleFileName(capture.baseName, 'evidence-pdfa3'), 'evidence-pdfa3', copyBytes, {
     target: pdfa.target.replace('2', '3') as PdfAStatus['target'],
     validated: false,
   });
   const manifest = buildManifest({
-    id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, json, copy],
+    id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, ...extra, json, copy],
   });
   await download(folderPath, MANIFEST_NAME, 'evidence-json', new TextEncoder().encode(manifestToJson(manifest)));
   return `${id}/${pdf.path}`;

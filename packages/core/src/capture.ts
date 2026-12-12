@@ -13,7 +13,7 @@
 
 import { toPdfA, type PdfALevel, type PdfAttachment } from './pdf-metadata.ts';
 import {
-  buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type EvidenceRecord,
+  buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureSource, type ClockInfo, type PageRecord, type EvidenceFile, type EvidenceRecord,
   type PdfDocumentInfo,
 } from './evidence.ts';
 import { DEFAULT_TLP, type Rating, type TlpLabel } from './marking.ts';
@@ -21,7 +21,9 @@ import { baseNameFromUrl, filenameFromUrl } from './filename.ts';
 import type { Locale } from './messages.ts';
 import { buildPrintSettings } from './print-options.ts';
 import { parseWebUrl } from './text.ts';
-import { localOffsetMinutes } from './time.ts';
+import { formatIsoWithOffset, localOffsetMinutes } from './time.ts';
+import { articleMarkdown, extractPage } from './extract.ts';
+import { findIdentifiers } from './identifiers.ts';
 
 /**
  * PDF/A level written when no validator decides: "U" (Unicode text). Browser
@@ -42,6 +44,11 @@ export interface CaptureOptions {
   readonly tlp?: TlpLabel;
   /** Clock, replaceable in tests. */
   readonly now?: () => Date;
+  /**
+   * Script from buildExtractorScript. With it, the article text, page facts
+   * and identifiers are read before printing; without it, they are skipped.
+   */
+  readonly extractor?: string;
 }
 
 /** Result of one capture, before it is written anywhere. */
@@ -66,6 +73,10 @@ export interface Capture {
   readonly title: string;
   readonly retrievedAt: Date;
   readonly offsetMinutes: number;
+  /** Page facts, identifiers and a note, if the page was read. */
+  readonly page?: PageRecord;
+  /** Article text as Markdown (without front matter), if found. */
+  readonly articleBody?: string;
 }
 
 /**
@@ -121,6 +132,20 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   const retrievedAt = (options.now ?? (() => new Date()))();
   const offsetMinutes = localOffsetMinutes(retrievedAt);
   const tlp = options.tlp ?? DEFAULT_TLP;
+  let page: PageRecord | undefined;
+  let articleBody: string | undefined;
+  if (options.extractor !== undefined) {
+    const extract = await extractPage(send, options.extractor, info.url);
+    // Only the visible text is searched: link targets, image and tracking
+    // addresses are not statements of the article (links are listed apart).
+    const identifiers = findIdentifiers(extract.text);
+    page = {
+      ...extract.facts,
+      ...(Object.keys(identifiers).length === 0 ? {} : { identifiers }),
+      ...(extract.note === undefined ? {} : { note: extract.note }),
+    };
+    articleBody = extract.markdown;
+  }
   const settings = buildPrintSettings({ url: info.url, title: info.title, retrievedAt, offsetMinutes, locale: options.locale, tlp });
 
   let printed: unknown;
@@ -150,7 +175,31 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     title: info.title,
     retrievedAt,
     offsetMinutes,
+    ...(page === undefined ? {} : { page }),
+    ...(articleBody === undefined ? {} : { articleBody }),
   };
+}
+
+/**
+ * What: Builds the Markdown file of a capture, if an article was found.
+ * Why: Shared by the command line and the extension, so both write the same.
+ * Security/quality: See articleMarkdown; the TLP label and times are taken
+ *   from the capture, like in the record.
+ */
+export function articleFileFor(capture: Capture): Uint8Array | undefined {
+  if (capture.articleBody === undefined) return undefined;
+  const text = articleMarkdown(
+    {
+      title: capture.title,
+      url: capture.url,
+      finalUrl: capture.finalUrl,
+      retrievedAt: formatIsoWithOffset(capture.retrievedAt, capture.offsetMinutes),
+      tlp: capture.tlp,
+      facts: capture.page ?? {},
+    },
+    capture.articleBody,
+  );
+  return new TextEncoder().encode(text);
 }
 
 /**
@@ -181,6 +230,7 @@ export function evidenceForCapture(
     retrievedAt: capture.retrievedAt,
     offsetMinutes: capture.offsetMinutes,
     tlp: capture.tlp,
+    ...(capture.page === undefined ? {} : { page: capture.page }),
     ...options,
   });
 }

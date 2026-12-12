@@ -14,7 +14,14 @@
       "type": "object",
       "required": ["value", "origin"],
       "additionalProperties": false,
-      "properties": { "value": { "$ref": "#/$defs/isoTime" }, "origin": { "$ref": "#/$defs/origin" } }
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "Date or date and time as the page states it, in ISO 8601 form; the time zone is kept as stated and may be missing",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
+        },
+        "origin": { "$ref": "#/$defs/origin" }
+      }
     }
   },
   "properties": {
@@ -63,6 +70,7 @@
           "type": "array",
           "items": { "type": "object", "required": ["href"], "additionalProperties": false, "properties": { "href": { "type": "string" }, "text": { "type": "string" } } }
         },
+        "note": { "type": "string", "description": "Why something could not be read, if so" },
         "identifiers": {
           "type": "object",
           "description": "Candidates found by fixed rules, not checked. Network indicators are defanged.",

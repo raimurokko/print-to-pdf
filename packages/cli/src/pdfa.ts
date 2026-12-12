@@ -10,7 +10,7 @@
  *   the save; it is reported and recorded instead.
  */
 import {
-  bundleFileName, pdfa3Copy, pdfaVariant, type Capture, type PdfALevel, type PdfAStatus,
+  bundleFileName, pdfa3Copy, pdfaVariant, type Capture, type PdfALevel, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import type { Validator } from './validate.ts';
 
@@ -80,13 +80,30 @@ export function settlePdfA2(capture: Capture, validator: Validator): Promise<Set
  * Security/quality: Starts at the level the PDF/A-2 file reached, so the
  *   copy never claims more than the main file.
  */
-export function buildPdfA3(capture: Capture, start: PdfALevel, recordJson: Uint8Array, validator: Validator): Promise<SettledPdfA> {
-  const attachment = {
-    name: bundleFileName(capture.baseName, 'evidence-json'),
-    mediaType: 'application/json',
-    data: recordJson,
-    description: 'Evidence record (JSON) for this capture',
-    relationship: 'Data' as const,
-  };
-  return settle(3, start, (level) => pdfa3Copy(capture, level, [attachment]), validator);
+export function buildPdfA3(
+  capture: Capture,
+  start: PdfALevel,
+  recordJson: Uint8Array,
+  validator: Validator,
+  article?: Uint8Array,
+): Promise<SettledPdfA> {
+  const attachments: PdfAttachment[] = [
+    {
+      name: bundleFileName(capture.baseName, 'evidence-json'),
+      mediaType: 'application/json',
+      data: recordJson,
+      description: 'Evidence record (JSON) for this capture',
+      relationship: 'Data',
+    },
+  ];
+  if (article !== undefined) {
+    attachments.push({
+      name: bundleFileName(capture.baseName, 'article-markdown'),
+      mediaType: 'text/markdown',
+      data: article,
+      description: 'Article text (Markdown), derived from the page; untrusted content',
+      relationship: 'Alternative',
+    });
+  }
+  return settle(3, start, (level) => pdfa3Copy(capture, level, attachments), validator);
 }

@@ -12,7 +12,9 @@
     "icons": "node scripts/icons.ts"
   },
   "dependencies": {
-    "@print-to-pdf/core": "^0.1.0"
+    "@mozilla/readability": "0.6.0",
+    "@print-to-pdf/core": "^0.1.0",
+    "turndown": "7.2.5"
   },
   "devDependencies": {
     "@types/chrome": "0.3.10",

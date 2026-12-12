@@ -34,6 +34,8 @@ export interface CliOptions {
   readonly timestamp: boolean;
   /** Authority chosen by the user instead of the built-in ones. */
   readonly tsa?: Authority;
+  /** Save article text (Markdown), page facts and identifiers (default true). */
+  readonly article: boolean;
   /** "index": rebuild index.jsonl of the output folder instead of saving pages. */
   readonly command: 'save' | 'index';
   readonly help: boolean;
@@ -114,6 +116,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'time-server': { type: 'string' },
       'no-time-sync': { type: 'boolean', default: false },
       'no-timestamp': { type: 'boolean', default: false },
+      'no-article': { type: 'boolean', default: false },
       tsa: { type: 'string' },
       'tsa-qualified': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
@@ -146,6 +149,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     pdfaCheck,
     ...(values['no-time-sync'] === true ? {} : { timeSource }),
     timestamp: values['no-timestamp'] !== true,
+    article: values['no-article'] !== true,
     ...(tsa === undefined ? {} : { tsa }),
     ...(rating === undefined ? {} : { rating }),
     command,

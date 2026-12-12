@@ -7,7 +7,7 @@ Speichert Webseiten als Beleg-PDF: in der Druckansicht der Seite, ohne Hintergr�
 `https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
 → `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
 
-Jede Seite bekommt einen eigenen Ordner `Datum_Uhrzeit_Name__ptp` mit dem PDF als **PDF/A-2** (Archivformat), einer PDF/A-3-Kopie mit eingebetteter JSON-Datei, einer JSON-Datei (Adresse, Abrufzeit, Prüfsumme, TLP-Kennzeichen, Bewertung nach Admiralty Code, Hinweis „nicht vertrauenswürdiger Inhalt“) und einer `manifest.json` mit den Prüfsummen aller Dateien. So lassen sich die Belege später maschinell auswerten; der Aufbau ist als JSON-Schema in [`schema/`](schema/) beschrieben.
+Jede Seite bekommt einen eigenen Ordner `Datum_Uhrzeit_Name__ptp` mit dem PDF als **PDF/A-2** (Archivformat), einer Textfassung des Artikels als Markdown, einer PDF/A-3-Kopie mit eingebetteter JSON-Datei und Textfassung, einer JSON-Datei (Adresse, Abrufzeit, Prüfsumme, TLP-Kennzeichen, Bewertung nach Admiralty Code, Hinweis „nicht vertrauenswürdiger Inhalt“, Seitendaten wie Veröffentlichungsdatum und gefundene Kennungen wie CVE-Nummern) und einer `manifest.json` mit den Prüfsummen aller Dateien. So lassen sich die Belege später maschinell auswerten; der Aufbau ist als JSON-Schema in [`schema/`](schema/) beschrieben.
 
 **Stand:** Kernmodul, Kommandozeile und Chrome-Erweiterung funktionieren. Safari folgt später.
 
@@ -33,7 +33,7 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt das Werkzeug zusätzlich `index.jsonl` (eine Zeile je Beleg, neu aufbauen mit `print-to-pdf index <Ordner>`). Nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--tlp <Stufe>`, `--rating <Wert>`, `--pdfa-check <Weg>`, `--time-server <Wahl>`, `--no-time-sync`, `--no-timestamp`, `--tsa <Adresse>`, `--chrome <Pfad>`, `--help`.
+Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt das Werkzeug zusätzlich `index.jsonl` (eine Zeile je Beleg, neu aufbauen mit `print-to-pdf index <Ordner>`). Nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--tlp <Stufe>`, `--rating <Wert>`, `--pdfa-check <Weg>`, `--time-server <Wahl>`, `--no-time-sync`, `--no-timestamp`, `--tsa <Adresse>`, `--no-article`, `--chrome <Pfad>`, `--help`.
 
 **Werbefilter:** Standardmäßig werden Werbung und Tracker mit öffentlichen Filterlisten (EasyList, EasyPrivacy, uBlock-Origin-Listen) blockiert und Werbeflächen ausgeblendet. Die Listen werden höchstens einmal pro Woche geladen; der Filter fügt keine Skripte in die Seite ein und stimmt nichts zu. Die JSON-Datei vermerkt unter `adBlocking`, ob gefiltert wurde. `--no-adblock` speichert die Seite wie geliefert.
 
@@ -79,6 +79,8 @@ npm test
 npm run typecheck
 ```
 
+**Bausteine von Dritten:** puppeteer-core (Apache-2.0), @ghostery/adblocker (MPL-2.0), Readability von Mozilla (Apache-2.0) und turndown (MIT). Die Erweiterung enthält Readability und turndown; ihre Lizenztexte liegen beim Bauen in `dist/THIRD-PARTY-NOTICES.txt`.
+
 ---
 
 ## English
@@ -88,7 +90,7 @@ Saves web pages as evidence PDFs: using the page's print layout, without backgro
 `https://www.heise.de/news/Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing-11558144.html`
 → `Jugendherbergen-warnen-nach-Cyberangriff-vor-WhatsApp-Phishing.pdf`
 
-Each page gets its own folder `date_time_name__ptp` with the PDF as **PDF/A-2** (archive format), a PDF/A-3 copy with the JSON file embedded, a JSON file (address, time of retrieval, checksum, TLP label, Admiralty Code rating, note "untrusted content") and a `manifest.json` with the checksums of all files. This makes the evidence easy to process by software later; the structure is described as JSON schema in [`schema/`](schema/).
+Each page gets its own folder `date_time_name__ptp` with the PDF as **PDF/A-2** (archive format), a text version of the article as Markdown, a PDF/A-3 copy with the JSON file and the text version embedded, a JSON file (address, time of retrieval, checksum, TLP label, Admiralty Code rating, note "untrusted content", page facts such as the date published, and identifiers found such as CVE numbers) and a `manifest.json` with the checksums of all files. This makes the evidence easy to process by software later; the structure is described as JSON schema in [`schema/`](schema/).
 
 **Status:** Core module, command-line tool and Chrome extension work. Safari comes later.
 
@@ -114,7 +116,7 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-The capture folders go to `~/Downloads` or the chosen folder; there the tool also keeps `index.jsonl` (one line per capture; rebuild with `print-to-pdf index <folder>`). Nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--tlp <level>`, `--rating <value>`, `--pdfa-check <how>`, `--time-server <which>`, `--no-time-sync`, `--no-timestamp`, `--tsa <address>`, `--chrome <path>`, `--help`.
+The capture folders go to `~/Downloads` or the chosen folder; there the tool also keeps `index.jsonl` (one line per capture; rebuild with `print-to-pdf index <folder>`). Nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--tlp <level>`, `--rating <value>`, `--pdfa-check <how>`, `--time-server <which>`, `--no-time-sync`, `--no-timestamp`, `--tsa <address>`, `--no-article`, `--chrome <path>`, `--help`.
 
 **Ad filter:** By default, adverts and trackers are blocked with public filter lists (EasyList, EasyPrivacy, uBlock Origin lists) and ad boxes are hidden. The lists are downloaded at most once a week; the filter adds no scripts to the page and accepts nothing. The JSON file notes under `adBlocking` whether the page was filtered. `--no-adblock` saves the page as delivered.
 
@@ -159,6 +161,8 @@ npm install
 npm test
 npm run typecheck
 ```
+
+**Third-party components:** puppeteer-core (Apache-2.0), @ghostery/adblocker (MPL-2.0), Mozilla's Readability (Apache-2.0) and turndown (MIT). The extension includes Readability and turndown; the build puts their licence texts into `dist/THIRD-PARTY-NOTICES.txt`.
 
 ---
 

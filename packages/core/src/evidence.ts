@@ -10,6 +10,8 @@
  *   value. Records are frozen after creation.
  */
 
+import type { PageFacts } from './extract.ts';
+import type { Identifiers } from './identifiers.ts';
 import { mediaTypeOf, validateBundleFile, type FileRole } from './bundle.ts';
 import { buildMarking, type Marking, type Rating, type TlpLabel } from './marking.ts';
 import { cleanText, parseWebUrl, redactUrl } from './text.ts';
@@ -101,7 +103,16 @@ export interface EvidenceInput {
   readonly adBlocking?: AdBlocking;
   readonly tlp?: TlpLabel;
   readonly rating?: Rating;
+  /** What the page states about itself, read from the page; untrusted. */
+  readonly page?: PageRecord;
 }
+
+/** Facts the page states about itself, plus identifiers and a note. */
+export type PageRecord = PageFacts & {
+  readonly identifiers?: Identifiers;
+  /** Why something could not be read, if so. */
+  readonly note?: string;
+};
 
 /** The JSON record written into each capture folder. */
 export interface EvidenceRecord {
@@ -116,6 +127,7 @@ export interface EvidenceRecord {
     readonly retrievedAt: string;
     readonly clock: ClockInfo;
   };
+  readonly page?: PageRecord;
   readonly files: readonly (EvidenceFile & { readonly mediaType: string })[];
   readonly print: {
     readonly media: 'print';
@@ -246,6 +258,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
       retrievedAt: isoTime(input.retrievedAt, input.offsetMinutes),
       clock: Object.freeze({ ...(input.clock ?? { method: 'system' as const }) }),
     }),
+    ...(input.page === undefined ? {} : { page: Object.freeze({ ...input.page }) }),
     files: Object.freeze(files),
     print: Object.freeze({ media: 'print', printBackground: false, paper: 'A4' }),
     marking: buildMarking({

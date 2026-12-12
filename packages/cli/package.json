@@ -14,7 +14,9 @@
   },
   "dependencies": {
     "@ghostery/adblocker": "2.20.3",
+    "@mozilla/readability": "0.6.0",
     "@print-to-pdf/core": "^0.1.0",
-    "puppeteer-core": "26.1.0"
+    "puppeteer-core": "26.1.0",
+    "turndown": "7.2.5"
   }
 }

@@ -112,6 +112,7 @@ describe('saveBundle and rebuildIndex', () => {
     const stamp = new Uint8Array(await readFile(new URL('../../core/test/fixtures/digicert-hello.tsr', import.meta.url)));
     const second = await saveBundle(folder, c2, {
       ...make(c2),
+      article: new TextEncoder().encode('---\ntitle: "a"\n---\n\n# a\n'),
       makeRecord: (id, files) => evidenceForCapture(c2, { id, files, source: 'cli', clock: { method: 'nts', server: 'ptbtime1.ptb.de', offsetMs: -2.2, roundTripMs: 37.5 } }),
       makePdfA3: async (json) => ({ bytes: json, pdfa: { target: '3u', validated: false } }),
       stampManifest: async () => ({ response: stamp, genTime: new Date('2026-12-12T20:22:34Z') }),
@@ -133,10 +134,12 @@ describe('saveBundle and rebuildIndex', () => {
     assert.equal(record.files[0]?.sha256, await sha256Hex(new Uint8Array([1, 2, 3])));
     assert.equal(record.marking.tlp, 'TLP:AMBER');
     assert.deepEqual(record.files[0]?.pdfa, { target: '2u', validated: false });
-    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.pdf', 'a.pdfa3.pdf', 'manifest.json', 'manifest.json.tsr']);
+    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.md', 'a.pdf', 'a.pdfa3.pdf', 'manifest.json', 'manifest.json.tsr']);
     const manifest2 = JSON.parse(await readFile(join(folder, second.id, 'manifest.json'), 'utf8')) as Manifest;
-    assert.deepEqual(manifest2.files.map((f) => f.role), ['evidence-pdf', 'evidence-json', 'evidence-pdfa3']);
-    assert.equal(manifest2.files[2]?.pdfa?.target, '3u');
+    assert.deepEqual(manifest2.files.map((f) => f.role), ['evidence-pdf', 'article-markdown', 'evidence-json', 'evidence-pdfa3']);
+    assert.equal(manifest2.files[1]?.mediaType, 'text/markdown');
+    assert.deepEqual(second.record.files.map((f) => [f.role, f.derived]), [['evidence-pdf', undefined], ['article-markdown', true]]);
+    assert.equal(manifest2.files[3]?.pdfa?.target, '3u');
 
     const index = (await readFile(join(folder, 'index.jsonl'), 'utf8')).trimEnd().split('\n');
     assert.equal(index.length, 2);
@@ -229,8 +232,12 @@ describe('PDF/A check', () => {
     };
     const main = await settlePdfA2(c, validator);
     assert.deepEqual(main.status, { target: '2u', validated: true, validator: 'veraPDF test', result: 'pass' });
-    const copy = await buildPdfA3(c, main.level, new TextEncoder().encode('{}'), validator);
+    const copy = await buildPdfA3(c, main.level, new TextEncoder().encode('{}'), validator, new TextEncoder().encode('# Artikel'));
     assert.equal(copy.status.target, '3u');
+    const copyText = new TextDecoder('latin1').decode(copy.bytes);
+    assert.match(copyText, /\/AFRelationship \/Alternative/u);
+    assert.match(copyText, /\/AFRelationship \/Data/u);
+    assert.match(copyText, /\(a\.md\)/u);
     assert.deepEqual(seen, ['2a', '2u', '3u']);
     const none = await settlePdfA2(c, { kind: 'none', label: '', check: () => Promise.resolve(false) });
     assert.deepEqual(none.status, { target: '2u', validated: false });

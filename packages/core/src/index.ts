@@ -9,13 +9,13 @@ export { escapeHtml, footerTemplate, headerTemplate, tlpBadge, type FooterInput,
 export { buildPrintSettings, type PrintInput, type PrintSettings, type PrintToPdfParams } from './print-options.ts';
 export {
   buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, EVIDENCE_SCHEMA_VERSION, evidenceToJson, sha256Hex,
-  type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type PdfAStatus, type EvidenceInput, type EvidenceRecord, type PdfDocumentInfo,
+  type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type PdfAStatus, type EvidenceInput, type EvidenceRecord, type PageRecord, type PdfDocumentInfo,
 } from './evidence.ts';
 export { formatIsoWithOffset, formatPdfDate, localOffsetMinutes } from './time.ts';
 export { localeFromTag, messagesFor, type Locale, type Messages } from './messages.ts';
 export { cleanText, parseWebUrl, redactUrl } from './text.ts';
 export { TOOL_NAME, TOOL_VERSION } from './version.ts';
-export { capturePage, evidenceForCapture, pdfa3Copy, pdfaVariant, type Capture, type CaptureOptions, type CdpSend } from './capture.ts';
+export { articleFileFor, capturePage, evidenceForCapture, pdfa3Copy, pdfaVariant, type Capture, type CaptureOptions, type CdpSend } from './capture.ts';
 export {
   applyPdfMetadata, pdfTextString, toPdfA, UnsupportedPdfError, type PdfALevel, type PdfAOptions, type PdfAPart, type PdfAttachment,
 } from './pdf-metadata.ts';
@@ -33,3 +33,8 @@ export {
   buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, TimeStampError, TSA_OID, toHex,
   type TimeStampSigner, type TimeStampToken,
 } from './tsa.ts';
+export {
+  articleMarkdown, buildExtractorScript, cleanLongText, extractPage, normaliseDate, pageFacts,
+  type ArticleHeader, type ArticleLink, type DatedValue, type PageExtract, type PageFacts,
+} from './extract.ts';
+export { defang, findIdentifiers, type Identifiers } from './identifiers.ts';

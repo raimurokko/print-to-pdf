@@ -86,6 +86,8 @@ export async function capturePageAt(
     readonly filters?: FiltersEngine;
     /** Clock for the retrieval time, already corrected by a time server. */
     readonly now?: () => Date;
+    /** Script that reads article text and page facts (see core). */
+    readonly extractor?: string;
   },
 ): Promise<PageResult> {
   const context = await browser.createBrowserContext();
@@ -108,6 +110,7 @@ export async function capturePageAt(
       locale: options.locale,
       ...(options.tlp === undefined ? {} : { tlp: options.tlp }),
       ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.extractor === undefined ? {} : { extractor: options.extractor }),
     });
     return { capture, blockedRequests: stats.blockedRequests, hiddenElements };
   } finally {
