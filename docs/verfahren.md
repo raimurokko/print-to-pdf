@@ -249,6 +249,8 @@ jq -r .timestamp.anchorCertificate manifest.tsr.json > anker.pem
 openssl ts -verify -data manifest.json -in manifest.tsr -CAfile anker.pem -partial_chain
 ```
 
+Wurde mit `--timestamp-all` erfasst, liegen weitere Zeitstempel daneben (`manifest.2.tsr`, `manifest.3.tsr` …), jeweils von einer anderen Stelle über **dieselbe** Datei `manifest.json`. Jeder wird genauso geprüft (`-in manifest.2.tsr`). Mehrere unabhängige Stellen machen den Beleg unabhängig davon, ob später eine Stelle unzuverlässig wird oder ihr Zertifikat zurückgezogen wird.
+
 **3. War die Zeitstempelstelle qualifiziert?** In `manifest.tsr.json` stehen Land, Liste, Anbieter und Dienst. Das lässt sich im eIDAS-Dashboard der EU-Kommission (<https://eidas.ec.europa.eu/efda/>) nachsehen, oder mit `print-to-pdf validate`, das die signierten Listen erneut prüft.
 
 **4. Ist das PDF ein gültiges PDF/A?** Mit veraPDF, dem Referenzprüfer der PDF Association:
@@ -266,6 +268,12 @@ wacz validate -f <datei>.wacz
 ```
 
 Abspielen geht mit ReplayWeb.page (<https://replayweb.page>), auch ohne Internetverbindung.
+
+Ist das Web-Archiv **signiert** (`--wacz-key`, Standard „WACZ Signing and Verification 0.1.0“, anonymer Modus), zeigt ReplayWeb.page die Signatur und den öffentlichen Schlüssel an. Wem der Schlüssel gehört, sagt die Signatur allein nicht: Man vergleicht seine Prüfsumme mit dem Schlüssel, den das Team veröffentlicht hat, und mit `webArchive.signedWith.publicKeySha256` im Beleg-JSON:
+
+```bash
+unzip -p <datei>.wacz datapackage-digest.json | jq -r .signedData.publicKey | base64 -d | shasum -a 256
+```
 
 **6. Welches Zertifikat hatte der Server?**
 

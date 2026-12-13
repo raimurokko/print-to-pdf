@@ -10,10 +10,11 @@
  *   file names (no folders, no "..") are accepted, so a tampered manifest
  *   cannot make the check read files elsewhere.
  */
+import { checkWaczSignature } from './waczsign.ts';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME } from '@print-to-pdf/core';
+import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, EXTRA_TIMESTAMP, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME } from '@print-to-pdf/core';
 import { qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { ListCheck, TrustedLists } from './trustedlist.ts';
@@ -105,6 +106,10 @@ export interface FolderCheck {
   };
   /** Private record next to the folder against the manifest's commitment. */
   readonly privateRecord?: 'matches' | 'differs' | 'not-present';
+  /** Extra time-stamps over the manifest (manifest.2.tsr …), each checked. */
+  readonly extraTimestamps?: ReadonlyArray<{ readonly file: string; readonly status: 'valid' | 'invalid'; readonly genTime?: Date; readonly problem?: string }>;
+  /** Signatures found in web archives (WACZ), each checked. */
+  readonly waczSignatures?: ReadonlyArray<{ readonly file: string; readonly status: 'valid' | 'invalid'; readonly detail: string }>;
 }
 
 /** Manifest entries as read from disk (untrusted). */
@@ -217,7 +222,8 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
   const missing: string[] = [];
   const changed: string[] = [];
   const pdfa: Array<{ path: string; target: string; result: 'pass' | 'fail' | 'error' }> = [];
-  const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, TIMESTAMP_CHECK_NAME]);
+  const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, TIMESTAMP_CHECK_NAME, ...source.names.filter((n) => EXTRA_TIMESTAMP.test(n))]);
+  const waczSignatures: Array<{ file: string; status: 'valid' | 'invalid'; detail: string }> = [];
   for (const file of files) {
     const name = typeof file.path === 'string' ? file.path : '';
     if (name === '' || /[/\\]/u.test(name) || name === '.' || name === '..') {
@@ -234,6 +240,12 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
     if (hash !== file.sha256 || data.length !== file.sizeBytes) {
       changed.push(name);
       continue;
+    }
+    // A signed web archive is checked like a replay tool would (see waczsign.ts).
+    if (name.endsWith('.wacz')) {
+      const sig = checkWaczSignature(data);
+      if (sig.status === 'valid') waczSignatures.push({ file: name, status: 'valid', detail: sig.publicKeySha256 });
+      else if (sig.status === 'invalid') waczSignatures.push({ file: name, status: 'invalid', detail: sig.problem });
     }
     const target = file.pdfa?.target;
     if (validator !== undefined && validator.kind !== 'none' && typeof target === 'string' && /^[23][abu]$/u.test(target)) {
@@ -268,6 +280,20 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
       timestamp = { status: 'invalid', problem: (error as Error).message };
     }
   }
+  // Extra stamps from further authorities: each must be a valid stamp over
+  // the same manifest bytes. Their trust chains are checked like the main one.
+  const extraTimestamps: Array<{ file: string; status: 'valid' | 'invalid'; genTime?: Date; problem?: string }> = [];
+  for (const file of source.names.filter((n) => EXTRA_TIMESTAMP.test(n)).sort()) {
+    const bytes = await source.read(file);
+    if (bytes === undefined) continue;
+    try {
+      const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
+      const { token } = await verifyTimeStamp(bytes, createHash('sha256').update(manifestBytes).digest(), undefined, anchors);
+      extraTimestamps.push({ file, status: 'valid', genTime: token.genTime });
+    } catch (error) {
+      extraTimestamps.push({ file, status: 'invalid', problem: (error as Error).message });
+    }
+  }
   // Chain of custody and private record live next to the folder; both are
   // optional, but if present they must fit this capture.
   const side = dirname(folder);
@@ -287,7 +313,14 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
     privateRecord = bytes === undefined ? 'not-present' : createHash('sha256').update(bytes).digest('hex') === commitment ? 'matches' : 'differs';
   }
   const ok =
-    missing.length === 0 && changed.length === 0 && timestamp.status !== 'invalid' && pdfa.every((p) => p.result !== 'fail') && custody?.status !== 'invalid' && privateRecord !== 'differs';
+    missing.length === 0 &&
+    changed.length === 0 &&
+    timestamp.status !== 'invalid' &&
+    pdfa.every((p) => p.result !== 'fail') &&
+    custody?.status !== 'invalid' &&
+    privateRecord !== 'differs' &&
+    extraTimestamps.every((t) => t.status === 'valid') &&
+    waczSignatures.every((w) => w.status === 'valid');
   return {
     folder,
     id,
@@ -300,5 +333,7 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
     pdfa,
     ...(custody === undefined ? {} : { custody }),
     ...(privateRecord === undefined ? {} : { privateRecord }),
+    ...(extraTimestamps.length === 0 ? {} : { extraTimestamps }),
+    ...(waczSignatures.length === 0 ? {} : { waczSignatures }),
   };
 }

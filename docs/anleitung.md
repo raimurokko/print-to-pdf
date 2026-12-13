@@ -113,7 +113,7 @@ Solange die Vollaufnahme an ist, sehen Sie das **immer**: Das Symbol der Erweite
 **Web-Archiv (WACZ):** Solange die Vollaufnahme an ist, gibt es beim **Rechtsklick auf das Symbol** den Eintrag **„Seite neu laden und mit Web-Archiv (WACZ) speichern“**. Die Erweiterung lädt die Seite dann neu und schneidet dabei alles mit, was die Server liefern. Gut zu wissen:
 
 - Die Seite wird **neu geladen**. Ungespeicherte Eingaben auf der Seite gehen verloren; der Beleg zeigt den Stand nach dem Neuladen. Im Beleg steht dann `"reloadedForArchive": true`. Wechselt die Seite beim Neuladen ihre Adresse (zum Beispiel auf eine Anmeldeseite), wird nicht gespeichert. Seiten, die durch **Absenden eines Formulars** entstanden sind, bitte nicht so speichern – das Neuladen könnte das Formular erneut senden.
-- **Entfernt** werden: Anmelde-Cookies und Anmelde-Kopfzeilen (Cookie, Set-Cookie, Authorization, API-Schlüssel, CSRF- und Sitzungs-Kopfzeilen) sowie alle **gesendeten Formular- und API-Daten**. **Geheime Werte in Adressen** (zum Beispiel `access_token`, `code`, signierte Download-Links) werden durch `REDACTED` ersetzt. Was die Seite **selbst anzeigt oder in ihren Inhalten mitliefert**, bleibt im Archiv – das kann persönliche Daten oder Kennungen enthalten. Der Beleg nennt unter `webArchive`, wie viele Antworten aufgenommen, ausgelassen oder geschwärzt wurden.
+- **Entfernt** werden: Anmelde-Cookies und Anmelde-Kopfzeilen (Cookie, Set-Cookie, Authorization, API-Schlüssel, CSRF- und Sitzungs-Kopfzeilen) sowie alle **gesendeten Formular- und API-Daten**. **Geheime Werte in Adressen** (zum Beispiel `access_token`, `code`, signierte Download-Links) werden durch `REDACTED` ersetzt. Was die Seite **selbst anzeigt oder in ihren Inhalten mitliefert**, bleibt im Archiv – das kann persönliche Daten oder Kennungen enthalten. Der Beleg nennt unter `webArchive`, wie viele Antworten aufgenommen, ausgelassen oder geschwärzt wurden, und bei einem signierten Archiv unter `signedWith` die Prüfsumme des öffentlichen Schlüssels.
 - Inhalte aus eingebetteten Rahmen anderer Websites (zum Beispiel manche Videos oder Werbung) fehlen im Archiv der Erweiterung.
 - Ein normaler Klick auf das Symbol speichert weiter ohne Neuladen und ohne Web-Archiv.
 
@@ -190,12 +190,14 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--no-time-sync` | keine Zeitquelle fragen, nur die Uhr des Rechners nutzen | `--no-time-sync` |
 | `--no-timestamp` | keinen Zeitstempel für `manifest.json` holen | `--no-timestamp` |
 | `--tsa <Adresse>` | eigene Zeitstempelstelle statt DigiCert und Sectigo | `--tsa https://tsa.example.eu/tsp` |
+| `--timestamp-all` | Zeitstempel von **allen** Stellen holen, nicht nur von der ersten, die antwortet (gleichzeitig). Mit `--tsa`: Ihre Stelle plus DigiCert und Sectigo. Der erste heißt `manifest.tsr`, weitere `manifest.2.tsr` usw. | `--timestamp-all` |
 | `--tsa-qualified` | Sie geben an, die eigene Stelle sei **qualifiziert** nach eIDAS (wird als Ihre Angabe vermerkt) | `--tsa-qualified` |
 | `--tsa-auth`, `--tsa-secret`, `--tsa-user`, `--tsa-cert` | Anmeldung bei der eigenen Stelle, siehe [Qualifizierter Zeitstempel](#qualifizierter-zeitstempel-eidas) | `--tsa-auth basic --tsa-secret "keychain:Meine TSA"` |
 | `--no-trusted-list` | die eigene Stelle nicht mit der EU-Vertrauensliste prüfen | `--no-trusted-list` |
 | `--no-mhtml` | keine MHTML-Datei | `--no-mhtml` |
 | `--no-screenshot` | kein Bildschirmfoto der ganzen Seite | `--no-screenshot` |
 | `--no-wacz` | kein Web-Archiv (WACZ) | `--no-wacz` |
+| `--wacz-key <Verweis>` | Web-Archiv **signieren** (WACZ Signing 0.1.0, anonym). Der Schlüssel kommt aus dem Schlüsselbund oder einer Variable, nie von der Befehlszeile. Einen Schlüssel legen Sie mit `print-to-pdf wacz-key <Datei>` an; danach in den Schlüsselbund übernehmen und die Datei löschen. Den öffentlichen Schlüssel kann Ihr Team veröffentlichen. | `--wacz-key keychain:WACZ` |
 | `--no-network-evidence` | keine Netzbelege (Server-IP, Weiterleitungen, Kopfzeilen, TLS-Zertifikate, DNS-Abfrage) | `--no-network-evidence` |
 | `--no-tdm-check` | `tdmrep.json` und `robots.txt` des Servers nicht abrufen (Vorbehalt für Text und Data Mining; Kopfzeilen und Meta-Tags werden trotzdem gelesen) | `--no-tdm-check` |
 | `--bundle zip` | jeden Beleg als **eine ZIP-Datei** `…__ptp.zip` ablegen statt als Ordner; entpackt ergibt sie denselben Ordner | `--bundle zip` |

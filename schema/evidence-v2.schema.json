@@ -157,7 +157,8 @@
         "answers": { "type": "integer", "minimum": 0 },
         "skippedAnswers": { "type": "integer", "minimum": 0, "description": "Left out: too large, or no content available" },
         "credentialsRemoved": { "type": "boolean", "description": "Sign-in headers and request bodies removed, secret values in addresses replaced (extension: user's own view)" },
-        "redactedAddresses": { "type": "integer", "minimum": 0 }
+        "redactedAddresses": { "type": "integer", "minimum": 0 },
+        "signedWith": { "type": "object", "description": "Set if the WACZ carries an anonymous signature (WACZ Signing and Verification 0.1.0): SHA-256 of the public key (SPKI, hex), to compare with a key the team has published.", "required": ["publicKeySha256", "standard"], "additionalProperties": false, "properties": { "publicKeySha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "standard": { "const": "WACZ Signing and Verification 0.1.0 (anonymous)" } } }
       }
     },
     "network": {

@@ -498,13 +498,30 @@ export async function buildWarc(exchanges: readonly Exchange[], info: { readonly
 }
 
 /**
+ * Signs the text "sha256:<hex>" of datapackage.json for WACZ Signing and
+ * Verification 0.1.0, anonymous mode: ECDSA P-384 with SHA-256, signature as
+ * raw r||s, both values in standard Base64 (public key as SPKI), the form
+ * the Webrecorder tools write and check.
+ */
+export type WaczSigner = (hash: string) => Promise<{ readonly signature: string; readonly publicKey: string }>;
+
+/** Version of WACZ Signing and Verification that is written. */
+export const WACZ_AUTH_VERSION = '0.1.0';
+
+/**
  * What: Builds a WACZ 1.1 package: WARC, index, page list, datapackage.
  * Why: One file that replay tools open directly.
  * Security/quality: The datapackage lists every file with its SHA-256; a
  *   second small file holds the hash of the datapackage itself, so any
- *   change inside the package can be detected.
+ *   change inside the package can be detected. With a signer, that small
+ *   file also carries an anonymous signature (WACZ Signing and Verification
+ *   0.1.0); the private key never enters this module.
  */
-export async function buildWacz(exchanges: readonly Exchange[], page: { readonly url: string; readonly title: string; readonly date: Date; readonly software: string }): Promise<Uint8Array> {
+export async function buildWacz(
+  exchanges: readonly Exchange[],
+  page: { readonly url: string; readonly title: string; readonly date: Date; readonly software: string },
+  sign?: WaczSigner,
+): Promise<Uint8Array> {
   const { warc, cdx } = await buildWarc(exchanges, { software: page.software, date: page.date });
   const enc = new TextEncoder();
   const pages = enc.encode(
@@ -526,7 +543,16 @@ export async function buildWacz(exchanges: readonly Exchange[], page: { readonly
     mainPageDate: page.date.toISOString(),
     resources: await Promise.all(files.map(async (f) => ({ name: f.name, path: f.path, hash: await digest(f.data), bytes: f.data.length }))),
   }, null, 2)}\n`);
-  const datapackageDigest = enc.encode(`${JSON.stringify({ path: 'datapackage.json', hash: await digest(datapackage) })}\n`);
+  const hash = await digest(datapackage);
+  // Optional signature (anonymous mode): "created" must equal the package's
+  // own "created", as verifiers compare the two. No other fields are allowed
+  // in this mode; the time of the capture is proven by the time-stamp over
+  // the capture's manifest, which lists the WACZ with its checksum.
+  const signedData =
+    sign === undefined
+      ? undefined
+      : { hash, created: page.date.toISOString(), software: page.software, version: WACZ_AUTH_VERSION, ...(await sign(hash)) };
+  const datapackageDigest = enc.encode(`${JSON.stringify({ path: 'datapackage.json', hash, ...(signedData === undefined ? {} : { signedData }) })}\n`);
   return buildZip([
     ...files.map((f) => ({ name: f.path, data: f.data, deflate: f.deflate })),
     { name: 'datapackage.json', data: datapackage, deflate: true },

@@ -20,7 +20,7 @@ import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
   buildManifest, bundleFileName, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, custodyFileName, nextCustodyLine, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
-  mediaTypeOf, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
+  extraTimestampName, mediaTypeOf, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
 
@@ -105,6 +105,8 @@ export interface StampOutcome {
   readonly check?: Uint8Array;
   /** Level from that check, for the index. */
   readonly qualified?: string;
+  /** Further stamps over the same manifest (--timestamp-all), in list order. */
+  readonly extra?: ReadonlyArray<{ readonly response: Uint8Array; readonly genTime: Date; readonly authority: string }>;
 }
 
 /** Result of saving one capture. */
@@ -193,6 +195,9 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   const stamp = content.stampManifest === undefined ? undefined : await content.stampManifest(manifestBytes);
   if (stamp !== undefined) await writeFile(join(path, TIMESTAMP_NAME), stamp.response, { flag: 'wx', mode: 0o644 });
   if (stamp?.check !== undefined) await writeFile(join(path, TIMESTAMP_CHECK_NAME), stamp.check, { flag: 'wx', mode: 0o644 });
+  // Extra stamps are independent proofs over the same manifest bytes; they
+  // need no listing, as each names the manifest's hash itself.
+  for (const [i, more] of (stamp?.extra ?? []).entries()) await writeFile(join(path, extraTimestampName(i + 2)), more.response, { flag: 'wx', mode: 0o644 });
   // First link of the chain of custody: names the manifest (and its
   // time-stamp), so the chain is anchored in the time-stamped capture.
   let custodyPath: string | undefined;

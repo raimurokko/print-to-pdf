@@ -249,6 +249,8 @@ jq -r .timestamp.anchorCertificate manifest.tsr.json > anchor.pem
 openssl ts -verify -data manifest.json -in manifest.tsr -CAfile anchor.pem -partial_chain
 ```
 
+If the capture was made with `--timestamp-all`, further time-stamps lie next to it (`manifest.2.tsr`, `manifest.3.tsr` …), each from another authority over **the same** file `manifest.json`. Each one is checked the same way (`-in manifest.2.tsr`). Several independent authorities keep the capture sound even if one authority later becomes unreliable or its certificate is revoked.
+
 **3. Was the time-stamp authority qualified?** `manifest.tsr.json` names country, list, provider and service. This can be looked up in the European Commission's eIDAS dashboard (<https://eidas.ec.europa.eu/efda/>), or with `print-to-pdf validate`, which checks the signed lists again.
 
 **4. Is the PDF valid PDF/A?** With veraPDF, the reference checker of the PDF Association:
@@ -266,6 +268,12 @@ wacz validate -f <file>.wacz
 ```
 
 It can be replayed with ReplayWeb.page (<https://replayweb.page>), also without an internet connection.
+
+If the web archive is **signed** (`--wacz-key`, standard "WACZ Signing and Verification 0.1.0", anonymous mode), ReplayWeb.page shows the signature and the public key. The signature alone does not say whose key it is: compare its checksum with the key the team has published and with `webArchive.signedWith.publicKeySha256` in the evidence JSON:
+
+```bash
+unzip -p <file>.wacz datapackage-digest.json | jq -r .signedData.publicKey | base64 -d | shasum -a 256
+```
 
 **6. Which certificate did the server have?**
 

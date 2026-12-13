@@ -21,7 +21,8 @@ import { syncClock, TIME_SOURCES } from './timesync.ts';
 import { loadExtractor } from './extractor.ts';
 import { captureFolders, checkFolder } from './check.ts';
 import { buildWacz } from './warc.ts';
-import { describeRef, resolveCredentials, SecretError, type Credentials } from './secrets.ts';
+import { describeRef, readSecret, resolveCredentials, SecretError, type Credentials } from './secrets.ts';
+import { checkWaczSignature, loadWaczKey, publicKeyOf, waczSigner, WACZ_SIGNING_STANDARD, writeNewWaczKey } from './waczsign.ts';
 import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts';
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
@@ -163,6 +164,7 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'tag': return m.badTag;
     case 'collector': return m.badCollector;
     case 'action': return m.badAction;
+    case 'wacz-key': return m.badWaczKey;
   }
 }
 
@@ -222,6 +224,19 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     } catch (error) {
       io.err(m.cannotRead(folder, reason(error, '')));
       emit('error', { code: 'usage', message: m.cannotRead(folder, reason(error, '')) });
+      return EXIT.usage;
+    }
+  }
+  if (options.command === 'wacz-key') {
+    const file = resolveOutDir(options.input ?? '', process.cwd());
+    try {
+      const made = await writeNewWaczKey(file);
+      io.out(m.waczKeyWritten(file, made.publicKey, made.sha256));
+      emit('wacz-key', { file, publicKey: made.publicKey, publicKeySha256: made.sha256 });
+      return EXIT.ok;
+    } catch {
+      io.err(m.badWaczKey);
+      emit('error', { code: 'usage', message: m.badWaczKey });
       return EXIT.usage;
     }
   }
@@ -310,6 +325,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         io.out(m.custodyInfo(r.custody.events, r.custody.stamped, lastAt));
       }
       if (r.privateRecord !== undefined) (r.privateRecord === 'differs' ? io.err : io.out)(m.privateInfo(r.privateRecord));
+      for (const t of r.extraTimestamps ?? []) (t.status === 'valid' ? io.out : io.err)(m.extraStampLine(t.file, t.status, t.genTime === undefined ? (t.problem ?? '') : formatIsoWithOffset(t.genTime, localOffsetMinutes(t.genTime))));
+      for (const w of r.waczSignatures ?? []) (w.status === 'valid' ? io.out : io.err)(m.waczSignatureLine(w.file, w.status, w.detail));
       emit('validated', {
         id: r.id,
         folder: r.folder,
@@ -405,7 +422,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   // the tool; say so before saving, without stopping.
   const late = overdue(loadReferences());
   if (late.length > 0) io.err(m.referencesOverdue(late.map((r) => `${options.locale === 'de' ? (r.nameDe ?? r.name) : r.name} (${r.checkedAt})`)));
-  const authorities = options.tsa === undefined ? DEFAULT_AUTHORITIES : [options.tsa];
+  // With --timestamp-all every authority in the list stamps; the user's own
+  // authority stays first, so its stamp is the main one (manifest.tsr).
+  const authorities = options.tsa === undefined ? DEFAULT_AUTHORITIES : options.timestampAll ? [options.tsa, ...DEFAULT_AUTHORITIES] : [options.tsa];
   // Trusted lists are only loaded for the user's own authority, and only
   // when a time-stamp needs them.
   const lists: TrustedLists | undefined = options.tsa !== undefined && options.timestamp && options.trustedList ? indexLists : undefined;
@@ -421,6 +440,21 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       io.out(m.secretRead(describeRef(options.tsa.auth.secret)));
     } catch (error) {
       const text = error instanceof SecretError ? m.secretProblem(error.reason, error.message) : m.secretProblem('failed', describeRef(options.tsa.auth.secret));
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    }
+  }
+  // The WACZ signing key is read once, before any page is saved; a key that
+  // cannot be used stops the run, as the user asked for signed archives.
+  let waczSign: { signer: ReturnType<typeof waczSigner>; publicKeySha256: string } | undefined;
+  if (options.waczKey !== undefined && options.wacz) {
+    try {
+      const key = loadWaczKey((await readSecret(options.waczKey, env)).value);
+      waczSign = { signer: waczSigner(key), publicKeySha256: publicKeyOf(key).sha256 };
+      io.out(m.waczKeyRead(describeRef(options.waczKey)));
+    } catch (error) {
+      const text = error instanceof SecretError ? m.secretProblem(error.reason, error.message) : m.waczKeyProblem((error as Error).message);
       io.err(text);
       emit('error', { code: 'usage', message: text });
       return EXIT.usage;
@@ -489,6 +523,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     clock: clock.method === 'system' ? 'system' : `${clock.method} ${clock.server ?? ''}`.trim(),
     timestamp: options.timestamp,
     timestampAuthorities: options.timestamp ? authorities.map((a) => a.name).join(', ') : 'off',
+    timestampAll: options.timestamp && options.timestampAll,
+    waczSigned: waczSign !== undefined,
     trustedList: options.tsa !== undefined && options.timestamp && options.trustedList,
     tlp: options.tlp,
     locale: options.locale,
@@ -572,7 +608,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
               role: 'wacz',
               // The browser stamps answers with its own wall clock; apply the
               // same correction as for the retrieval time.
-              data: await log.run('build-web-archive', () => buildWacz(exchanges.map((x) => ({ ...x, date: new Date(x.date.getTime() - clockOffsetMs) })), { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }), (b) => `${b.byteLength} bytes`),
+              data: await log.run('build-web-archive', () => buildWacz(exchanges.map((x) => ({ ...x, date: new Date(x.date.getTime() - clockOffsetMs) })), { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }, waczSign?.signer), (b) => `${b.byteLength} bytes${waczSign === undefined ? '' : ', signed'}`),
             });
           }
         }
@@ -581,6 +617,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         let stampAuthority = '';
         let stampLevel: QualifiedLevel | undefined;
         let stampList: ListCheck | undefined;
+        let extraStamps: string[] = [];
+        let extraFailed: string[] = [];
         const bundle = await saveBundle(folder, capture, {
           pdf: main.bytes,
           pdfa: main.status,
@@ -608,7 +646,15 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
               clock,
               ...(result.exchanges === undefined
                 ? {}
-                : { webArchive: { answers: result.exchanges.length, skippedAnswers: result.skippedAnswers ?? 0, credentialsRemoved: false, redactedAddresses: 0 } }),
+                : {
+                    webArchive: {
+                      answers: result.exchanges.length,
+                      skippedAnswers: result.skippedAnswers ?? 0,
+                      credentialsRemoved: false,
+                      redactedAddresses: 0,
+                      ...(waczSign === undefined || result.exchanges.length === 0 ? {} : { signedWith: { publicKeySha256: waczSign.publicKeySha256, standard: WACZ_SIGNING_STANDARD } }),
+                    },
+                  }),
               ...(options.rating === undefined ? {} : { rating: options.rating }),
               ...(network === undefined ? {} : { network }),
               tdm,
@@ -644,19 +690,28 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           ...(options.timestamp
             ? {
                 stampManifest: async (manifest: Uint8Array) => {
-                  const stamped = await stampBytes(manifest, authorities, {
+                  const stampOptions = {
                     ...(credentials === undefined ? {} : { credentials }),
-                    ...(lists === undefined ? {} : { anchors: (chain) => lists.anchors(chain) }),
-                  });
+                    ...(lists === undefined ? {} : { anchors: (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain) }),
+                  };
+                  // Normally the first authority that answers stamps. With
+                  // --timestamp-all every authority is asked at the same
+                  // time; the first success in list order is the main stamp,
+                  // the others are kept as extra stamps over the same bytes.
+                  const all = options.timestampAll ? await Promise.all(authorities.map((a) => stampBytes(manifest, [a], stampOptions))) : [await stampBytes(manifest, authorities, stampOptions)];
+                  const stamped = all.find((s) => s.result !== undefined) ?? { result: undefined, errors: all.flatMap((s) => s.errors) };
                   if (stamped.result === undefined) {
                     stampProblem = stamped.errors.join('; ');
                     return undefined;
                   }
                   const got = stamped.result;
+                  const extra = all.filter((s) => s !== stamped && s.result !== undefined).map((s) => ({ response: s.result!.response, genTime: s.result!.genTime, authority: s.result!.authority.name }));
+                  extraStamps = extra.map((e) => e.authority);
+                  extraFailed = options.timestampAll ? all.filter((s) => s.result === undefined).flatMap((s) => s.errors.map((e) => e.split(':')[0] ?? e)) : [];
                   stampAuthority = got.authority.name;
                   // Only the user's own authority gets a qualification check;
                   // the built-in free ones are not qualified.
-                  if (got.authority.builtIn === true) return { response: got.response, genTime: got.genTime };
+                  if (got.authority.builtIn === true) return { response: got.response, genTime: got.genTime, extra };
                   stampList = lists === undefined ? undefined : await lists.check(got.chain, got.genTime);
                   stampLevel = qualifiedLevel(stampList, got.qualifiedStatement, got.authority.qualified);
                   const record = qualificationRecord({ ...got, authority: got.authority.name }, stampList, got.authority.qualified, now());
@@ -665,6 +720,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
                     genTime: got.genTime,
                     check: new TextEncoder().encode(`${JSON.stringify(record, null, 2)}\n`),
                     qualified: stampLevel,
+                    extra,
                   };
                 },
               }
@@ -706,10 +762,12 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           io.out(m.stampOk(stampAuthority, formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt))));
           if (stampLevel !== undefined) io.out(m.stampQualified(stampLevel, listDetail(stampList)));
           if (bundle.custodyStampFailed === true) io.err(m.custodyStampFailed(1));
+          if (options.timestampAll) io.out(m.stampsExtra(extraStamps, extraFailed));
         } else if (stampProblem !== undefined) {
           io.err(m.stampFailed(stampProblem));
         }
         if (network !== undefined) io.out(m.networkSaved(network));
+        if (waczSign !== undefined && extras.some((e) => e.role === 'wacz')) io.out(m.waczSigned(waczSign.publicKeySha256));
         io.out(m.tdmInfo(tdm));
         if (filters !== undefined) io.out(m.blockedCount(result.blockedRequests));
       } catch (error) {
