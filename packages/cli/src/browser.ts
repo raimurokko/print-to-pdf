@@ -94,6 +94,11 @@ export interface PageResult {
   readonly skippedAnswers?: number;
   /** Redirects, server address, headers, TLS and DNS (before redaction). */
   readonly network?: RawNetwork;
+  /**
+   * Header fields of the page's own answer, read for the TDMRep check
+   * even without network facts; never written to the record as a whole.
+   */
+  readonly mainHeaders?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -146,6 +151,7 @@ export async function capturePageAt(
     const watcher = options.network === true ? await NetworkWatcher.start((await page.createCDPSession()) as unknown as EventSession) : undefined;
     const response = await log.run('load-page', () => page.goto(url, { waitUntil: 'load' }), (r) => `HTTP ${r?.status() ?? 0}`);
     const status = response?.status() ?? 0;
+    const mainHeaders = response?.headers();
     if (status >= 400) throw new PageError(options.httpError(status));
     await log.run('wait-for-quiet-network', () => settle(page));
     await log.run('scroll-for-lazy-content', async () => {
@@ -182,6 +188,7 @@ export async function capturePageAt(
         : await log.run('network-facts', () => watcher.finish(options.now?.() ?? new Date()), (n) => (n === undefined ? 'none' : `${n.hops.length} steps${n.tls === undefined ? '' : `, ${n.tls.protocol}`}`)).catch(() => undefined);
     return {
       ...(network === undefined ? {} : { network }),
+      ...(mainHeaders === undefined ? {} : { mainHeaders }),
       capture,
       blockedRequests: stats.blockedRequests,
       hiddenElements,

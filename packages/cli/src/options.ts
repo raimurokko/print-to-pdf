@@ -53,6 +53,8 @@ export interface CliOptions {
   readonly trustedList: boolean;
   /** Record redirects, server address, headers, TLS and DNS (default true). */
   readonly networkEvidence: boolean;
+  /** Fetch tdmrep.json and robots.txt of the page's server (default true). */
+  readonly tdmCheck: boolean;
   /** Save article text (Markdown), page facts and identifiers (default true). */
   readonly article: boolean;
   /** Save the page as MHTML (default true). */
@@ -244,6 +246,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'tsa-cert': { type: 'string' },
       'no-trusted-list': { type: 'boolean', default: false },
       'no-network-evidence': { type: 'boolean', default: false },
+      'no-tdm-check': { type: 'boolean', default: false },
       topic: { type: 'string', multiple: true },
       collector: { type: 'string' },
       persona: { type: 'string' },
@@ -329,6 +332,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     timestamp: values['no-timestamp'] !== true,
     trustedList: values['no-trusted-list'] !== true,
     networkEvidence: values['no-network-evidence'] !== true,
+    tdmCheck: values['no-tdm-check'] !== true,
     article: values['no-article'] !== true,
     mhtml: values['no-mhtml'] !== true,
     screenshot: values['no-screenshot'] !== true,

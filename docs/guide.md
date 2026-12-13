@@ -195,6 +195,7 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--no-screenshot` | no screenshot of the whole page | `--no-screenshot` |
 | `--no-wacz` | no web archive (WACZ) | `--no-wacz` |
 | `--no-network-evidence` | no network facts (server IP, redirects, headers, TLS certificates, DNS query) | `--no-network-evidence` |
+| `--no-tdm-check` | do not fetch `tdmrep.json` and `robots.txt` of the server (text and data mining reservation; headers and meta elements are still read) | `--no-tdm-check` |
 | `--bundle zip` | save each capture as **one ZIP file** `…__ptp.zip` instead of a folder; unpacked it gives the same folder | `--bundle zip` |
 | `--json` | for programs: one JSON line per event (see 3.4) | `--json` |
 | `--no-article` | no text version (Markdown), no page facts and identifiers | `--no-article` |
@@ -420,6 +421,11 @@ node packages/cli/src/main.ts index ~/Downloads
   - `dns`: an own query of the name right after loading (A, AAAA, CNAME) and whether the server IP is among the answers. Chrome may use another DNS service; the server IP under `hops` is what counts.
   - **Blacked out** is what says something about you or your network: cookie values (only names stay), headers with your IP, IP addresses in other headers, secrets in addresses. A server IP from a private range (proxy, company network) appears as `REDACTED-PRIVATE`, with `viaPrivateAddress: true`. The count is under `redactions`. What your browser **sends** (request headers) is never recorded.
   - Switch off with `--no-network-evidence`.
+- `tdm` – **text and data mining reservation**: did the rights holder state, in a machine-readable way, that their content should not be analysed automatically (for example to train AI)? In the EU, rights holders may reserve this (Art. 4(3) of Directive (EU) 2019/790). The tool **records** what it finds; it does not decide whether an analysis is allowed.
+  - Sources: the **TDMRep** protocol (file `/.well-known/tdmrep.json`, header `tdm-reservation`, meta element `tdm-reservation`) and rules in **`robots.txt`** that keep known AI crawlers away from the page.
+  - `status`: `reserved`, `not-reserved` (expressly not reserved), `none-found` (nothing found – **does not mean "allowed"**, because a reservation may also be in the terms of use) or `unknown` (could not be checked).
+  - `findings` names each finding, `checked` each source looked at with its outcome, `checkedAt` the time. Whether a `robots.txt` entry is enough as a reservation in law is disputed; that is why the source is always given.
+  - The note is also in the header of the text version (`tdm:`) and in the report. For this, the command line fetches two small files once per server (switch off with `--no-tdm-check`); the extension reads only the meta element.
 - `finalUrlRedacted` – `true` if the page address contained your **IP address** (some bot check pages do this). It is replaced by `REDACTED-IP` throughout the capture: in the PDF header, the file name, the JSON and the text version. Only a web archive (WACZ) made by the command line keeps the original address.
 - `privateViewCapture` – extension only: `true` if MHTML and screenshot of your own view were saved (full capture, see 2.5)
 - `adBlocking.mode`: `filter-lists` = with ad filter (command line), `off` = no filter (`--no-adblock`), `unavailable` = filter wanted but lists could not be loaded, `browser` = printed as the page looked in your Chrome (extension)

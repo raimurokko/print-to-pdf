@@ -4,7 +4,7 @@
  * Security/quality: Values from outside (addresses, error texts) are passed in
  *   as arguments and printed as plain text; nothing is interpreted.
  */
-import type { CaptureNote, Locale, NetworkEvidence } from '@print-to-pdf/core';
+import type { CaptureNote, Locale, NetworkEvidence, TdmEvidence } from '@print-to-pdf/core';
 
 /** Texts of the command-line tool. */
 export interface CliMessages {
@@ -46,6 +46,7 @@ export interface CliMessages {
   readonly stampQualified: (level: 'verified-by-trusted-list' | 'stated-by-authority' | 'stated-by-user' | 'no', detail: string) => string;
   readonly trustedListOff: string;
   readonly networkSaved: (network: NetworkEvidence) => string;
+  readonly tdmInfo: (tdm: TdmEvidence) => string;
   readonly referencesHeader: string;
   readonly referenceLine: (name: string, asOf: string | undefined, checkedAt: string) => string;
   readonly referencesOverdue: (names: readonly string[]) => string;
@@ -173,6 +174,9 @@ const de: CliMessages = {
     '  --collector-name, --collector-ip  Klarname und eigene IP, nur mit --private-record',
     '  --no-network-evidence keine Netzbelege (Server-IP, Weiterleitungen, Header,',
     '                        TLS-Zertifikate, DNS-Abfrage)',
+    '  --no-tdm-check        tdmrep.json und robots.txt des Servers nicht abrufen',
+    '                        (Vorbehalt für Text und Data Mining; Header und Meta',
+    '                        werden trotzdem gelesen)',
     '  --no-article          keine Textfassung (Markdown), keine Seitendaten',
     '  --no-mhtml            keine MHTML-Datei',
     '  --no-screenshot       kein Bildschirmfoto der ganzen Seite',
@@ -248,6 +252,15 @@ const de: CliMessages = {
       n.dns === undefined ? 'ohne DNS' : n.dns.serverAddressListed === false ? 'DNS nennt eine andere Adresse' : 'DNS passt',
     ];
     return `      Netzbelege: ${parts.join(', ')}${n.redactions > 0 ? ` (${n.redactions} Werte geschwärzt)` : ''}`;
+  },
+  tdmInfo: (t) => {
+    const where = [...new Set(t.findings.map((f) => f.source))].join(', ');
+    return {
+      reserved: `      Text und Data Mining: VORBEHALTEN (${where}). Rechte prüfen, bevor die Inhalte automatisch ausgewertet werden.`,
+      'not-reserved': `      Text und Data Mining: ausdrücklich nicht vorbehalten (${where}).`,
+      'none-found': '      Text und Data Mining: kein maschinenlesbarer Vorbehalt gefunden. Das heißt nicht, dass es erlaubt ist.',
+      unknown: '      Text und Data Mining: nicht geprüft.',
+    }[t.status];
   },
   secretProblem: (reason, ref) =>
     ({
@@ -369,6 +382,9 @@ const en: CliMessages = {
     '  --collector-name, --collector-ip  real name and own IP, only with --private-record',
     '  --no-network-evidence no network facts (server IP, redirects, headers,',
     '                        TLS certificates, DNS query)',
+    '  --no-tdm-check        do not fetch tdmrep.json and robots.txt of the server',
+    '                        (reservation of text and data mining; header and meta',
+    '                        are still read)',
     '  --no-article          no text version (Markdown), no page facts',
     '  --no-mhtml            no MHTML file',
     '  --no-screenshot       no screenshot of the whole page',
@@ -443,6 +459,15 @@ const en: CliMessages = {
       n.dns === undefined ? 'no DNS' : n.dns.serverAddressListed === false ? 'DNS names another address' : 'DNS matches',
     ];
     return `      Network facts: ${parts.join(', ')}${n.redactions > 0 ? ` (${n.redactions} values blacked out)` : ''}`;
+  },
+  tdmInfo: (t) => {
+    const where = [...new Set(t.findings.map((f) => f.source))].join(', ');
+    return {
+      reserved: `      Text and data mining: RESERVED (${where}). Check the rights before the content is analysed automatically.`,
+      'not-reserved': `      Text and data mining: expressly not reserved (${where}).`,
+      'none-found': '      Text and data mining: no machine-readable reservation found. This does not mean that it is allowed.',
+      unknown: '      Text and data mining: not checked.',
+    }[t.status];
   },
   secretProblem: (reason, ref) =>
     ({

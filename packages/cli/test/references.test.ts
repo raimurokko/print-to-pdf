@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { FILTER_LISTS, LIST_BASE_URL } from '../src/adblock.ts';
 import { ageInDays, loadReferences, overdue, type Reference } from '../src/references.ts';
+import { AI_CRAWLER_FINGERPRINTS, AI_CRAWLERS } from '../src/tdm.ts';
 import { DEFAULT_AUTHORITIES } from '../src/timestamp.ts';
 import { TIME_SOURCES } from '../src/timesync.ts';
 import { LOTL_ANCHOR, LOTL_SIGNER_SHA256, LOTL_URL } from '../src/trustedlist.ts';
@@ -38,6 +39,10 @@ describe('references.json', () => {
     const filters = get('filter-lists').value as { base: string; lists: string[] };
     assert.equal(filters.base, LIST_BASE_URL);
     assert.deepEqual(filters.lists, [...FILTER_LISTS]);
+  });
+
+  it('counts the AI crawlers of the code', () => {
+    assert.deepEqual(get('ai-crawlers').value, { named: AI_CRAWLERS.length, fingerprints: AI_CRAWLER_FINGERPRINTS.length });
   });
 
   it('lists the codes of the GI-TOC topic scheme exactly as the code uses them', () => {

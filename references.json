@@ -171,6 +171,34 @@
       "checkedAt": "2026-12-13",
       "checkEveryDays": 180,
       "note": "Checked against ocindex.net on 2026-12-13: editions 2019, 2021, 2023, 2025; the 2025 criminal markets match these codes. A new edition with new markets needs a code change."
+    },
+    {
+      "id": "ai-crawlers",
+      "name": "Product tokens of AI crawlers looked for in robots.txt (reservation of text and data mining)",
+      "nameDe": "Kennungen von KI-Crawlern, nach denen in robots.txt gesucht wird (Vorbehalt für Text und Data Mining)",
+      "source": "https://github.com/ai-robots-txt/ai.robots.txt",
+      "value": {
+        "named": 26,
+        "fingerprints": 5
+      },
+      "asOf": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 90,
+      "note": "Short list of crawlers documented by their operators; every name is also in the larger community list named as source, which refs:check compares."
+    },
+    {
+      "id": "tdmrep",
+      "name": "TDM Reservation Protocol (TDMRep), W3C Community Group final report",
+      "nameDe": "TDM Reservation Protocol (TDMRep), Abschlussbericht der W3C Community Group",
+      "source": "https://www.w3.org/community/reports/tdmrep/CG-FINAL-tdmrep-20240510/",
+      "value": {
+        "report": "CG-FINAL-tdmrep-20240510"
+      },
+      "asOf": "2024-05-10",
+      "updatedAt": "2026-12-13",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 180
     }
   ]
 }

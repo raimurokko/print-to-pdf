@@ -12,7 +12,10 @@
  *   - the built-in time-stamp authorities and NTS time servers: a real
  *     time-stamp over a fixed test value, a real NTS time query;
  *   - the filter lists: each file reachable;
- *   - the media list: age of its oldest check.
+ *   - the media list: age of its oldest check;
+ *   - the AI crawler list: every name (and fingerprint) still in the larger
+ *     community list, and how many names that list has besides;
+ *   - the TDMRep report: still published at its address.
  * Why: Keys, addresses and lists change. This makes upkeep a routine with
  *   a date instead of a surprise (a release needs a check at most 7 days
  *   old).
@@ -32,6 +35,7 @@ import { FILTER_LISTS, LIST_BASE_URL } from '../packages/cli/src/adblock.ts';
 import { syncClock, TIME_SOURCES } from '../packages/cli/src/timesync.ts';
 import { DEFAULT_AUTHORITIES, stampBytes } from '../packages/cli/src/timestamp.ts';
 import { fetchList, followPivots, LOTL_SIGNER_SHA256, LOTL_URL, readLotl, readNationalList } from '../packages/cli/src/trustedlist.ts';
+import { AI_CRAWLER_FINGERPRINTS, AI_CRAWLERS } from '../packages/cli/src/tdm.ts';
 import { VERAPDF_IMAGE } from '../packages/cli/src/validate.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -183,6 +187,31 @@ async function checkMediaList(): Promise<Outcome> {
 }
 
 /**
+ * What: Compares the built-in AI crawler list with the community list.
+ * Why: Crawlers are renamed or retired; a name that vanished upstream needs
+ *   a look, new names upstream may be worth adding (by a reviewed change).
+ * Security/quality: Reads the public JSON file only; nothing is taken over.
+ */
+async function checkAiCrawlers(): Promise<Outcome> {
+  const upstream = Object.keys(JSON.parse(await getText('https://raw.githubusercontent.com/ai-robots-txt/ai.robots.txt/main/robots.json')) as Record<string, unknown>).map((k) => k.toLowerCase());
+  const known = new Set(upstream);
+  const gone = AI_CRAWLERS.filter((a) => !known.has(a.toLowerCase()));
+  const hashes = new Set(upstream.map((k) => createHash('sha256').update(k).digest('hex')));
+  const goneHashes = AI_CRAWLER_FINGERPRINTS.filter((f) => !hashes.has(f)).length;
+  const lines = [`  ${AI_CRAWLERS.length} names and ${AI_CRAWLER_FINGERPRINTS.length} fingerprints built in; the community list has ${upstream.length} entries`];
+  if (gone.length > 0) lines.push(`  ! no longer listed there: ${gone.join(', ')}`);
+  if (goneHashes > 0) lines.push(`  ! ${goneHashes} fingerprint(s) no longer listed there`);
+  return { ok: gone.length === 0 && goneHashes === 0, lines };
+}
+
+/** Checks that the TDMRep report is still published. */
+async function checkTdmrep(): Promise<Outcome> {
+  const text = await getText('https://www.w3.org/community/reports/tdmrep/CG-FINAL-tdmrep-20240510/');
+  const ok = text.includes('tdm-reservation');
+  return { ok, lines: [ok ? '  report reachable' : '  ! report changed (no "tdm-reservation")'] };
+}
+
+/**
  * What: Runs all checks, prints a report and updates references.json.
  * Why: One command for the monthly and pre-release routine.
  * Security/quality: A failing check never blocks the others; its entry
@@ -210,6 +239,8 @@ async function main(): Promise<void> {
   await attempt('time-sources', checkTimeSources);
   await attempt('filter-lists', checkFilterLists);
   await attempt('media-list', checkMediaList);
+  await attempt('ai-crawlers', checkAiCrawlers);
+  await attempt('tdmrep', checkTdmrep);
 
   let problems = 0;
   for (const entry of data.references) {

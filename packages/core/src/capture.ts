@@ -11,6 +11,7 @@
  *   reset afterwards, so a page in the user's own browser is left as it was.
  */
 
+import { tdmLine, type TdmClaim, type TdmEvidence } from './tdm.ts';
 import { toPdfA, type PdfALevel, type PdfAttachment } from './pdf-metadata.ts';
 import {
   buildEvidenceRecord, buildPdfDocumentInfo, sha256Hex, type AdBlocking, type CaptureEffect, type Collector, type CaptureSource, type ClockInfo, type PageRecord, type WebArchiveInfo, type EvidenceFile, type EvidenceRecord,
@@ -90,6 +91,8 @@ export interface Capture {
   readonly articleBody?: string;
   /** Blocks removed from the article Markdown by the noise rules. */
   readonly articleCleanedBlocks?: number;
+  /** TDMRep meta elements of the page, if set; summed up by the front end. */
+  readonly tdmMeta?: TdmClaim;
   /** The page as MHTML, if asked for and made. */
   readonly mhtml?: Uint8Array;
   /** PNG of the whole page in screen view, if asked for and made. */
@@ -174,6 +177,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   let page: PageRecord | undefined;
   let articleBody: string | undefined;
   let articleCleanedBlocks: number | undefined;
+  let tdmMeta: TdmClaim | undefined;
   let visibleText = '';
   if (options.extractor !== undefined) {
     const extract = await extractPage(send, options.extractor, info.url);
@@ -187,6 +191,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     };
     articleBody = extract.markdown;
     articleCleanedBlocks = extract.cleanedBlocks;
+    tdmMeta = extract.tdmMeta;
     visibleText = extract.text;
   }
   // Screen-view files are made before the print view is switched on.
@@ -250,6 +255,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     ...(page === undefined ? {} : { page }),
     ...(articleBody === undefined ? {} : { articleBody }),
     ...(articleCleanedBlocks === undefined ? {} : { articleCleanedBlocks }),
+    ...(tdmMeta === undefined ? {} : { tdmMeta }),
     ...(mhtml === undefined ? {} : { mhtml }),
     ...(screenshot === undefined ? {} : { screenshot }),
     notes,
@@ -262,7 +268,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
  * Security/quality: See articleMarkdown; the TLP label and times are taken
  *   from the capture, like in the record.
  */
-export function articleFileFor(capture: Capture, labels: { readonly topics?: readonly Topic[]; readonly tags?: readonly string[] } = {}): Uint8Array | undefined {
+export function articleFileFor(capture: Capture, labels: { readonly topics?: readonly Topic[]; readonly tags?: readonly string[]; readonly tdm?: TdmEvidence } = {}): Uint8Array | undefined {
   if (capture.articleBody === undefined) return undefined;
   const text = articleMarkdown(
     {
@@ -275,6 +281,7 @@ export function articleFileFor(capture: Capture, labels: { readonly topics?: rea
       ...(capture.articleCleanedBlocks === undefined ? {} : { cleanedBlocks: capture.articleCleanedBlocks }),
       ...(labels.topics === undefined || labels.topics.length === 0 ? {} : { topics: labels.topics }),
       ...(labels.tags === undefined || labels.tags.length === 0 ? {} : { tags: labels.tags }),
+      ...(labels.tdm === undefined ? {} : { tdm: tdmLine(labels.tdm) }),
     },
     capture.articleBody,
   );
@@ -304,6 +311,7 @@ export function evidenceForCapture(
     readonly reloadedForArchive?: boolean;
     readonly webArchive?: WebArchiveInfo;
     readonly network?: NetworkEvidence;
+    readonly tdm?: TdmEvidence;
     readonly topics?: readonly Topic[];
     readonly tags?: readonly string[];
     readonly captureId?: string;
