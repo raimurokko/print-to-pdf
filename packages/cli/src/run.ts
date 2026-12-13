@@ -11,7 +11,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { arch, homedir, release, type } from 'node:os';
-import { levelProfile, articleFileFor, buildCaptureLog, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
+import { levelProfile, articleFileFor, buildCaptureLog, type CaseEvent, type CaseProof, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
@@ -27,6 +27,7 @@ import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts'
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { findSyncService, spotlightSkips } from './syncedfolder.ts';
+import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, readCase, recordCaptured, removeOrNote } from './case.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
@@ -167,6 +168,7 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'action': return m.badAction;
     case 'wacz-key': return m.badWaczKey;
     case 'profile': return m.badProfile;
+    case 'case': return m.badCase;
   }
 }
 
@@ -229,6 +231,25 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       return EXIT.usage;
     }
   }
+  // Single-line commands (custody, case) stamp each new line like the
+  // manifest: same authority, same log-in, unless stamps are switched off.
+  // Log-in data is read once; a problem stops the command.
+  const singleStamper = async (): Promise<{ stamper: LineStamper | undefined } | number> => {
+    if (!options.timestamp) return { stamper: undefined };
+    let lineCredentials: Credentials | undefined;
+    if (options.tsa?.auth !== undefined) {
+      try {
+        lineCredentials = await resolveCredentials(options.tsa.auth, env);
+      } catch (error) {
+        const text = error instanceof SecretError ? m.secretProblem(error.reason, error.message) : m.secretProblem('failed', describeRef(options.tsa.auth.secret));
+        io.err(text);
+        emit('error', { code: 'usage', message: text });
+        return EXIT.usage;
+      }
+    }
+    const lineLists = options.tsa !== undefined && options.trustedList ? indexLists : undefined;
+    return { stamper: lineStamper(options.tsa === undefined ? DEFAULT_AUTHORITIES : [options.tsa], lineCredentials, lineLists) };
+  };
   if (options.command === 'wacz-key') {
     const file = resolveOutDir(options.input ?? '', process.cwd());
     try {
@@ -242,26 +263,75 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       return EXIT.usage;
     }
   }
+  if (options.command === 'case') {
+    const c = options.caseCommand as NonNullable<typeof options.caseCommand>;
+    const lists = options.trustedList ? indexLists : undefined;
+    const done = (r: { event: CaseEvent; stampedAt?: Date; stampFailed?: true }): void => {
+      io.out(m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root));
+      if (r.stampedAt !== undefined) io.out(m.caseStamped(r.event.seq, formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
+      if (r.stampFailed === true) io.err(m.caseStampFailed(r.event.seq));
+      emit('case', { action: r.event.action, seq: r.event.seq, members: r.event.members, root: r.event.root, sha256: r.event.sha256, ...(r.stampedAt === undefined ? {} : { stampedAt: formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt)) }) });
+    };
+    try {
+      if (c.sub === 'check') {
+        const r = await checkCase(c.target, lists);
+        if (r.ok) io.out(m.caseCheckOk(r.members, r.events, r.root ?? '', r.stamps.valid));
+        else {
+          io.err(m.caseCheckBad);
+          if (r.problem !== undefined) io.err(m.caseCheckDetail('log', r.problem));
+          for (const f of r.missing) io.err(m.caseCheckDetail('missing', f));
+          for (const f of r.unlisted) io.err(m.caseCheckDetail('unlisted', f));
+          for (const f of r.changed) io.err(m.caseCheckDetail('changed', f));
+          for (const f of r.invalid) io.err(m.caseCheckDetail('invalid', f));
+          if (r.stamps.invalid > 0) io.err(m.caseCheckDetail('stamps', String(r.stamps.invalid)));
+        }
+        emit('case', { action: 'check', ok: r.ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), missing: r.missing, unlisted: r.unlisted, changed: r.changed, invalid: r.invalid, stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
+        return r.ok ? EXIT.ok : EXIT.someFailed;
+      }
+      if (c.sub === 'prove') {
+        // The proof goes to standard output, ready to be saved to a file.
+        const proof = await proveInCase(c.target, c.args[0] as string, c.event);
+        streams.out(JSON.stringify(proof, null, 2));
+        return EXIT.ok;
+      }
+      if (c.sub === 'verify-proof') {
+        const proof = JSON.parse(await readFile(c.target, 'utf8')) as CaseProof;
+        const r = await checkProof(proof, c.args[0], lists);
+        if (r.ok) io.out(m.proofOk(proof.captureId, proof.size, r.stampedAt === undefined ? undefined : formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt)), r.manifest));
+        else io.err(m.proofBad(r.problem, r.detail));
+        emit('case', { action: 'verify-proof', ok: r.ok, captureId: proof.captureId, ...(r.problem === undefined ? {} : { problem: r.problem }) });
+        return r.ok ? EXIT.ok : EXIT.someFailed;
+      }
+      const made = await singleStamper();
+      if (typeof made === 'number') return made;
+      const stamp = made.stamper;
+      const who = c.actor === undefined ? {} : { actor: c.actor };
+      if (c.sub === 'init') {
+        const r = await initCase(c.target, { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }) });
+        io.out(m.caseOpened(c.target, r.caseId));
+        done(r);
+        return EXIT.ok;
+      }
+      if (c.sub === 'add') {
+        for (const capture of c.args) done(await addToCase(c.target, capture, { ...who, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }), ...(lists === undefined ? {} : { lists }) }));
+        return EXIT.ok;
+      }
+      done(await removeOrNote(c.target, c.sub === 'remove' ? 'removed' : 'note', { ...who, ...(c.args[0] === undefined ? {} : { which: c.args[0] }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) }));
+      return EXIT.ok;
+    } catch (error) {
+      const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : m.cannotRead(c.target, reason(error, ''));
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    }
+  }
   if (options.command === 'custody') {
     const target = resolveOutDir(options.input ?? '', process.cwd());
     // The new line is time-stamped like the manifest (same authority, same
     // log-in), unless time-stamps are switched off.
-    let stamper: LineStamper | undefined;
-    if (options.timestamp) {
-      let custodyCredentials: Credentials | undefined;
-      if (options.tsa?.auth !== undefined) {
-        try {
-          custodyCredentials = await resolveCredentials(options.tsa.auth, env);
-        } catch (error) {
-          const text = error instanceof SecretError ? m.secretProblem(error.reason, error.message) : m.secretProblem('failed', describeRef(options.tsa.auth.secret));
-          io.err(text);
-          emit('error', { code: 'usage', message: text });
-          return EXIT.usage;
-        }
-      }
-      const custodyLists = options.tsa !== undefined && options.trustedList ? indexLists : undefined;
-      stamper = lineStamper(options.tsa === undefined ? DEFAULT_AUTHORITIES : [options.tsa], custodyCredentials, custodyLists);
-    }
+    const made = await singleStamper();
+    if (typeof made === 'number') return made;
+    const stamper = made.stamper;
     try {
       const added = await addCustodyEvent(target, options.custody as NonNullable<typeof options.custody>, new Date(), stamper);
       io.out(m.custodyAdded(added.event.seq, added.event.action, added.file));
@@ -377,6 +447,17 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
 
   const folder = options.outDir;
+  // With --case the output folder must already be a case with an intact log.
+  if (options.caseDir !== undefined) {
+    try {
+      await readCase(options.caseDir);
+    } catch (error) {
+      const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : m.cannotRead(options.caseDir, reason(error, ''));
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    }
+  }
   // The level is named first; missing protections are a warning on the
   // error stream, so they cannot be overlooked in a log.
   const level = levelProfile(options.profile);
@@ -749,6 +830,18 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         saved += 1;
         const zipPath = options.bundle === 'zip' ? await packBundle(bundle) : undefined;
         io.out(zipPath === undefined ? m.saved(`${bundle.id}/${bundle.pdfName}`) : m.saved(`${bundle.id}.zip`));
+        if (options.caseDir !== undefined) {
+          // Taken into the case right after saving; a failure here is
+          // reported, the capture itself stays.
+          try {
+            const r = await recordCaptured(options.caseDir, bundle.id, { ...(options.collector === undefined ? {} : { actor: options.collector }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}) });
+            io.out(`      ${m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root)}`);
+            if (r.stampedAt !== undefined) io.out(m.caseStamped(r.event.seq, formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
+            if (r.stampFailed === true) io.err(m.caseStampFailed(r.event.seq));
+          } catch (error) {
+            io.err(error instanceof CaseError ? m.caseProblem(error.reason, error.message) : reason(error, ''));
+          }
+        }
         emit('saved', {
           url,
           finalUrl: capture.finalUrl,

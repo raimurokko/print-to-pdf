@@ -79,7 +79,19 @@ export interface CliOptions {
    * "index": rebuild index.jsonl of the output folder; "validate": check
    * saved capture folders again; "save" (default): save pages.
    */
-  readonly command: 'save' | 'index' | 'validate' | 'custody' | 'wacz-key';
+  readonly command: 'save' | 'index' | 'validate' | 'custody' | 'wacz-key' | 'case';
+  /** For "case": what to do, with which case or proof and further names. */
+  readonly caseCommand?: {
+    readonly sub: CaseSub;
+    readonly target: string;
+    readonly args: readonly string[];
+    readonly title?: string;
+    readonly note?: string;
+    readonly actor?: string;
+    readonly event?: number;
+  };
+  /** Save straight into this case folder and record each capture in its log. */
+  readonly caseDir?: string;
   /** For "custody": the event to add. */
   readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly note?: string };
   readonly help: boolean;
@@ -91,7 +103,11 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case';
+
+/** Sub-commands of "case". */
+export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof';
+const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof'];
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -262,6 +278,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-timestamp-all': { type: 'boolean' },
       profile: { type: 'string' },
       'allow-synced-folder': { type: 'boolean', default: false },
+      case: { type: 'string' },
+      title: { type: 'string' },
+      event: { type: 'string' },
       'wacz-key': { type: 'string' },
       topic: { type: 'string', multiple: true },
       collector: { type: 'string' },
@@ -321,7 +340,46 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   const bundle = (values.bundle ?? 'folder').toLowerCase() as 'folder' | 'zip';
   if (bundle !== 'folder' && bundle !== 'zip') throw new OptionError('bundle');
   const command =
-    positionals[0] === 'index' ? 'index' : positionals[0] === 'validate' ? 'validate' : positionals[0] === 'custody' ? 'custody' : positionals[0] === 'wacz-key' ? 'wacz-key' : 'save';
+    positionals[0] === 'index'
+      ? 'index'
+      : positionals[0] === 'validate'
+        ? 'validate'
+        : positionals[0] === 'custody'
+          ? 'custody'
+          : positionals[0] === 'wacz-key'
+            ? 'wacz-key'
+            : positionals[0] === 'case'
+              ? 'case'
+              : 'save';
+  // "case <sub> <case or proof> [names …]": each part is checked; a wrong
+  // one stops the command instead of acting on the wrong folder.
+  let caseCommand: CliOptions['caseCommand'];
+  if (command === 'case') {
+    const sub = positionals[1] as CaseSub | undefined;
+    const target = positionals[2];
+    if (sub === undefined || !CASE_SUBS.includes(sub) || target === undefined || target.trim() === '') throw new OptionError('case');
+    const args = positionals.slice(3);
+    if ((sub === 'add' || sub === 'remove' || sub === 'prove') && args.length === 0) throw new OptionError('case');
+    const event = values.event === undefined ? undefined : Number(values.event);
+    if (event !== undefined && (!Number.isInteger(event) || event < 1)) throw new OptionError('case');
+    const text = (v: string | undefined): string | undefined => {
+      if (v === undefined || v.trim() === '') return undefined;
+      if (v.length > 500 || /\p{Cc}/u.test(v)) throw new OptionError('case');
+      return v.trim();
+    };
+    const title = text(values.title);
+    const note = text(values.note);
+    const actor = text(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
+    caseCommand = {
+      sub,
+      target: resolveOutDir(target, cwd),
+      args: sub === 'add' || sub === 'verify-proof' ? args.map((a) => resolveOutDir(a, cwd)) : args,
+      ...(title === undefined ? {} : { title }),
+      ...(note === undefined ? {} : { note }),
+      ...(actor === undefined ? {} : { actor }),
+      ...(event === undefined ? {} : { event }),
+    };
+  }
   if (command === 'wacz-key' && (positionals[1] === undefined || positionals[1].trim() === '')) throw new OptionError('wacz-key');
   // A pasted key is refused instead of being echoed back as a "name".
   const waczKey = values['wacz-key'] === undefined ? undefined : parseSecretRef(values['wacz-key']);
@@ -346,7 +404,10 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   const profileValue = values.profile ?? env[PROFILE_ENV];
   const profile = profileValue === undefined || profileValue.trim() === '' ? 'standard' : parseProtectionLevel(profileValue);
   if (profile === undefined) throw new OptionError('profile');
-  const outValue = values.out ?? env[OUT_DIR_ENV];
+  // With --case the case folder is the output folder.
+  const caseDir = values.case === undefined || values.case.trim() === '' ? undefined : resolveOutDir(values.case.trim(), cwd);
+  if (caseDir !== undefined && values.out !== undefined) throw new OptionError('case');
+  const outValue = caseDir ?? values.out ?? env[OUT_DIR_ENV];
   const outDir = outValue === undefined || outValue.trim() === '' ? join(homedir(), 'Downloads') : resolveOutDir(outValue.trim(), cwd);
   return {
     outDir,
@@ -375,6 +436,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     topics: uniqueTopics(topics),
     tags: uniqueTags(tags),
     command,
+    ...(caseCommand === undefined ? {} : { caseCommand }),
+    ...(caseDir === undefined ? {} : { caseDir }),
     ...(custody === undefined ? {} : { custody }),
     ...(input === undefined ? {} : { input }),
     ...(values.chrome === undefined ? {} : { chromePath: values.chrome }),

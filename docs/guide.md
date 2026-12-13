@@ -179,6 +179,7 @@ If something went wrong, every affected address is listed under **Failed:** with
 | Option | Meaning | Example |
 |---|---|---|
 | `--out <folder>` or `-o` | output folder (created if needed) | `--out ~/Evidence/Cyber` |
+| `--case <case>` | save straight into a case file (instead of `--out`), see 3.10 | `--case ~/Cases/Harbour` |
 | `--profile <level>` | protection level `standard`, `elevated` or `high-risk`, see 3.9; also via the variable `PRINT_TO_PDF_PROFILE` | `--profile elevated` |
 | `--timeout <seconds>` | time limit per page, 5–600 (default 60) | `--timeout 120` |
 | `--lang de` / `--lang en` | language of the output and in the PDF | `--lang en` |
@@ -343,6 +344,32 @@ The level is written into the capture log (`settings.protectionLevel`).
 - a cache for ad-filter and trusted lists (`~/Library/Caches/print-to-pdf` or `~/.cache/print-to-pdf`); it only shows *that* the tool was used;
 - your link lists and your command-line history (addresses you typed);
 - system services: thumbnails, "recent items", backups (for example Time Machine).
+
+### 3.10 Case files: collections whose completeness can be proven
+
+A single capture is protected by its manifest and time-stamp. A **case file** protects a whole collection: you can show later that it held **exactly these** captures at a given time. If one is taken out or slipped in, it shows.
+
+```bash
+print-to-pdf case init ~/Cases/Harbour --title "Harbour North"   # new case (empty folder)
+print-to-pdf --case ~/Cases/Harbour links.txt                      # save straight into the case
+print-to-pdf case add ~/Cases/Harbour ~/Downloads/2026-…__ptp      # take an existing capture in as a copy
+print-to-pdf case remove ~/Cases/Harbour 2026-…__ptp --note "duplicate"   # record a removal
+print-to-pdf case check ~/Cases/Harbour                            # check the whole case
+```
+
+- Every change is an event in the **case log** (`case-log.jsonl`): opened, added, removed, note. Each event names the one before it, the number of captures and a **root**: one checksum over all captures (Merkle tree after RFC 6962, as in Certificate Transparency). Each event gets its own time-stamp (`case-log/<n>.tsr`).
+- `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in.
+- `case remove` **deletes nothing**; it only records the removal with a reason. Move the folder out of the case yourself afterwards (with its chain `…_custody.jsonl` and `…_custody/`). While it is still in the case, the check says so.
+- `case check` reports: captures that are missing without a recorded removal; captures in the case that were never taken in; changed captures; invalid time-stamps; a damaged log. The tool never adds to a damaged log.
+
+**Hand over a single capture without showing the case:**
+
+```bash
+print-to-pdf case prove ~/Cases/Harbour 2026-…__ptp > proof.json
+print-to-pdf case verify-proof proof.json 2026-…__ptp            # at the receiver
+```
+
+The proof shows that this capture was part of the case at the time of the event (with that event's time-stamp), without naming the other captures. With `--event <n>` it applies to an earlier event. Format: `schema/case-proof-v1.schema.json`; the method is openly described and can be recomputed with other tools.
 
 ## 4. What is saved
 
