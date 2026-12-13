@@ -1,0 +1,330 @@
+/**
+ * What: Case files (Akten) on disk: open a case, take captures into it,
+ *   record removals and notes, check the whole case, and build and check
+ *   inclusion proofs for single captures. Each event of "case-log.jsonl" can
+ *   carry its own RFC 3161 time-stamp in "case-log/<seq>.tsr".
+ * Why: A case must show that it held exactly these captures at a given
+ *   time: a capture taken out or slipped in later becomes visible, and one
+ *   capture can be handed over with a proof that it belonged to the case
+ *   (the log, root and proofs are built in core/caselog.ts).
+ * Security/quality: A case is one folder that holds its captures, their
+ *   custody chains and its log, so it can be copied, encrypted or checked
+ *   as a whole. Captures are only taken in after they pass the folder check;
+ *   "add" copies and never moves or changes the original; "remove" only
+ *   records the event and deletes nothing. Every append re-reads and checks
+ *   the log first, so a damaged log is never extended.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { appendFile, cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
+import {
+  buildCaseProof,
+  CASE_FILE,
+  CASE_LOG_FILE,
+  CASE_STAMP_FOLDER,
+  checkCaseLog,
+  custodyFileName,
+  custodyStampFolder,
+  formatIsoWithOffset,
+  isBundleFolderName,
+  localOffsetMinutes,
+  MANIFEST_NAME,
+  nextCaseLine,
+  TOOL_NAME,
+  TOOL_VERSION,
+  verifyCaseProof,
+  type CaseAction,
+  type CaseEvent,
+  type CaseMember,
+  type CaseProof,
+  type CaseProofProblem,
+} from '@print-to-pdf/core';
+import { checkFolder } from './check.ts';
+import type { LineStamper } from './custody.ts';
+import { verifyTimeStamp } from './timestamp.ts';
+import type { TrustedLists } from './trustedlist.ts';
+
+/** Why a case operation failed; the message names files, never content. */
+export class CaseError extends Error {
+  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate';
+  constructor(reason: CaseError['reason'], message: string) {
+    super(message);
+    this.name = 'CaseError';
+    this.reason = reason;
+  }
+}
+
+/** Contents of case.json. */
+interface CaseInfo {
+  readonly schema: 'print-to-pdf/case';
+  readonly schemaVersion: 1;
+  readonly caseId: string;
+  readonly title?: string;
+  readonly createdAt: string;
+  readonly tool: { readonly name: string; readonly version: string };
+}
+
+/** Current time as ISO 8601 with offset. */
+function iso(now: Date): string {
+  return formatIsoWithOffset(now, localOffsetMinutes(now));
+}
+
+/**
+ * What: Reads case.json and the log, and checks the log.
+ * Why: Every operation starts from a known-good state.
+ * Security/quality: Refuses folders that are not cases and damaged logs.
+ */
+export async function readCase(dir: string): Promise<{ info: CaseInfo; lines: string[]; members: CaseMember[]; events: readonly CaseEvent[] }> {
+  let info: CaseInfo;
+  try {
+    info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as CaseInfo;
+  } catch {
+    throw new CaseError('not-a-case', join(dir, CASE_FILE));
+  }
+  if (info.schema !== 'print-to-pdf/case') throw new CaseError('not-a-case', join(dir, CASE_FILE));
+  const text = await readFile(join(dir, CASE_LOG_FILE), 'utf8').catch(() => '');
+  const check = await checkCaseLog(text, info.caseId);
+  if (!check.ok) throw new CaseError('broken', check.problem ?? 'broken');
+  return { info, lines: text.split('\n').filter((l) => l !== ''), members: [...check.members], events: check.events };
+}
+
+/**
+ * What: Appends one event and, if asked, time-stamps it.
+ * Why: One place writes log lines and their stamps.
+ * Security/quality: The stamp file is created new (never overwritten).
+ */
+async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, input: { action: CaseAction; member?: CaseMember; actor?: string; note?: string }, now: Date, stamp?: LineStamper): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  const next = await nextCaseLine(state.lines[state.lines.length - 1], state.members, {
+    at: iso(now),
+    caseId: state.info.caseId,
+    action: input.action,
+    ...(input.member === undefined ? {} : { member: input.member }),
+    ...(input.actor === undefined ? {} : { actor: input.actor }),
+    ...(input.note === undefined ? {} : { note: input.note }),
+  });
+  await appendFile(join(dir, CASE_LOG_FILE), `${next.line}\n`, { mode: 0o644 });
+  const event = JSON.parse(next.line) as CaseEvent;
+  if (stamp === undefined) return { event };
+  const got = await stamp(new TextEncoder().encode(next.line));
+  if (got === undefined) return { event, stampFailed: true };
+  await mkdir(join(dir, CASE_STAMP_FOLDER), { recursive: true, mode: 0o755 });
+  await writeFile(join(dir, CASE_STAMP_FOLDER, `${event.seq}.tsr`), got.response, { flag: 'wx', mode: 0o644 });
+  return { event, stampedAt: got.genTime };
+}
+
+/**
+ * What: Opens a new case in an empty or new folder.
+ * Why: The first event fixes the case's identity and time.
+ * Security/quality: Refuses a folder that already holds files, so an
+ *   existing case or collection is never overwritten.
+ */
+export async function initCase(dir: string, options: { title?: string; actor?: string; now?: Date; stamp?: LineStamper } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  await mkdir(dir, { recursive: true });
+  if ((await readdir(dir)).some((n) => !n.startsWith('.'))) throw new CaseError('exists', dir);
+  const now = options.now ?? new Date();
+  const title = options.title?.trim().slice(0, 200);
+  const info: CaseInfo = {
+    schema: 'print-to-pdf/case',
+    schemaVersion: 1,
+    caseId: randomUUID(),
+    ...(title === undefined || title === '' ? {} : { title }),
+    createdAt: iso(now),
+    tool: { name: TOOL_NAME, version: TOOL_VERSION },
+  };
+  await writeFile(join(dir, CASE_FILE), `${JSON.stringify(info, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
+  const done = await append(dir, { info, lines: [], members: [], events: [] }, { action: 'opened', ...(options.actor === undefined ? {} : { actor: options.actor }) }, now, options.stamp);
+  return { caseId: info.caseId, ...done };
+}
+
+/**
+ * What: Reads identifier and manifest hash of a capture folder.
+ * Why: These two values form the capture's leaf in the Merkle tree.
+ * Security/quality: Untrusted file; only the two values are used.
+ */
+async function memberOf(folder: string): Promise<CaseMember> {
+  let manifest: Buffer;
+  try {
+    manifest = await readFile(join(folder, MANIFEST_NAME));
+  } catch {
+    throw new CaseError('bad-capture', folder);
+  }
+  const captureId = (JSON.parse(manifest.toString('utf8')) as { captureId?: unknown }).captureId;
+  if (typeof captureId !== 'string') throw new CaseError('bad-capture', folder);
+  return { captureId, manifestSha256: createHash('sha256').update(manifest).digest('hex'), folder: basename(folder) };
+}
+
+/**
+ * What: Records a capture that was saved straight into the case.
+ * Why: "--case" saves into the case folder; this adds the log line.
+ * Security/quality: The capture must already lie inside the case.
+ */
+export async function recordCaptured(dir: string, folderName: string, options: { actor?: string; now?: Date; stamp?: LineStamper } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  const state = await readCase(dir);
+  const member = await memberOf(join(dir, folderName));
+  return append(dir, state, { action: 'added', member, ...(options.actor === undefined ? {} : { actor: options.actor }) }, options.now ?? new Date(), options.stamp);
+}
+
+/**
+ * What: Takes an existing capture folder into the case as a copy, with its
+ *   chain of custody and private record if they lie next to it.
+ * Why: Captures made before the case existed can still be collected.
+ * Security/quality: The capture must pass the folder check first; the
+ *   copy must not overwrite anything; the original is left as it is.
+ */
+export async function addToCase(dir: string, capture: string, options: { actor?: string; note?: string; now?: Date; stamp?: LineStamper; lists?: TrustedLists } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  const state = await readCase(dir);
+  if (!(await stat(capture).then((s) => s.isDirectory(), () => false))) throw new CaseError('bad-capture', capture);
+  const result = await checkFolder(capture, undefined, options.lists);
+  if (!result.ok) throw new CaseError('bad-capture', capture);
+  const member = await memberOf(capture);
+  if (state.members.some((m) => m.captureId === member.captureId)) throw new CaseError('duplicate', member.captureId);
+  const name = basename(capture);
+  await cp(capture, join(dir, name), { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+  const side = dirname(capture);
+  for (const extra of [custodyFileName(name), custodyStampFolder(name), `${name}_private.json`]) {
+    if (await stat(join(side, extra)).then(() => true, () => false)) await cp(join(side, extra), join(dir, extra), { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+  }
+  return append(dir, state, { action: 'added', member, ...(options.actor === undefined ? {} : { actor: options.actor }), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
+}
+
+/**
+ * What: Records that a capture leaves the case, or adds a note.
+ * Why: Removal must be visible and explained, never silent.
+ * Security/quality: Deletes nothing; the check then expects the folder to
+ *   be gone and says so while it is still there.
+ */
+export async function removeOrNote(dir: string, action: 'removed' | 'note', options: { which?: string; actor?: string; note?: string; now?: Date; stamp?: LineStamper }): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  const state = await readCase(dir);
+  let member: CaseMember | undefined;
+  if (action === 'removed') {
+    member = state.members.find((m) => m.captureId === options.which || m.folder === options.which);
+    if (member === undefined) throw new CaseError('not-found', options.which ?? '');
+  }
+  return append(dir, state, { action, ...(member === undefined ? {} : { member }), ...(options.actor === undefined ? {} : { actor: options.actor }), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
+}
+
+/** Result of checking a case. */
+export interface CaseCheck {
+  readonly ok: boolean;
+  readonly caseId?: string;
+  readonly events: number;
+  readonly members: number;
+  readonly root?: string;
+  readonly problem?: string;
+  /** Members whose folder is missing (removed without an event). */
+  readonly missing: readonly string[];
+  /** Capture folders in the case that the log does not list. */
+  readonly unlisted: readonly string[];
+  /** Members whose manifest changed since they were added. */
+  readonly changed: readonly string[];
+  /** Members whose own folder check failed. */
+  readonly invalid: readonly string[];
+  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date };
+}
+
+/**
+ * What: Checks a whole case: log, stamps, folders and every capture.
+ * Why: One command answers "is this case complete and unchanged?".
+ * Security/quality: The member list comes from the log only; folders are
+ *   compared with it in both directions; every member gets the full folder
+ *   check; each stamp must cover its exact line and times must not go back.
+ */
+export async function checkCase(dir: string, lists?: TrustedLists): Promise<CaseCheck> {
+  const empty = { events: 0, members: 0, missing: [], unlisted: [], changed: [], invalid: [], stamps: { valid: 0, invalid: 0 } };
+  let state: Awaited<ReturnType<typeof readCase>>;
+  try {
+    state = await readCase(dir);
+  } catch (error) {
+    return { ...empty, ok: false, problem: error instanceof CaseError ? `${error.reason}: ${error.message}` : (error as Error).message };
+  }
+  const names = await readdir(dir);
+  const folders = names.filter(isBundleFolderName);
+  const memberFolders = new Set(state.members.map((m) => m.folder));
+  const missing = state.members.filter((m) => !folders.includes(m.folder)).map((m) => m.folder);
+  const unlisted = folders.filter((f) => !memberFolders.has(f));
+  const changed: string[] = [];
+  const invalid: string[] = [];
+  for (const m of state.members) {
+    if (missing.includes(m.folder)) continue;
+    const now = await memberOf(join(dir, m.folder)).catch(() => undefined);
+    if (now === undefined || now.captureId !== m.captureId || now.manifestSha256 !== m.manifestSha256) {
+      changed.push(m.folder);
+      continue;
+    }
+    if (!(await checkFolder(join(dir, m.folder), undefined, lists)).ok) invalid.push(m.folder);
+  }
+  let valid = 0;
+  let bad = 0;
+  let last: Date | undefined;
+  for (const [i, line] of state.lines.entries()) {
+    const tsr = await readFile(join(dir, CASE_STAMP_FOLDER, `${i + 1}.tsr`)).catch(() => undefined);
+    if (tsr === undefined) continue;
+    try {
+      const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
+      const { token } = await verifyTimeStamp(new Uint8Array(tsr), createHash('sha256').update(line, 'utf8').digest(), undefined, anchors);
+      if (last !== undefined && token.genTime.getTime() < last.getTime() - 1000) bad += 1;
+      else {
+        valid += 1;
+        last = token.genTime;
+      }
+    } catch {
+      bad += 1;
+    }
+  }
+  const lastEvent = state.events[state.events.length - 1];
+  const ok = missing.length === 0 && unlisted.length === 0 && changed.length === 0 && invalid.length === 0 && bad === 0;
+  return {
+    ok,
+    caseId: state.info.caseId,
+    events: state.events.length,
+    members: state.members.length,
+    ...(lastEvent === undefined ? {} : { root: lastEvent.root }),
+    missing,
+    unlisted,
+    changed,
+    invalid,
+    stamps: { valid, invalid: bad, ...(last === undefined ? {} : { last }) },
+  };
+}
+
+/**
+ * What: Builds the inclusion proof of one capture (by identifier or folder
+ *   name) at the last event or at event `seq`.
+ * Why: To hand over one capture with a proof that it belonged to the case.
+ * Security/quality: Includes the event's own time-stamp, if there is one.
+ */
+export async function proveInCase(dir: string, which: string, seq?: number): Promise<CaseProof> {
+  const state = await readCase(dir);
+  const everyMember = new Map<string, string>();
+  for (const e of state.events) if (e.captureId !== undefined && e.folder !== undefined) everyMember.set(e.folder, e.captureId);
+  const captureId = everyMember.get(which) ?? which;
+  const at = seq ?? state.events.length;
+  const tsr = await readFile(join(dir, CASE_STAMP_FOLDER, `${at}.tsr`)).catch(() => undefined);
+  return buildCaseProof(state.lines.join('\n'), captureId, at, tsr === undefined ? undefined : new Uint8Array(tsr));
+}
+
+/**
+ * What: Checks a proof file, optionally against the capture folder.
+ * Why: The receiver checks without the rest of the case.
+ * Security/quality: Path, event hash and root (core); the event's stamp;
+ *   and, with a folder, that its manifest has the hash named in the proof.
+ */
+export async function checkProof(proof: CaseProof, capture?: string, lists?: TrustedLists): Promise<{ ok: boolean; problem?: CaseProofProblem; detail?: string; stampedAt?: Date; manifest?: 'matches' | 'differs' }> {
+  const core = await verifyCaseProof(proof);
+  if (!core.ok) return core.problem === undefined ? { ok: false } : { ok: false, problem: core.problem };
+  let stampedAt: Date | undefined;
+  if (proof.timestamp !== undefined) {
+    try {
+      const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
+      stampedAt = (await verifyTimeStamp(new Uint8Array(Buffer.from(proof.timestamp, 'base64')), createHash('sha256').update(proof.event, 'utf8').digest(), undefined, anchors)).token.genTime;
+    } catch (error) {
+      return { ok: false, problem: 'stamp', detail: (error as Error).message };
+    }
+  }
+  let manifest: 'matches' | 'differs' | undefined;
+  if (capture !== undefined) {
+    const m = await memberOf(capture).catch(() => undefined);
+    manifest = m !== undefined && m.captureId === proof.captureId && m.manifestSha256 === proof.manifestSha256 ? 'matches' : 'differs';
+  }
+  return { ok: manifest !== 'differs', ...(manifest === 'differs' ? { problem: 'folder' as const } : {}), ...(stampedAt === undefined ? {} : { stampedAt }), ...(manifest === undefined ? {} : { manifest }) };
+}

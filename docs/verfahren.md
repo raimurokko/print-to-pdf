@@ -122,6 +122,7 @@ Die Erweiterung sichert die Seite **so, wie sie im Browser der Person gerade gel
 | `capture-log.json` | Erfassungsprotokoll (Abschnitt 4). |
 | `capture-report.md` | Technischer Bericht (Annex-IV-Aufbau). |
 | *neben dem Ordner:* `…_custody.jsonl` | Verwahrkette: Erfassung und alle späteren Ereignisse. |
+| *nur in einer Akte:* `case.json`, `case-log.jsonl`, `case-log/<n>.tsr` | Akte: Kennung, Protokoll aller Aufnahmen und Austragungen mit Merkle-Wurzel, Zeitstempel je Ereignis (Anleitung 3.10). |
 | *neben dem Ordner, nur auf Wunsch:* `…_private.json` | Versiegelte interne Aufzeichnung (Abschnitt 6). Nicht zur Weitergabe. |
 
 Im Beleg-JSON hat jede Datei die Angabe **`origin`**: `original` für das Web-Archiv mit den Rohantworten des Servers, `derived` für alles, was daraus gemacht wurde (PDF, MHTML, Bildschirmfoto, Textfassung). Dazu kommt `method`, das Verfahren. **`captureEffects`** listet jede Veränderung, die die Erfassung bewirkt hat (Druckansicht, ohne Hintergründe, Kopf- und Fußzeile, PDF/A, gesperrte Werbung, Scrollen, Schwärzungen). **`captureId`** ist eine feste Kennung, die auch in Manifest, Protokoll, Index und Verwahrkette steht und gleich bleibt, wenn der Ordner umbenannt wird.

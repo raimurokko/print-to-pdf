@@ -181,6 +181,7 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | Option | Bedeutung | Beispiel |
 |---|---|---|
 | `--out <Ordner>` oder `-o` | Zielordner (wird angelegt, falls nötig) | `--out ~/Belege/Cyber` |
+| `--case <Akte>` | direkt in eine Akte speichern (statt `--out`), siehe 3.10 | `--case ~/Akten/Hafen` |
 | `--profile <Stufe>` | Schutzstufe `standard`, `elevated` (erhöht) oder `high-risk` (hochrisiko), siehe 3.9; auch über die Variable `PRINT_TO_PDF_PROFILE` | `--profile elevated` |
 | `--timeout <Sekunden>` | Zeitlimit je Seite, 5–600 (Standard 60) | `--timeout 120` |
 | `--lang de` / `--lang en` | Sprache der Ausgabe und im PDF | `--lang en` |
@@ -345,6 +346,32 @@ Die Stufe steht im Erfassungsprotokoll (`settings.protectionLevel`).
 - ein Zwischenspeicher für Werbefilter- und Vertrauenslisten (`~/Library/Caches/print-to-pdf` bzw. `~/.cache/print-to-pdf`); er zeigt nur, *dass* das Werkzeug benutzt wurde;
 - Ihre Linklisten und der Verlauf Ihrer Kommandozeile (Adressen, die Sie eingegeben haben);
 - Systemdienste: Vorschaubilder, „Zuletzt benutzt“, Backups (z. B. Time Machine).
+
+### 3.10 Akten: Sammlungen, deren Vollständigkeit sich beweisen lässt
+
+Ein einzelner Beleg ist durch Manifest und Zeitstempel geschützt. Eine **Akte** schützt eine ganze Sammlung: Man kann später zeigen, dass sie zu einem Zeitpunkt **genau diese** Belege enthielt. Wird einer entfernt oder untergeschoben, fällt das auf.
+
+```bash
+print-to-pdf case init ~/Akten/Hafen --title "Hafen Nord"     # neue Akte (leerer Ordner)
+print-to-pdf --case ~/Akten/Hafen links.txt                    # direkt in die Akte speichern
+print-to-pdf case add ~/Akten/Hafen ~/Downloads/2026-…__ptp    # vorhandenen Beleg als Kopie aufnehmen
+print-to-pdf case remove ~/Akten/Hafen 2026-…__ptp --note "doppelt"   # Austragen vermerken
+print-to-pdf case check ~/Akten/Hafen                          # Akte vollständig prüfen
+```
+
+- Jede Änderung ist ein Ereignis im **Akten-Protokoll** (`case-log.jsonl`): angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel (`case-log/<n>.tsr`).
+- `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht.
+- `case remove` **löscht nichts**, sondern vermerkt nur, mit Begründung. Den Ordner verschieben Sie danach selbst aus der Akte (mit seiner Verwahrkette `…_custody.jsonl` und `…_custody/`). Solange er noch in der Akte liegt, meldet die Prüfung das.
+- `case check` meldet: Belege, die fehlen, ohne ausgetragen zu sein; Belege in der Akte, die nie aufgenommen wurden; geänderte Belege; ungültige Zeitstempel; ein beschädigtes Protokoll. An ein beschädigtes Protokoll hängt das Werkzeug nichts mehr an.
+
+**Einen einzelnen Beleg weitergeben, ohne die Akte zu zeigen:**
+
+```bash
+print-to-pdf case prove ~/Akten/Hafen 2026-…__ptp > beweis.json
+print-to-pdf case verify-proof beweis.json 2026-…__ptp        # beim Empfänger
+```
+
+Der Beweis zeigt, dass dieser Beleg zum Zeitpunkt des Ereignisses Teil der Akte war (mit dessen Zeitstempel), ohne die anderen Belege zu nennen. Mit `--event <n>` gilt er für ein früheres Ereignis. Aufbau: `schema/case-proof-v1.schema.json`; das Verfahren ist offen beschrieben und lässt sich auch mit anderen Werkzeugen nachrechnen.
 
 ## 4. Was gespeichert wird
 

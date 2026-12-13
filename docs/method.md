@@ -122,6 +122,7 @@ The extension saves the page **as it is currently loaded in the person's browser
 | `capture-log.json` | Capture log (section 4). |
 | `capture-report.md` | Technical report (Annex IV layout). |
 | *next to the folder:* `…_custody.jsonl` | Chain of custody: the capture and all later events. |
+| *only in a case file:* `case.json`, `case-log.jsonl`, `case-log/<n>.tsr` | Case file: identifier, log of every capture taken in or removed with a Merkle root, a time-stamp per event (guide 3.10). |
 | *next to the folder, only on request:* `…_private.json` | Sealed private record (section 6). Not for handing over. |
 
 In the record, every file has **`origin`**: `original` for the web archive with the server's raw responses, `derived` for everything made from it (PDF, MHTML, screenshot, text version), plus `method`, how it was made. **`captureEffects`** lists every change capturing made (print view, no backgrounds, header and footer, PDF/A, blocked ads, scrolling, redactions). **`captureId`** is a fixed identifier, also in manifest, log, index and chain of custody, that stays the same when the folder is renamed.

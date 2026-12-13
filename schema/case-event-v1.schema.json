@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-event-v1.schema.json",
+  "title": "print-to-pdf case log event (one line of case-log.jsonl), version 1",
+  "description": "One event of a case log. Each line names the SHA-256 of the line before it (prev) and of itself without the sha256 field (sha256), the number of captures after the event (members) and the RFC 6962 Merkle root over them (root). Leaf = SHA-256(0x00 || \"<captureId> <manifestSha256>\"), node = SHA-256(0x01 || left || right), leaves sorted by captureId; the empty tree is SHA-256 of nothing. An optional RFC 3161 time-stamp over the exact line lies in case-log/<seq>.tsr.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schemaVersion",
+    "seq",
+    "at",
+    "caseId",
+    "action",
+    "members",
+    "root",
+    "prev",
+    "sha256"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "print-to-pdf/case-event"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "at": {
+      "type": "string"
+    },
+    "caseId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "action": {
+      "enum": [
+        "opened",
+        "added",
+        "removed",
+        "note"
+      ]
+    },
+    "captureId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "manifestSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "folder": {
+      "type": "string"
+    },
+    "actor": {
+      "type": "string"
+    },
+    "note": {
+      "type": "string"
+    },
+    "members": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "root": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "prev": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

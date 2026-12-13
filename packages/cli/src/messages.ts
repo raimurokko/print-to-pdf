@@ -4,7 +4,7 @@
  * Security/quality: Values from outside (addresses, error texts) are passed in
  *   as arguments and printed as plain text; nothing is interpreted.
  */
-import type { CaptureNote, Locale, NetworkEvidence, PlannedProtection, ProtectionLevel, TdmEvidence } from '@print-to-pdf/core';
+import type { CaptureNote, CaseProofProblem, Locale, NetworkEvidence, PlannedProtection, ProtectionLevel, TdmEvidence } from '@print-to-pdf/core';
 
 /** Texts of the command-line tool. */
 export interface CliMessages {
@@ -73,6 +73,17 @@ export interface CliMessages {
   readonly badCollector: string;
   readonly badWaczKey: string;
   readonly badProfile: string;
+  readonly badCase: string;
+  readonly caseDone: (action: string, seq: number, members: number, root: string) => string;
+  readonly caseOpened: (dir: string, caseId: string) => string;
+  readonly caseStamped: (seq: number, time: string) => string;
+  readonly caseStampFailed: (seq: number) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate', detail: string) => string;
+  readonly caseCheckOk: (members: number, events: number, root: string, stamped: number) => string;
+  readonly caseCheckBad: string;
+  readonly caseCheckDetail: (kind: 'missing' | 'unlisted' | 'changed' | 'invalid' | 'stamps' | 'log', detail: string) => string;
+  readonly proofOk: (captureId: string, size: number, time: string | undefined, manifest: 'matches' | 'differs' | undefined) => string;
+  readonly proofBad: (problem: CaseProofProblem | undefined, detail?: string) => string;
   readonly syncedFolder: (service: string, where: string, refused: boolean) => string;
   readonly spotlightAdvice: string;
   readonly profileInfo: (level: ProtectionLevel, planned: readonly PlannedProtection[]) => string;
@@ -144,6 +155,13 @@ const de: CliMessages = {
     '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name>] [--note <Text>]',
     '                                         (Ereignis an die Verwahrkette anhängen)',
     '        print-to-pdf wacz-key <Datei>    (neuen Schlüssel zum Signieren von WACZ anlegen)',
+    '        print-to-pdf case init <Akte> [--title <Titel>]       (neue Akte anlegen)',
+    '        print-to-pdf case add <Akte> <Beleg-Ordner …>         (Belege als Kopie aufnehmen)',
+    '        print-to-pdf case remove <Akte> <Beleg> --note <Grund> (Austragen vermerken)',
+    '        print-to-pdf case note <Akte> --note <Text>          (Notiz ins Akten-Protokoll)',
+    '        print-to-pdf case check <Akte>                       (Akte vollständig prüfen)',
+    '        print-to-pdf case prove <Akte> <Beleg> [--event <n>] > beweis.json',
+    '        print-to-pdf case verify-proof <beweis.json> [<Beleg-Ordner>]',
     '',
     'Speichert jede Adresse der Liste in einem eigenen Beleg-Ordner',
     '(Datum_Uhrzeit_Name__ptp) mit PDF/A-2, JSON-Datei, PDF/A-3 und manifest.json.',
@@ -154,6 +172,8 @@ const de: CliMessages = {
     '  --lang <de|en>        Sprache für Ausgabe und PDF (Standard: aus LANG)',
     '  --profile <Stufe>     Schutzstufe: standard, elevated (erhöht), high-risk (hochrisiko);',
     '                        auch über PRINT_TO_PDF_PROFILE (Standard: standard)',
+    '  --case <Akte>         direkt in eine Akte speichern (statt --out); jeder Beleg',
+    '                        wird im Akten-Protokoll vermerkt',
     '  --allow-synced-folder auch in einen Cloud-Ordner speichern (iCloud, OneDrive …),',
     '                        den die Stufe sonst ablehnt',
     '  --out, -o <Ordner>    Zielordner (Standard: ~/Downloads;',
@@ -330,6 +350,38 @@ const de: CliMessages = {
       ? `Der Zielordner wird von ${service} abgeglichen (${where}). Belege würden auf fremde Server kopiert. Diese Schutzstufe speichert dort nicht. Bitte einen anderen Ordner wählen, oder bewusst --allow-synced-folder angeben.`
       : `Hinweis: Der Zielordner wird von ${service} abgeglichen (${where}). Alle Belege werden damit auch auf dessen Server kopiert.`,
   spotlightAdvice: 'Hinweis: Spotlight nimmt die Belege in seinen Suchindex auf. Ein Zielordner, dessen Name auf „.noindex“ endet (z. B. Belege.noindex), wird nicht erfasst.',
+  badCase: 'Für case: init, add, remove, note, check, prove oder verify-proof, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
+  caseDone: (action, seq, members, root) =>
+    `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
+  caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
+  caseStamped: (seq, time) => `      Ereignis ${seq} mit Zeitstempel vom ${time}`,
+  caseStampFailed: (seq) => `      Ereignis ${seq}: Zeitstempel nicht erhalten. Das Ereignis ist trotzdem vermerkt.`,
+  caseProblem: (reason, detail) =>
+    ({
+      'not-a-case': `Das ist keine Akte (case.json fehlt oder ist unlesbar): ${detail}`,
+      exists: `Der Ordner ist nicht leer. Eine neue Akte braucht einen leeren oder neuen Ordner: ${detail}`,
+      broken: `Das Akten-Protokoll ist beschädigt; es wird nichts angehängt: ${detail}`,
+      'bad-capture': `Kein gültiger Beleg-Ordner (oder er besteht die Prüfung nicht): ${detail}`,
+      'not-found': `Dieser Beleg ist nicht in der Akte: ${detail}`,
+      duplicate: `Dieser Beleg ist schon in der Akte: ${detail}`,
+    })[reason],
+  caseCheckOk: (members, events, root, stamped) => `OK      Akte vollständig und unverändert: ${members} Beleg(e), ${events} Ereignis(se), ${stamped} mit Zeitstempel. Wurzel ${root}`,
+  caseCheckBad: 'FEHLER  Die Akte ist nicht vollständig oder nicht unverändert:',
+  caseCheckDetail: (kind, detail) =>
+    `        ${{ missing: 'fehlt (ohne Austragen):', unlisted: 'nicht im Protokoll (ohne Aufnahme):', changed: 'geändert seit der Aufnahme:', invalid: 'besteht die Beleg-Prüfung nicht:', stamps: 'Zeitstempel ungültig:', log: 'Protokoll:' }[kind]} ${detail}`,
+  proofOk: (id, size, time, manifest) =>
+    `OK      Der Beleg ${id} gehört zur Akte (einer von ${size})${time === undefined ? ', ohne Zeitstempel' : `, Zeitstempel vom ${time}`}${manifest === undefined ? '' : manifest === 'matches' ? '; der Beleg-Ordner passt' : ''}.`,
+  proofBad: (problem, detail) =>
+    `FEHLER  Der Beweis stimmt nicht: ${
+      {
+        format: 'keine gültige Beweisdatei',
+        'event-changed': 'das Akten-Ereignis im Beweis wurde verändert',
+        'event-mismatch': 'Ereignis und Beweis passen nicht zusammen',
+        path: 'der Prüfpfad führt nicht zur Wurzel',
+        stamp: `Zeitstempel ungültig${detail === undefined ? '' : ` (${detail})`}`,
+        folder: 'der Beleg-Ordner ist nicht der im Beweis genannte',
+      }[problem ?? 'format']
+    }`,
   badProfile: 'Schutzstufe unbekannt. Möglich sind: standard, elevated (erhöht) oder high-risk (hochrisiko).',
   profileInfo: (level, planned) => {
     const name = { standard: 'Standard', elevated: 'Erhöht', 'high-risk': 'Hochrisiko' }[level];
@@ -400,6 +452,13 @@ const en: CliMessages = {
     '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name>] [--note <text>]',
     '                                         (add an event to the chain of custody)',
     '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
+    '       print-to-pdf case init <case> [--title <title>]         (open a new case file)',
+    '       print-to-pdf case add <case> <capture folder …>         (take captures in as a copy)',
+    '       print-to-pdf case remove <case> <capture> --note <why>  (record a removal)',
+    '       print-to-pdf case note <case> --note <text>             (note in the case log)',
+    '       print-to-pdf case check <case>                          (check the whole case)',
+    '       print-to-pdf case prove <case> <capture> [--event <n>] > proof.json',
+    '       print-to-pdf case verify-proof <proof.json> [<capture folder>]',
     '',
     'Saves every address in the list in its own evidence folder',
     '(date_time_name__ptp) with PDF/A-2, JSON file, PDF/A-3 and manifest.json.',
@@ -410,6 +469,8 @@ const en: CliMessages = {
     '  --lang <de|en>        Language for output and PDF (default: from LANG)',
     '  --profile <level>     protection level: standard, elevated, high-risk;',
     '                        also via PRINT_TO_PDF_PROFILE (default: standard)',
+    '  --case <case>         save straight into a case file (instead of --out); each',
+    '                        capture is recorded in the case log',
     '  --allow-synced-folder save into a cloud folder (iCloud, OneDrive …) even',
     '                        where the level refuses it',
     '  --out, -o <folder>    Output folder (default: ~/Downloads;',
@@ -585,6 +646,38 @@ const en: CliMessages = {
       ? `The output folder is kept in step by ${service} (${where}). Captures would be copied to outside servers. This protection level does not save there. Please choose another folder, or knowingly add --allow-synced-folder.`
       : `Note: the output folder is kept in step by ${service} (${where}). Every capture is copied to its servers too.`,
   spotlightAdvice: 'Note: Spotlight adds the captures to its search index. An output folder whose name ends in ".noindex" (for example Evidence.noindex) is left out.',
+  badCase: 'For case: init, add, remove, note, check, prove or verify-proof, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. Not --case and --out together.',
+  caseDone: (action, seq, members, root) =>
+    `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
+  caseOpened: (dir, id) => `New case ${id} in ${dir}`,
+  caseStamped: (seq, time) => `      Event ${seq} time-stamped at ${time}`,
+  caseStampFailed: (seq) => `      Event ${seq}: no time-stamp received. The event is recorded anyway.`,
+  caseProblem: (reason, detail) =>
+    ({
+      'not-a-case': `This is not a case (case.json missing or unreadable): ${detail}`,
+      exists: `The folder is not empty. A new case needs an empty or new folder: ${detail}`,
+      broken: `The case log is damaged; nothing is added: ${detail}`,
+      'bad-capture': `Not a valid capture folder (or it fails the check): ${detail}`,
+      'not-found': `This capture is not in the case: ${detail}`,
+      duplicate: `This capture is already in the case: ${detail}`,
+    })[reason],
+  caseCheckOk: (members, events, root, stamped) => `OK      Case complete and unchanged: ${members} capture(s), ${events} event(s), ${stamped} time-stamped. Root ${root}`,
+  caseCheckBad: 'ERROR   The case is not complete or not unchanged:',
+  caseCheckDetail: (kind, detail) =>
+    `        ${{ missing: 'missing (no removal recorded):', unlisted: 'not in the log (never taken in):', changed: 'changed since it was taken in:', invalid: 'fails the capture check:', stamps: 'invalid time-stamps:', log: 'log:' }[kind]} ${detail}`,
+  proofOk: (id, size, time, manifest) =>
+    `OK      Capture ${id} belongs to the case (one of ${size})${time === undefined ? ', without time-stamp' : `, time-stamped at ${time}`}${manifest === undefined ? '' : manifest === 'matches' ? '; the capture folder matches' : ''}.`,
+  proofBad: (problem, detail) =>
+    `ERROR   The proof does not hold: ${
+      {
+        format: 'not a valid proof file',
+        'event-changed': 'the case event in the proof was changed',
+        'event-mismatch': 'event and proof do not match',
+        path: 'the audit path does not lead to the root',
+        stamp: `invalid time-stamp${detail === undefined ? '' : ` (${detail})`}`,
+        folder: 'the capture folder is not the one named in the proof',
+      }[problem ?? 'format']
+    }`,
   badProfile: 'Unknown protection level. Use standard, elevated or high-risk.',
   profileInfo: (level, planned) => {
     const name = { standard: 'standard', elevated: 'elevated', 'high-risk': 'high-risk' }[level];
