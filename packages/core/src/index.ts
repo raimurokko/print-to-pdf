@@ -25,7 +25,7 @@ export {
 export { buildSrgbIcc, SRGB_DESCRIPTION } from './icc.ts';
 export {
   BUNDLE_SUFFIX, buildManifest, bundleFileName, bundleFolderName, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
-  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, validateBundleFile,
+  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, EXTRA_TIMESTAMP, extraTimestampName, validateBundleFile,
   type BundleFile, type FileRole, type IndexEntry, type Manifest,
 } from './bundle.ts';
 export {
@@ -45,7 +45,7 @@ export { defang, findIdentifiers, type Identifiers } from './identifiers.ts';
 export { captureFullScreenshot, captureMhtml, MAX_MHTML_BYTES, MAX_SCREENSHOT_HEIGHT } from './archive.ts';
 export { buildZip, compress, concatBytes, crc32, safeEntryName, type ZipEntry } from './zipwrite.ts';
 export {
-  buildWacz, buildWarc, headerPairs, NetworkRecorder, redactUrlSecrets, surt, utf8Headers, withoutCredentials,
+  buildWacz, buildWarc, headerPairs, NetworkRecorder, WACZ_AUTH_VERSION, type WaczSigner, redactUrlSecrets, surt, utf8Headers, withoutCredentials,
   type EventSession, type Exchange, type RecorderOptions, type WarcResult,
 } from './webarchive.ts';
 export { CLEANING_RULES_VERSION, cleanMarkdown, type CleanResult } from './mdclean.ts';

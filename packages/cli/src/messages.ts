@@ -71,6 +71,14 @@ export interface CliMessages {
   readonly badTopic: string;
   readonly badTag: string;
   readonly badCollector: string;
+  readonly badWaczKey: string;
+  readonly waczKeyWritten: (file: string, publicKey: string, sha256: string) => string;
+  readonly waczKeyProblem: (reason: string) => string;
+  readonly waczSigned: (sha256: string) => string;
+  readonly waczKeyRead: (ref: string) => string;
+  readonly stampsExtra: (names: readonly string[], failed: readonly string[]) => string;
+  readonly waczSignatureLine: (file: string, status: 'valid' | 'invalid', detail: string) => string;
+  readonly extraStampLine: (file: string, status: 'valid' | 'invalid', detail: string) => string;
   readonly badAction: string;
   readonly custodyAdded: (seq: number, action: string, file: string) => string;
   readonly custodyProblem: (reason: 'no-chain' | 'broken' | 'no-manifest', detail: string) => string;
@@ -131,6 +139,7 @@ const de: CliMessages = {
     '        print-to-pdf validate <Ordner>   (Beleg-Ordner nachprüfen)',
     '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name>] [--note <Text>]',
     '                                         (Ereignis an die Verwahrkette anhängen)',
+    '        print-to-pdf wacz-key <Datei>    (neuen Schlüssel zum Signieren von WACZ anlegen)',
     '',
     'Speichert jede Adresse der Liste in einem eigenen Beleg-Ordner',
     '(Datum_Uhrzeit_Name__ptp) mit PDF/A-2, JSON-Datei, PDF/A-3 und manifest.json.',
@@ -157,6 +166,8 @@ const de: CliMessages = {
     '  --no-time-sync        keine Zeitquelle fragen, nur die Rechneruhr nutzen',
     '  --no-timestamp        keinen Zeitstempel (RFC 3161) für manifest.json holen',
     '  --tsa <Adresse>       eigene Zeitstempelstelle (Standard: DigiCert, dann Sectigo)',
+    '  --timestamp-all       Zeitstempel von allen Stellen holen, nicht nur von der ersten',
+    '                        (mit --tsa: eigene Stelle plus DigiCert und Sectigo)',
     '  --tsa-qualified       die eigene Stelle ist qualifiziert (eIDAS)',
     '  --tsa-auth <Art>      Anmeldung bei der eigenen Stelle: basic, bearer oder p12',
     '                        (nur mit https://)',
@@ -181,6 +192,8 @@ const de: CliMessages = {
     '  --no-mhtml            keine MHTML-Datei',
     '  --no-screenshot       kein Bildschirmfoto der ganzen Seite',
     '  --no-wacz             kein Web-Archiv (WACZ)',
+    '  --wacz-key <Verweis>  WACZ signieren; Schlüssel aus keychain:, secret-service:,',
+    '                        wincred: oder env: (anlegen mit: print-to-pdf wacz-key)',
     '  --bundle <Form>       folder (Standard) oder zip: jeden Beleg als eine ZIP-Datei',
     '  --json                für Programme: je Ereignis eine JSON-Zeile auf der',
     '                        Standardausgabe; Meldungen gehen auf die Fehlerausgabe',
@@ -303,6 +316,20 @@ const de: CliMessages = {
   badTag: 'Ein Schlagwort hat 1 bis 64 Zeichen: Buchstaben, Ziffern, Leerzeichen und . _ -',
   badCollector:
     'Angaben zur erfassenden Person: --collector und --persona höchstens 100 Zeichen ohne Steuerzeichen. --collector-name und --collector-ip (gültige IP) nur zusammen mit --private-record.',
+  badWaczKey: '--wacz-key braucht einen Verweis wie keychain:Name oder env:VARIABLE (nicht den Schlüssel selbst). Für wacz-key: eine Datei angeben, die es noch nicht gibt.',
+  waczKeyWritten: (file, pub, sha) =>
+    [
+      `Neuer Schlüssel gespeichert in ${file} (nur für Sie lesbar).`,
+      'Bitte jetzt in den Schlüsselbund oder einen Passwort-Speicher übernehmen und die Datei danach löschen.',
+      `Öffentlicher Schlüssel (zum Veröffentlichen): ${pub}`,
+      `SHA-256 des öffentlichen Schlüssels: ${sha}`,
+    ].join('\n'),
+  waczKeyProblem: (reason) => `Der Schlüssel zum Signieren der WACZ ist nicht nutzbar: ${reason}. Es wird nichts gespeichert.`,
+  waczSigned: (sha) => `      WACZ signiert (Schlüssel ${sha.slice(0, 16)}…)`,
+  stampsExtra: (names, failed) => `      Weitere Zeitstempel: ${names.length === 0 ? 'keine' : names.join(', ')}${failed.length === 0 ? '' : `; nicht erhalten: ${failed.join(', ')}`}`,
+  waczSignatureLine: (file, status, detail) => `        ${file}: Signatur ${status === 'valid' ? `gültig (Schlüssel ${detail})` : `UNGÜLTIG (${detail})`}`,
+  waczKeyRead: (ref) => `Schlüssel zum Signieren der WACZ gelesen aus ${ref}`,
+  extraStampLine: (file, status, detail) => `        ${file}: weiterer Zeitstempel ${status === 'valid' ? 'gültig' : 'UNGÜLTIG'} (${detail})`,
   badAction: 'Für custody: --action mit einer dieser Arten: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. Freie Angaben höchstens 200 Zeichen.',
   custodyAdded: (seq, action, file) => `Verwahrkette: Ereignis ${seq} (${action}) angehängt an ${file}`,
   custodyProblem: (reason, detail) =>
@@ -339,6 +366,7 @@ const en: CliMessages = {
     '       print-to-pdf validate <folder>    (check capture folders again)',
     '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name>] [--note <text>]',
     '                                         (add an event to the chain of custody)',
+    '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
     '',
     'Saves every address in the list in its own evidence folder',
     '(date_time_name__ptp) with PDF/A-2, JSON file, PDF/A-3 and manifest.json.',
@@ -365,6 +393,8 @@ const en: CliMessages = {
     '  --no-time-sync        do not ask a time source, use the computer clock only',
     '  --no-timestamp        do not get a time-stamp (RFC 3161) for manifest.json',
     '  --tsa <address>       your own time-stamp authority (default: DigiCert, then Sectigo)',
+    '  --timestamp-all       get time-stamps from all authorities, not only the first',
+    '                        (with --tsa: your own plus DigiCert and Sectigo)',
     '  --tsa-qualified       your own authority is qualified (eIDAS)',
     '  --tsa-auth <kind>     log in to your own authority: basic, bearer or p12',
     '                        (https:// only)',
@@ -389,6 +419,8 @@ const en: CliMessages = {
     '  --no-mhtml            no MHTML file',
     '  --no-screenshot       no screenshot of the whole page',
     '  --no-wacz             no web archive (WACZ)',
+    '  --wacz-key <ref>      sign the WACZ; key from keychain:, secret-service:,',
+    '                        wincred: or env: (make one with: print-to-pdf wacz-key)',
     '  --bundle <form>       folder (default) or zip: each capture as one ZIP file',
     '  --json                for programs: one JSON line per event on standard',
     '                        output; messages go to standard error',
@@ -510,6 +542,20 @@ const en: CliMessages = {
   badTag: 'A tag has 1 to 64 characters: letters, digits, spaces and . _ -',
   badCollector:
     'Collector details: --collector and --persona at most 100 characters without control characters. --collector-name and --collector-ip (a valid IP) only together with --private-record.',
+  badWaczKey: '--wacz-key needs a reference such as keychain:name or env:VARIABLE (not the key itself). For wacz-key: give a file that does not exist yet.',
+  waczKeyWritten: (file, pub, sha) =>
+    [
+      `New key saved in ${file} (only you can read it).`,
+      'Please move it into your keychain or a password store now, then delete the file.',
+      `Public key (to publish): ${pub}`,
+      `SHA-256 of the public key: ${sha}`,
+    ].join('\n'),
+  waczKeyProblem: (reason) => `The key for signing the WACZ cannot be used: ${reason}. Nothing is saved.`,
+  waczSigned: (sha) => `      WACZ signed (key ${sha.slice(0, 16)}…)`,
+  stampsExtra: (names, failed) => `      More time-stamps: ${names.length === 0 ? 'none' : names.join(', ')}${failed.length === 0 ? '' : `; not received: ${failed.join(', ')}`}`,
+  waczSignatureLine: (file, status, detail) => `        ${file}: signature ${status === 'valid' ? `valid (key ${detail})` : `INVALID (${detail})`}`,
+  waczKeyRead: (ref) => `Key for signing the WACZ read from ${ref}`,
+  extraStampLine: (file, status, detail) => `        ${file}: extra time-stamp ${status === 'valid' ? 'valid' : 'INVALID'} (${detail})`,
   badAction: 'For custody: --action with one of these kinds: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. Free values at most 200 characters.',
   custodyAdded: (seq, action, file) => `Chain of custody: event ${seq} (${action}) added to ${file}`,
   custodyProblem: (reason, detail) =>

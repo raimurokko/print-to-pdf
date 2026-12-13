@@ -189,6 +189,12 @@ export interface WebArchiveInfo {
   readonly credentialsRemoved: boolean;
   /** Records whose address had secret values replaced. */
   readonly redactedAddresses: number;
+  /**
+   * Set if the WACZ carries an anonymous signature (WACZ Signing and
+   * Verification 0.1.0): the SHA-256 of the public key (SPKI), so readers can
+   * compare it with a key the team has published.
+   */
+  readonly signedWith?: { readonly publicKeySha256: string; readonly standard: string };
 }
 
 /** Facts the page states about itself, plus identifiers and a note. */

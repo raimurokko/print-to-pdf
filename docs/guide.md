@@ -111,7 +111,7 @@ While full capture is on, you **always** see it: the extension icon shows an ora
 **Web archive (WACZ):** While full capture is on, **right-clicking the icon** offers **"Reload page and save with web archive (WACZ)"**. The extension then loads the page again and records everything the servers deliver. Good to know:
 
 - The page is **loaded again**. Unsaved input on the page is lost; the capture shows the state after the reload. The record then contains `"reloadedForArchive": true`. If the page changes its address while reloading (for example to a sign-in page), nothing is saved. Please do not save pages this way that came from **sending a form** – the reload might send the form again.
-- **Removed** are: sign-in cookies and sign-in headers (Cookie, Set-Cookie, Authorization, API keys, CSRF and session headers) and all **sent form and API data**. **Secret values in addresses** (for example `access_token`, `code`, signed download links) are replaced with `REDACTED`. What the page **itself shows or delivers in its content** stays in the archive – that may include personal data or identifiers. The record states under `webArchive` how many answers were recorded, left out or blanked out.
+- **Removed** are: sign-in cookies and sign-in headers (Cookie, Set-Cookie, Authorization, API keys, CSRF and session headers) and all **sent form and API data**. **Secret values in addresses** (for example `access_token`, `code`, signed download links) are replaced with `REDACTED`. What the page **itself shows or delivers in its content** stays in the archive – that may include personal data or identifiers. The record states under `webArchive` how many answers were recorded, left out or blanked out, and for a signed archive, under `signedWith`, the checksum of the public key.
 - Content from embedded frames of other websites (for example some videos or ads) is missing from the extension's archive.
 - A normal click on the icon still saves without reloading and without a web archive.
 
@@ -188,12 +188,14 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--no-time-sync` | do not ask a time source, use the computer clock only | `--no-time-sync` |
 | `--no-timestamp` | do not get a time-stamp for `manifest.json` | `--no-timestamp` |
 | `--tsa <address>` | your own time-stamp authority instead of DigiCert and Sectigo | `--tsa https://tsa.example.eu/tsp` |
+| `--timestamp-all` | get time-stamps from **all** authorities, not only the first that answers (at the same time). With `--tsa`: your authority plus DigiCert and Sectigo. The first is `manifest.tsr`, further ones `manifest.2.tsr` and so on. | `--timestamp-all` |
 | `--tsa-qualified` | you state that your own authority is **qualified** under eIDAS (recorded as your statement) | `--tsa-qualified` |
 | `--tsa-auth`, `--tsa-secret`, `--tsa-user`, `--tsa-cert` | log-in to your own authority, see [Qualified time-stamp](#qualified-time-stamp-eidas) | `--tsa-auth basic --tsa-secret "keychain:My TSA"` |
 | `--no-trusted-list` | do not check your own authority against the EU trusted list | `--no-trusted-list` |
 | `--no-mhtml` | no MHTML file | `--no-mhtml` |
 | `--no-screenshot` | no screenshot of the whole page | `--no-screenshot` |
 | `--no-wacz` | no web archive (WACZ) | `--no-wacz` |
+| `--wacz-key <ref>` | **sign** the web archive (WACZ Signing 0.1.0, anonymous). The key comes from the keychain or a variable, never from the command line. Make a key with `print-to-pdf wacz-key <file>`; then move it into your keychain and delete the file. Your team can publish the public key. | `--wacz-key keychain:WACZ` |
 | `--no-network-evidence` | no network facts (server IP, redirects, headers, TLS certificates, DNS query) | `--no-network-evidence` |
 | `--no-tdm-check` | do not fetch `tdmrep.json` and `robots.txt` of the server (text and data mining reservation; headers and meta elements are still read) | `--no-tdm-check` |
 | `--bundle zip` | save each capture as **one ZIP file** `…__ptp.zip` instead of a folder; unpacked it gives the same folder | `--bundle zip` |

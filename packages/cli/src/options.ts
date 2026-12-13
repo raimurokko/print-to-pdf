@@ -11,7 +11,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { CUSTODY_ACTIONS, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
-import { parseSecretRef, type AuthKind, type AuthSpec } from './secrets.ts';
+import { parseSecretRef, type AuthKind, type AuthSpec, type SecretRef } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
 
 /** Parsed options of one run. */
@@ -55,6 +55,10 @@ export interface CliOptions {
   readonly networkEvidence: boolean;
   /** Fetch tdmrep.json and robots.txt of the page's server (default true). */
   readonly tdmCheck: boolean;
+  /** Stamp with every authority in the list, not only the first that answers. */
+  readonly timestampAll: boolean;
+  /** Where the key for signing WACZ files is kept (never the key itself). */
+  readonly waczKey?: SecretRef;
   /** Save article text (Markdown), page facts and identifiers (default true). */
   readonly article: boolean;
   /** Save the page as MHTML (default true). */
@@ -71,7 +75,7 @@ export interface CliOptions {
    * "index": rebuild index.jsonl of the output folder; "validate": check
    * saved capture folders again; "save" (default): save pages.
    */
-  readonly command: 'save' | 'index' | 'validate' | 'custody';
+  readonly command: 'save' | 'index' | 'validate' | 'custody' | 'wacz-key';
   /** For "custody": the event to add. */
   readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly note?: string };
   readonly help: boolean;
@@ -83,7 +87,7 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key';
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -247,6 +251,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-trusted-list': { type: 'boolean', default: false },
       'no-network-evidence': { type: 'boolean', default: false },
       'no-tdm-check': { type: 'boolean', default: false },
+      'timestamp-all': { type: 'boolean', default: false },
+      'wacz-key': { type: 'string' },
       topic: { type: 'string', multiple: true },
       collector: { type: 'string' },
       persona: { type: 'string' },
@@ -305,7 +311,11 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   const bundle = (values.bundle ?? 'folder').toLowerCase() as 'folder' | 'zip';
   if (bundle !== 'folder' && bundle !== 'zip') throw new OptionError('bundle');
   const command =
-    positionals[0] === 'index' ? 'index' : positionals[0] === 'validate' ? 'validate' : positionals[0] === 'custody' ? 'custody' : 'save';
+    positionals[0] === 'index' ? 'index' : positionals[0] === 'validate' ? 'validate' : positionals[0] === 'custody' ? 'custody' : positionals[0] === 'wacz-key' ? 'wacz-key' : 'save';
+  if (command === 'wacz-key' && (positionals[1] === undefined || positionals[1].trim() === '')) throw new OptionError('wacz-key');
+  // A pasted key is refused instead of being echoed back as a "name".
+  const waczKey = values['wacz-key'] === undefined ? undefined : parseSecretRef(values['wacz-key']);
+  if (values['wacz-key'] !== undefined && waczKey === undefined) throw new OptionError('wacz-key');
   let custody: CliOptions['custody'];
   if (command === 'custody') {
     const action = values.action as CustodyAction | undefined;
@@ -333,6 +343,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     trustedList: values['no-trusted-list'] !== true,
     networkEvidence: values['no-network-evidence'] !== true,
     tdmCheck: values['no-tdm-check'] !== true,
+    timestampAll: values['timestamp-all'] === true,
+    ...(waczKey === undefined ? {} : { waczKey }),
     article: values['no-article'] !== true,
     mhtml: values['no-mhtml'] !== true,
     screenshot: values['no-screenshot'] !== true,

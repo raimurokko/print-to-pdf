@@ -243,6 +243,20 @@ export const TIMESTAMP_CHECK_NAME = 'manifest.tsr.json';
 /** Name used before version 0.4; still read when checking older captures. */
 export const LEGACY_TIMESTAMP_NAME = 'manifest.json.tsr';
 
+/** Extra stamps over the same manifest from further authorities: manifest.2.tsr … */
+export const EXTRA_TIMESTAMP = /^manifest\.([2-9]|[1-9][0-9])\.tsr$/u;
+
+/**
+ * What: Name of the n-th time-stamp file (n from 2).
+ * Why: Several authorities can stamp the same manifest; the first keeps the
+ *   usual name, so older readers still find it.
+ * Security/quality: Only small whole numbers, matching EXTRA_TIMESTAMP.
+ */
+export function extraTimestampName(n: number): string {
+  if (!Number.isInteger(n) || n < 2 || n > 99) throw new RangeError('stamp number out of range');
+  return `manifest.${n}.tsr`;
+}
+
 /**
  * What: Serialises one index line.
  * Why: One JSON object per line lets tools read many captures in one go.
