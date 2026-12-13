@@ -105,6 +105,8 @@ export interface EvidenceInput {
   readonly rating?: Rating;
   /** What the page states about itself, read from the page; untrusted. */
   readonly page?: PageRecord;
+  /** True if the user's IP address was removed from finalUrl. */
+  readonly finalUrlRedacted?: boolean;
   /**
    * Extension only: true if MHTML or a screenshot of the user's own view
    * (signed in, with personal data) was saved after the double opt-in.
@@ -165,6 +167,12 @@ export interface EvidenceRecord {
     readonly source: CaptureSource;
   };
   readonly adBlocking?: AdBlocking;
+  /**
+   * True if the user's own IP address was removed from finalUrl (some
+   * forwarding addresses contain it); the web archive, if any, keeps the
+   * original.
+   */
+  readonly finalUrlRedacted?: boolean;
   readonly privateViewCapture?: boolean;
   readonly reloadedForArchive?: boolean;
   readonly webArchive?: WebArchiveInfo;
@@ -294,6 +302,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
     }),
     tool: Object.freeze({ name: TOOL_NAME, version: TOOL_VERSION, source: input.source }),
     ...(input.adBlocking === undefined ? {} : { adBlocking: freezeAdBlocking(input.adBlocking) }),
+    ...(input.finalUrlRedacted === true ? { finalUrlRedacted: true } : {}),
     ...(input.privateViewCapture === true ? { privateViewCapture: true } : {}),
     ...(input.reloadedForArchive === true ? { reloadedForArchive: true } : {}),
     ...(input.webArchive === undefined ? {} : { webArchive: Object.freeze({ ...input.webArchive }) }),

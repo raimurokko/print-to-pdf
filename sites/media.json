@@ -1,0 +1,2218 @@
+{
+  "schema": "print-to-pdf/media-list",
+  "schemaVersion": 1,
+  "description": "Public sources checked with print-to-pdf: where saving works, with the date of the last check. Results are written by \"npm run sites:check\".",
+  "sites": [
+    {
+      "id": "cert-at",
+      "name": "CERT.at",
+      "country": "AT",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "authority",
+      "homepage": "https://www.cert.at/",
+      "feed": "https://www.cert.at/cert-at.de.all.rss_2.0.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 561,
+        "removedBlocks": 13,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "orf",
+      "name": "ORF.at",
+      "country": "AT",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://orf.at/",
+      "feed": "https://rss.orf.at/news.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 803,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "derstandard",
+      "name": "DER STANDARD",
+      "country": "AT",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://www.derstandard.at/",
+      "feed": "https://www.derstandard.at/rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 140,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "consent",
+        "note": "sent to a consent page – use the extension"
+      }
+    },
+    {
+      "id": "futurezone",
+      "name": "futurezone.at",
+      "country": "AT",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "tech-press",
+      "homepage": "https://futurezone.at/",
+      "feed": "https://futurezone.at/xml/rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 3475,
+        "removedBlocks": 15,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "diepresse",
+      "name": "Die Presse",
+      "country": "AT",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://www.diepresse.com/",
+      "feed": "https://www.diepresse.com/rss//",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 473,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "bacs",
+      "name": "Bundesamt für Cybersicherheit (BACS)",
+      "country": "CH",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "authority",
+      "homepage": "https://www.ncsc.admin.ch/ncsc/de/home.html",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 433,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "nzz",
+      "name": "Neue Zürcher Zeitung",
+      "country": "CH",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://www.nzz.ch/",
+      "feed": "https://www.nzz.ch/recent.rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1000,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "srf",
+      "name": "SRF News",
+      "country": "CH",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://www.srf.ch/news",
+      "feed": "https://www.srf.ch/news/bnf/rss/1646",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 622,
+        "removedBlocks": 2,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "inside-it",
+      "name": "inside-it.ch",
+      "country": "CH",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "tech-press",
+      "homepage": "https://www.inside-it.ch/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 286,
+        "removedBlocks": 2,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      },
+      "feed": "https://www.inside-it.ch/rss.xml"
+    },
+    {
+      "id": "rts",
+      "name": "RTS Info",
+      "country": "CH",
+      "continent": "Europe",
+      "language": "fr",
+      "kind": "news",
+      "homepage": "https://www.rts.ch/info/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 406"
+      }
+    },
+    {
+      "id": "bsi",
+      "name": "BSI",
+      "country": "DE",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "authority",
+      "homepage": "https://www.bsi.bund.de/",
+      "feed": "https://www.bsi.bund.de/SiteGlobals/Functions/RSSFeed/RSSNewsfeed/RSSNewsfeed.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 175,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "heise-security",
+      "name": "heise security",
+      "country": "DE",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "security-press",
+      "homepage": "https://www.heise.de/security/",
+      "feed": "https://www.heise.de/security/rss/news-atom.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 311,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "golem",
+      "name": "Golem.de",
+      "country": "DE",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "tech-press",
+      "homepage": "https://www.golem.de/",
+      "feed": "https://rss.golem.de/rss.php?feed=ATOM1.0",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 234,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "consent",
+        "note": "sent to a consent page – use the extension"
+      }
+    },
+    {
+      "id": "netzpolitik",
+      "name": "netzpolitik.org",
+      "country": "DE",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://netzpolitik.org/",
+      "feed": "https://netzpolitik.org/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 966,
+        "removedBlocks": 2,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "tagesschau",
+      "name": "tagesschau.de",
+      "country": "DE",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://www.tagesschau.de/",
+      "feed": "https://www.tagesschau.de/infoservices/alle-meldungen-100~rss2.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 489,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "spiegel",
+      "name": "DER SPIEGEL",
+      "country": "DE",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://www.spiegel.de/",
+      "feed": "https://www.spiegel.de/schlagzeilen/index.rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 105,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "short",
+        "note": "very short text – check by hand"
+      }
+    },
+    {
+      "id": "zeit",
+      "name": "ZEIT ONLINE",
+      "country": "DE",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://www.zeit.de/",
+      "feed": "https://newsfeed.zeit.de/index",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "welt",
+      "name": "WELT",
+      "country": "DE",
+      "continent": "Europe",
+      "language": "de",
+      "kind": "news",
+      "homepage": "https://www.welt.de/",
+      "feed": "https://www.welt.de/feeds/latest.rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 620,
+        "removedBlocks": 7,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "enisa",
+      "name": "ENISA",
+      "country": "EU",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "authority",
+      "homepage": "https://www.enisa.europa.eu/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "europol",
+      "name": "Europol",
+      "country": "EU",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "authority",
+      "homepage": "https://www.europol.europa.eu/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 381,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      },
+      "feed": "https://www.europol.europa.eu/rss"
+    },
+    {
+      "id": "euractiv",
+      "name": "Euractiv",
+      "country": "EU",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.euractiv.com/",
+      "feed": "https://www.euractiv.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "politico-eu",
+      "name": "POLITICO Europe",
+      "country": "EU",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.politico.eu/",
+      "feed": "https://www.politico.eu/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "cert-fr",
+      "name": "CERT-FR (ANSSI)",
+      "country": "FR",
+      "continent": "Europe",
+      "language": "fr",
+      "kind": "authority",
+      "homepage": "https://www.cert.ssi.gouv.fr/",
+      "feed": "https://www.cert.ssi.gouv.fr/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 256,
+        "removedBlocks": 0,
+        "tables": 2,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "lemonde",
+      "name": "Le Monde",
+      "country": "FR",
+      "continent": "Europe",
+      "language": "fr",
+      "kind": "news",
+      "homepage": "https://www.lemonde.fr/",
+      "feed": "https://www.lemonde.fr/pixels/rss_full.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 76,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "blocked",
+        "note": "bot check page (CAPTCHA) – use the extension"
+      }
+    },
+    {
+      "id": "franceinfo",
+      "name": "franceinfo",
+      "country": "FR",
+      "continent": "Europe",
+      "language": "fr",
+      "kind": "news",
+      "homepage": "https://www.francetvinfo.fr/",
+      "feed": "https://www.francetvinfo.fr/internet.rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 269,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "lemagit",
+      "name": "LeMagIT",
+      "country": "FR",
+      "continent": "Europe",
+      "language": "fr",
+      "kind": "security-press",
+      "homepage": "https://www.lemagit.fr/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 385,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "zdnet-fr",
+      "name": "ZDNET.fr",
+      "country": "FR",
+      "continent": "Europe",
+      "language": "fr",
+      "kind": "tech-press",
+      "homepage": "https://www.zdnet.fr/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 934,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      },
+      "feed": "https://www.zdnet.fr/feed"
+    },
+    {
+      "id": "numerama",
+      "name": "Numerama",
+      "country": "FR",
+      "continent": "Europe",
+      "language": "fr",
+      "kind": "tech-press",
+      "homepage": "https://www.numerama.com/",
+      "feed": "https://www.numerama.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1012,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "tass",
+      "name": "ТАСС",
+      "country": "RU",
+      "continent": "Europe",
+      "language": "ru",
+      "kind": "news",
+      "homepage": "https://tass.ru/",
+      "feed": "https://tass.ru/rss/v2.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 40,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "blocked",
+        "note": "bot check page (CAPTCHA) – use the extension"
+      }
+    },
+    {
+      "id": "ria",
+      "name": "РИА Новости",
+      "country": "RU",
+      "continent": "Europe",
+      "language": "ru",
+      "kind": "news",
+      "homepage": "https://ria.ru/",
+      "feed": "https://ria.ru/export/rss2/archive/index.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: fetch failed"
+      }
+    },
+    {
+      "id": "kommersant",
+      "name": "Коммерсантъ",
+      "country": "RU",
+      "continent": "Europe",
+      "language": "ru",
+      "kind": "news",
+      "homepage": "https://www.kommersant.ru/",
+      "feed": "https://www.kommersant.ru/RSS/news.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "rbc",
+      "name": "РБК",
+      "country": "RU",
+      "continent": "Europe",
+      "language": "ru",
+      "kind": "news",
+      "homepage": "https://www.rbc.ru/",
+      "feed": "https://rssexport.rbc.ru/rbcnews/news/30/full.rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 468,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "meduza",
+      "name": "Meduza (published from Latvia)",
+      "country": "RU",
+      "continent": "Europe",
+      "language": "ru",
+      "kind": "news",
+      "homepage": "https://meduza.io/",
+      "feed": "https://meduza.io/rss/all",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 174,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "habr-infosec",
+      "name": "Habr – Information security",
+      "country": "RU",
+      "continent": "Europe",
+      "language": "ru",
+      "kind": "tech-press",
+      "homepage": "https://habr.com/ru/hubs/infosecurity/",
+      "feed": "https://habr.com/ru/rss/hubs/infosecurity/articles/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 2986,
+        "removedBlocks": 1,
+        "tables": 1,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "cert-ua",
+      "name": "CERT-UA",
+      "country": "UA",
+      "continent": "Europe",
+      "language": "uk",
+      "kind": "authority",
+      "homepage": "https://cert.gov.ua/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed without articles"
+      }
+    },
+    {
+      "id": "pravda-ua",
+      "name": "Українська правда",
+      "country": "UA",
+      "continent": "Europe",
+      "language": "uk",
+      "kind": "news",
+      "homepage": "https://www.pravda.com.ua/",
+      "feed": "https://www.pravda.com.ua/rss/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 79,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "short",
+        "note": "very short text – check by hand"
+      }
+    },
+    {
+      "id": "kyivindependent",
+      "name": "The Kyiv Independent",
+      "country": "UA",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://kyivindependent.com/",
+      "feed": "https://kyivindependent.com/news-archive/rss/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 477,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "ukrinform",
+      "name": "Укрінформ",
+      "country": "UA",
+      "continent": "Europe",
+      "language": "uk",
+      "kind": "news",
+      "homepage": "https://www.ukrinform.ua/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "dev-ua",
+      "name": "DEV.UA",
+      "country": "UA",
+      "continent": "Europe",
+      "language": "uk",
+      "kind": "tech-press",
+      "homepage": "https://dev.ua/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 443,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      },
+      "feed": "https://dev.ua/rss"
+    },
+    {
+      "id": "ncsc-uk",
+      "name": "NCSC (UK)",
+      "country": "UK",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "authority",
+      "homepage": "https://www.ncsc.gov.uk/",
+      "feed": "https://www.ncsc.gov.uk/api/1/services/v1/all-rss-feed.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 347,
+        "removedBlocks": 5,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "bbc",
+      "name": "BBC News",
+      "country": "UK",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.bbc.com/news",
+      "feed": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 983,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "guardian",
+      "name": "The Guardian",
+      "country": "UK",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.theguardian.com/",
+      "feed": "https://www.theguardian.com/technology/rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1162,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "theregister",
+      "name": "The Register",
+      "country": "UK",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "security-press",
+      "homepage": "https://www.theregister.com/",
+      "feed": "https://www.theregister.com/security/headlines.atom",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 477,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "computerweekly",
+      "name": "Computer Weekly",
+      "country": "UK",
+      "continent": "Europe",
+      "language": "en",
+      "kind": "tech-press",
+      "homepage": "https://www.computerweekly.com/",
+      "feed": "https://www.computerweekly.com/rss/IT-security.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "thenational",
+      "name": "The National",
+      "country": "AE",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.thenationalnews.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "alkhaleej",
+      "name": "الخليج (Al Khaleej)",
+      "country": "AE",
+      "continent": "Middle East",
+      "language": "ar",
+      "kind": "news",
+      "homepage": "https://www.alkhaleej.ae/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 403"
+      }
+    },
+    {
+      "id": "gulfnews",
+      "name": "Gulf News",
+      "country": "AE",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://gulfnews.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 785,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      },
+      "feed": "https://gulfnews.com/feed"
+    },
+    {
+      "id": "timesofisrael",
+      "name": "The Times of Israel",
+      "country": "IL",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.timesofisrael.com/",
+      "feed": "https://www.timesofisrael.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "jpost",
+      "name": "The Jerusalem Post",
+      "country": "IL",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.jpost.com/",
+      "feed": "https://www.jpost.com/rss/rssfeedsheadlines.aspx",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 53,
+        "removedBlocks": 3,
+        "tables": 0,
+        "published": true,
+        "status": "short",
+        "note": "very short text – check by hand"
+      }
+    },
+    {
+      "id": "haaretz",
+      "name": "Haaretz",
+      "country": "IL",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.haaretz.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "ynetnews",
+      "name": "Ynetnews",
+      "country": "IL",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.ynetnews.com/",
+      "feed": "https://www.ynetnews.com/Integration/StoryRss3089.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 484,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "calcalistech",
+      "name": "CTech by Calcalist",
+      "country": "IL",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "tech-press",
+      "homepage": "https://www.calcalistech.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "ynet-he",
+      "name": "ynet (Hebrew)",
+      "country": "IL",
+      "continent": "Middle East",
+      "language": "he",
+      "kind": "news",
+      "homepage": "https://www.ynet.co.il/",
+      "feed": "https://www.ynet.co.il/Integration/StoryRss2.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 255,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "lorientlejour",
+      "name": "L'Orient-Le Jour",
+      "country": "LB",
+      "continent": "Middle East",
+      "language": "fr",
+      "kind": "news",
+      "homepage": "https://www.lorientlejour.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "annahar",
+      "name": "النهار (An-Nahar)",
+      "country": "LB",
+      "continent": "Middle East",
+      "language": "ar",
+      "kind": "news",
+      "homepage": "https://www.annahar.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 414,
+        "removedBlocks": 2,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      },
+      "feed": "https://www.annahar.com/rss"
+    },
+    {
+      "id": "naharnet",
+      "name": "Naharnet",
+      "country": "LB",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.naharnet.com/",
+      "feed": "https://www.naharnet.com/tags/lebanon/en/feed.atom",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 81,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "short",
+        "note": "very short text – check by hand"
+      }
+    },
+    {
+      "id": "aljazeera-ar",
+      "name": "الجزيرة (Al Jazeera Arabic)",
+      "country": "QA",
+      "continent": "Middle East",
+      "language": "ar",
+      "kind": "news",
+      "homepage": "https://www.aljazeera.net/",
+      "feed": "https://www.aljazeera.net/aljazeerarss/a7c186be-1baa-4bd4-9d80-a84db769f779/73d0e1b4-532f-45ef-b135-bfdff8b8cab9",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1173,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "aljazeera-en",
+      "name": "Al Jazeera English",
+      "country": "QA",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.aljazeera.com/",
+      "feed": "https://www.aljazeera.com/xml/rss/all.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 767,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "peninsula",
+      "name": "The Peninsula",
+      "country": "QA",
+      "continent": "Middle East",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://thepeninsulaqatar.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 2523,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "elfinanciero",
+      "name": "El Financiero",
+      "country": "MX",
+      "continent": "North America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.elfinanciero.com.mx/",
+      "feed": "https://www.elfinanciero.com.mx/arc/outboundfeeds/rss/?outputType=xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 582,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "eluniversal",
+      "name": "El Universal",
+      "country": "MX",
+      "continent": "North America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.eluniversal.com.mx/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "expansion",
+      "name": "Expansión",
+      "country": "MX",
+      "continent": "North America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://expansion.mx/",
+      "feed": "https://expansion.mx/index.atom",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 647,
+        "removedBlocks": 2,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "milenio",
+      "name": "Milenio",
+      "country": "MX",
+      "continent": "North America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.milenio.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "cisa",
+      "name": "CISA",
+      "country": "US",
+      "continent": "North America",
+      "language": "en",
+      "kind": "authority",
+      "homepage": "https://www.cisa.gov/",
+      "feed": "https://www.cisa.gov/cybersecurity-advisories/all.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 224,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "bleepingcomputer",
+      "name": "BleepingComputer",
+      "country": "US",
+      "continent": "North America",
+      "language": "en",
+      "kind": "security-press",
+      "homepage": "https://www.bleepingcomputer.com/",
+      "feed": "https://www.bleepingcomputer.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "therecord",
+      "name": "The Record",
+      "country": "US",
+      "continent": "North America",
+      "language": "en",
+      "kind": "security-press",
+      "homepage": "https://therecord.media/",
+      "feed": "https://therecord.media/feed",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 481,
+        "removedBlocks": 2,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "securityweek",
+      "name": "SecurityWeek",
+      "country": "US",
+      "continent": "North America",
+      "language": "en",
+      "kind": "security-press",
+      "homepage": "https://www.securityweek.com/",
+      "feed": "https://www.securityweek.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 449,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "krebsonsecurity",
+      "name": "Krebs on Security",
+      "country": "US",
+      "continent": "North America",
+      "language": "en",
+      "kind": "security-press",
+      "homepage": "https://krebsonsecurity.com/",
+      "feed": "https://krebsonsecurity.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1535,
+        "removedBlocks": 3,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "darkreading",
+      "name": "Dark Reading",
+      "country": "US",
+      "continent": "North America",
+      "language": "en",
+      "kind": "security-press",
+      "homepage": "https://www.darkreading.com/",
+      "feed": "https://www.darkreading.com/rss.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "cnn",
+      "name": "CNN",
+      "country": "US",
+      "continent": "North America",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://edition.cnn.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "nytimes",
+      "name": "The New York Times",
+      "country": "US",
+      "continent": "North America",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.nytimes.com/",
+      "feed": "https://rss.nytimes.com/services/xml/rss/nyt/Technology.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "lanacion",
+      "name": "La Nación",
+      "country": "AR",
+      "continent": "South America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.lanacion.com.ar/",
+      "feed": "https://www.lanacion.com.ar/arc/outboundfeeds/rss/?outputType=xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1104,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "clarin",
+      "name": "Clarín",
+      "country": "AR",
+      "continent": "South America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.clarin.com/",
+      "feed": "https://www.clarin.com/rss/tecnologia/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 5614,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": false,
+        "status": "paywall",
+        "note": "sent to a subscription page – use the extension"
+      }
+    },
+    {
+      "id": "infobae",
+      "name": "Infobae",
+      "country": "AR",
+      "continent": "South America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.infobae.com/",
+      "feed": "https://www.infobae.com/arc/outboundfeeds/rss/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 861,
+        "removedBlocks": 3,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "g1",
+      "name": "g1 (Globo)",
+      "country": "BR",
+      "continent": "South America",
+      "language": "pt",
+      "kind": "news",
+      "homepage": "https://g1.globo.com/",
+      "feed": "https://g1.globo.com/rss/g1/tecnologia/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 470,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "folha",
+      "name": "Folha de S.Paulo",
+      "country": "BR",
+      "continent": "South America",
+      "language": "pt",
+      "kind": "news",
+      "homepage": "https://www.folha.uol.com.br/",
+      "feed": "https://feeds.folha.uol.com.br/tec/rss091.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 568,
+        "removedBlocks": 3,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "tecmundo",
+      "name": "TecMundo",
+      "country": "BR",
+      "continent": "South America",
+      "language": "pt",
+      "kind": "tech-press",
+      "homepage": "https://www.tecmundo.com.br/",
+      "feed": "https://rss.tecmundo.com.br/feed",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 70,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "short",
+        "note": "very short text – check by hand"
+      }
+    },
+    {
+      "id": "cisoadvisor",
+      "name": "CISO Advisor",
+      "country": "BR",
+      "continent": "South America",
+      "language": "pt",
+      "kind": "security-press",
+      "homepage": "https://www.cisoadvisor.com.br/",
+      "feed": "https://www.cisoadvisor.com.br/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 403"
+      }
+    },
+    {
+      "id": "latercera",
+      "name": "La Tercera",
+      "country": "CL",
+      "continent": "South America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.latercera.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 776,
+        "removedBlocks": 30,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      },
+      "feed": "https://www.latercera.com/rss"
+    },
+    {
+      "id": "biobiochile",
+      "name": "BioBioChile",
+      "country": "CL",
+      "continent": "South America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.biobiochile.cl/",
+      "feed": "https://feeds.feedburner.com/radiobiobio/NNeJ",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 78,
+        "removedBlocks": 2,
+        "tables": 0,
+        "published": true,
+        "status": "short",
+        "note": "very short text – check by hand"
+      }
+    },
+    {
+      "id": "eltiempo",
+      "name": "El Tiempo",
+      "country": "CO",
+      "continent": "South America",
+      "language": "es",
+      "kind": "news",
+      "homepage": "https://www.eltiempo.com/",
+      "feed": "https://www.eltiempo.com/rss/tecnosfera.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1614,
+        "removedBlocks": 3,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "xinhua",
+      "name": "新华网 (Xinhua)",
+      "country": "CN",
+      "continent": "Asia",
+      "language": "zh",
+      "kind": "news",
+      "homepage": "https://www.news.cn/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 215,
+        "removedBlocks": 2,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "peoples-daily",
+      "name": "人民网 (People's Daily)",
+      "country": "CN",
+      "continent": "Asia",
+      "language": "zh",
+      "kind": "news",
+      "homepage": "http://www.people.com.cn/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "chinadaily",
+      "name": "China Daily",
+      "country": "CN",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.chinadaily.com.cn/",
+      "feed": "https://www.chinadaily.com.cn/rss/china_rss.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "globaltimes",
+      "name": "Global Times",
+      "country": "CN",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.globaltimes.cn/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 684,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "thepaper",
+      "name": "澎湃新闻 (The Paper)",
+      "country": "CN",
+      "continent": "Asia",
+      "language": "zh",
+      "kind": "news",
+      "homepage": "https://www.thepaper.cn/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "cncert",
+      "name": "CNCERT/CC",
+      "country": "CN",
+      "continent": "Asia",
+      "language": "zh",
+      "kind": "authority",
+      "homepage": "https://www.cert.org.cn/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "scmp",
+      "name": "South China Morning Post",
+      "country": "HK",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.scmp.com/",
+      "feed": "https://www.scmp.com/rss/36/feed",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "thehindu",
+      "name": "The Hindu",
+      "country": "IN",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.thehindu.com/",
+      "feed": "https://www.thehindu.com/sci-tech/technology/feeder/default.rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 444,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "timesofindia",
+      "name": "The Times of India",
+      "country": "IN",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://timesofindia.indiatimes.com/",
+      "feed": "https://timesofindia.indiatimes.com/rssfeeds/66949542.cms",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1046,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "medianama",
+      "name": "MediaNama",
+      "country": "IN",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "tech-press",
+      "homepage": "https://www.medianama.com/",
+      "feed": "https://www.medianama.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 437,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "jpcert",
+      "name": "JPCERT/CC",
+      "country": "JP",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "authority",
+      "homepage": "https://www.jpcert.or.jp/english/",
+      "feed": "https://www.jpcert.or.jp/english/rss/jpcert-en.rdf",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 444,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "japantimes",
+      "name": "The Japan Times",
+      "country": "JP",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.japantimes.co.jp/",
+      "feed": "https://www.japantimes.co.jp/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 130,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "nhk",
+      "name": "NHK WORLD-JAPAN",
+      "country": "JP",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www3.nhk.or.jp/nhkworld/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "koreaherald",
+      "name": "The Korea Herald",
+      "country": "KR",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.koreaherald.com/",
+      "feed": "https://www.koreaherald.com/rss/newsAll",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 224,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "yonhap",
+      "name": "Yonhap News Agency",
+      "country": "KR",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://en.yna.co.kr/",
+      "feed": "https://en.yna.co.kr/RSS/news.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 296,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "kazinform",
+      "name": "Kazinform",
+      "country": "KZ",
+      "continent": "Asia",
+      "language": "ru",
+      "kind": "news",
+      "homepage": "https://www.inform.kz/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 404"
+      }
+    },
+    {
+      "id": "tengrinews",
+      "name": "Tengrinews",
+      "country": "KZ",
+      "continent": "Asia",
+      "language": "ru",
+      "kind": "news",
+      "homepage": "https://tengrinews.kz/",
+      "feed": "https://tengrinews.kz/news.rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 573,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "astanatimes",
+      "name": "The Astana Times",
+      "country": "KZ",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://astanatimes.com/",
+      "feed": "https://astanatimes.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1191,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "straitstimes",
+      "name": "The Straits Times",
+      "country": "SG",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.straitstimes.com/",
+      "feed": "https://www.straitstimes.com/rss.xml",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "error",
+        "note": "The server answered with status 404"
+      }
+    },
+    {
+      "id": "csa-sg",
+      "name": "Cyber Security Agency of Singapore",
+      "country": "SG",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "authority",
+      "homepage": "https://www.csa.gov.sg/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "taipeitimes",
+      "name": "Taipei Times",
+      "country": "TW",
+      "continent": "Asia",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.taipeitimes.com/",
+      "feed": "https://www.taipeitimes.com/xml/index.rss",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 786,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "ahram",
+      "name": "Ahram Online",
+      "country": "EG",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://english.ahram.org.eg/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 403"
+      }
+    },
+    {
+      "id": "youm7",
+      "name": "اليوم السابع (Youm7)",
+      "country": "EG",
+      "continent": "Africa",
+      "language": "ar",
+      "kind": "news",
+      "homepage": "https://www.youm7.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 75,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "short",
+        "note": "very short text – check by hand"
+      }
+    },
+    {
+      "id": "ahram-ar",
+      "name": "بوابة الأهرام (Al-Ahram)",
+      "country": "EG",
+      "continent": "Africa",
+      "language": "ar",
+      "kind": "news",
+      "homepage": "https://gate.ahram.org.eg/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 403"
+      }
+    },
+    {
+      "id": "masrawy",
+      "name": "مصراوي (Masrawy)",
+      "country": "EG",
+      "continent": "Africa",
+      "language": "ar",
+      "kind": "news",
+      "homepage": "https://www.masrawy.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 318,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "techweez",
+      "name": "Techweez",
+      "country": "KE",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "tech-press",
+      "homepage": "https://techweez.com/",
+      "feed": "https://techweez.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 597,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "nation-africa",
+      "name": "Nation Africa",
+      "country": "KE",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://nation.africa/kenya",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 403"
+      }
+    },
+    {
+      "id": "hespress-en",
+      "name": "Hespress English",
+      "country": "MA",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://en.hespress.com/",
+      "feed": "https://en.hespress.com/feed",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "techcabal",
+      "name": "TechCabal",
+      "country": "NG",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "tech-press",
+      "homepage": "https://techcabal.com/",
+      "feed": "https://techcabal.com/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "blocked",
+        "note": "The server answered with status 403"
+      }
+    },
+    {
+      "id": "premiumtimes",
+      "name": "Premium Times",
+      "country": "NG",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.premiumtimesng.com/",
+      "feed": "https://www.premiumtimesng.com/feed",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 200,
+        "removedBlocks": 1,
+        "tables": 1,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "businessnews-tn",
+      "name": "Business News (Tunisie)",
+      "country": "TN",
+      "continent": "Africa",
+      "language": "fr",
+      "kind": "news",
+      "homepage": "https://www.businessnews.com.tn/",
+      "feed": "https://businessnews.com.tn/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 329,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "webdo",
+      "name": "Webdo",
+      "country": "TN",
+      "continent": "Africa",
+      "language": "fr",
+      "kind": "news",
+      "homepage": "https://www.webdo.tn/",
+      "feed": "https://www.webdo.tn/fr/feed/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 557,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      }
+    },
+    {
+      "id": "alchourouk",
+      "name": "الشروق (Al Chourouk)",
+      "country": "TN",
+      "continent": "Africa",
+      "language": "ar",
+      "kind": "news",
+      "homepage": "https://www.alchourouk.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 356,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": false,
+        "status": "ok"
+      },
+      "feed": "https://www.alchourouk.com/rss"
+    },
+    {
+      "id": "mybroadband",
+      "name": "MyBroadband",
+      "country": "ZA",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "tech-press",
+      "homepage": "https://mybroadband.co.za/",
+      "feed": "https://mybroadband.co.za/news/feed",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "status": "no-feed",
+        "note": "feed: HTTP 403"
+      }
+    },
+    {
+      "id": "itweb",
+      "name": "ITWeb",
+      "country": "ZA",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "tech-press",
+      "homepage": "https://www.itweb.co.za/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 1061,
+        "removedBlocks": 1,
+        "tables": 0,
+        "published": true,
+        "status": "ok"
+      },
+      "feed": "https://www.itweb.co.za/rss"
+    },
+    {
+      "id": "news24",
+      "name": "News24",
+      "country": "ZA",
+      "continent": "Africa",
+      "language": "en",
+      "kind": "news",
+      "homepage": "https://www.news24.com/",
+      "check": {
+        "date": "2026-12-13",
+        "tool": "0.6.0",
+        "rules": 3,
+        "words": 94,
+        "removedBlocks": 0,
+        "tables": 0,
+        "published": true,
+        "status": "short",
+        "note": "very short text – check by hand"
+      },
+      "feed": "https://www.news24.com/feed"
+    }
+  ]
+}

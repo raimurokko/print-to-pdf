@@ -198,7 +198,11 @@ const de: CliMessages = {
   articleSaved: (n) => `      Textfassung (Markdown) gespeichert, ${n} Kennungen gefunden`,
   extrasSaved: (roles, bytes) => `      Zusätzlich gespeichert: ${extraList(roles, 'de')} (${megabytes(bytes, true)})`,
   captureNote: (note) =>
-    note.kind === 'screenshot-cut'
+    note.kind === 'address-redacted'
+      ? '      Hinweis: Die Seitenadresse enthielt Ihre IP-Adresse. Sie wurde im Beleg geschwärzt (REDACTED-IP).'
+      : note.kind === 'bot-check'
+      ? '      ACHTUNG: Die Seite zeigt eine Bot-Abwehr (z. B. CAPTCHA oder „Einen Moment …“) statt des Inhalts. Der Beleg zeigt nur diese Abwehrseite. Bitte mit der Browser-Erweiterung speichern.'
+      : note.kind === 'screenshot-cut'
       ? `      Hinweis: Bildschirmfoto nach ${note.heightPx} Pixeln abgeschnitten (sehr lange Seite)`
       : `      Hinweis: ${note.kind === 'mhtml-failed' ? 'MHTML' : 'Bildschirmfoto'} nicht möglich (${note.detail})`,
   waczEmpty: '      Hinweis: Web-Archiv leer, es wurde nichts mitgeschnitten',
@@ -308,7 +312,11 @@ const en: CliMessages = {
   articleSaved: (n) => `      Text version (Markdown) saved, ${n} identifiers found`,
   extrasSaved: (roles, bytes) => `      Also saved: ${extraList(roles, 'en')} (${megabytes(bytes, false)})`,
   captureNote: (note) =>
-    note.kind === 'screenshot-cut'
+    note.kind === 'address-redacted'
+      ? '      Note: The page address contained your IP address. It was blacked out in the capture (REDACTED-IP).'
+      : note.kind === 'bot-check'
+      ? '      WARNING: The page shows a bot check (for example a CAPTCHA or "Just a moment…") instead of its content. The capture only shows this check page. Please save it with the browser extension.'
+      : note.kind === 'screenshot-cut'
       ? `      Note: screenshot cut after ${note.heightPx} pixels (very long page)`
       : `      Note: ${note.kind === 'mhtml-failed' ? 'MHTML' : 'screenshot'} not possible (${note.detail})`,
   waczEmpty: '      Note: web archive empty, nothing was recorded',

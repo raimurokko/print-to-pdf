@@ -67,6 +67,16 @@ describe('cleanMarkdown', () => {
     assert.equal(r.markdown, [para, 'Siehe [T1190](https://attack.mitre.org/t/T1190/ "Exploit") und [Quelle](https://x.example).'].join('\n\n'));
   });
 
+  it('knows French, Spanish, Portuguese and Hebrew markers', () => {
+    const r = cleanMarkdown([para, 'Publicité', '**Lire aussi**', 'Temps de lecture : 4 min', 'Lee también', 'Publicidade', 'Leia também', 'פרסומת', '## Abonnez-vous à notre newsletter', 'Recevez chaque matin…', '## Suite', para].join('\n\n'));
+    assert.equal(r.markdown, [para, '## Suite', para].join('\n\n'));
+  });
+
+  it('knows Arabic, Chinese, Russian and Ukrainian markers', () => {
+    const r = cleanMarkdown([para, 'إعلان', 'اقرأ أيضاً', '广告', '相关阅读', '责任编辑：王明', 'Реклама', 'Читайте также', 'Время чтения: 3 мин', 'Читайте також', para].join('\n\n'));
+    assert.equal(r.markdown, [para, para].join('\n\n'));
+  });
+
   it('leaves clean text unchanged', () => {
     assert.deepEqual(cleanMarkdown(`${para}\n\n## Zwischentitel\n\n${para}`), { markdown: `${para}\n\n## Zwischentitel\n\n${para}`, removed: 0 });
   });

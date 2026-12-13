@@ -291,15 +291,23 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   });
   const manifestBytes = new TextEncoder().encode(manifestToJson(manifest));
   await download(folderPath, MANIFEST_NAME, 'evidence-json', manifestBytes);
+  // A bot check page instead of the content outweighs every other warning:
+  // the capture shows only that page.
+  const botCheck = capture.notes.some((n) => n.kind === 'bot-check') ? chrome.i18n.getMessage('warnBotCheck') : undefined;
+  const redacted = capture.notes.some((n) => n.kind === 'address-redacted') ? chrome.i18n.getMessage('noteAddressRedacted') : undefined;
+  const withBotCheck = (warning?: string): { name: string; warning?: string } => {
+    const all = [botCheck, warning, redacted].filter((w): w is string => w !== undefined);
+    return all.length === 0 ? { name: `${id}/${pdf.path}` } : { name: `${id}/${pdf.path}`, warning: all.join('\n') };
+  };
   // Time-stamp over the finished manifest, only if switched on and allowed.
   if (await loadTimestamp(AUTHORITY_ORIGINS)) {
     const stamp = await stampManifest(manifestBytes);
     // The capture is complete either way: a missing time-stamp is a warning.
-    if (stamp.response === undefined) return { name: `${id}/${pdf.path}`, warning: chrome.i18n.getMessage('errorTimestamp', [stamp.errors.join('; ')]) };
+    if (stamp.response === undefined) return withBotCheck(chrome.i18n.getMessage('errorTimestamp', [stamp.errors.join('; ')]));
     await downloadRaw(folderPath, TIMESTAMP_NAME, 'application/timestamp-reply', stamp.response);
-    if (stamp.overHttp === true) return { name: `${id}/${pdf.path}`, warning: chrome.i18n.getMessage('warnTimestampHttp') };
+    if (stamp.overHttp === true) return withBotCheck(chrome.i18n.getMessage('warnTimestampHttp'));
   }
-  return { name: `${id}/${pdf.path}` };
+  return withBotCheck();
 }
 
 /**

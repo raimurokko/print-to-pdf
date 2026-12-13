@@ -140,6 +140,7 @@
       }
     },
     "adBlocking": { "type": "object", "description": "How adverts were filtered: off, browser, unavailable or filter-lists" },
+    "finalUrlRedacted": { "type": "boolean", "description": "true if the user's own IP address was removed from finalUrl (replaced by REDACTED-IP); a web archive, if any, keeps the original" },
     "privateViewCapture": { "type": "boolean", "description": "Extension only: true if MHTML/screenshot/WACZ of the user's own view were saved (double opt-in)" },
     "reloadedForArchive": { "type": "boolean", "description": "Extension only: the page was loaded again so a web archive (WACZ) could record it; all saved files show that second load" },
     "webArchive": {

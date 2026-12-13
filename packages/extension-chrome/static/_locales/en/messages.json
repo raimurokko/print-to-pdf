@@ -189,5 +189,11 @@
   },
   "warnTimestampHttp": {
     "message": "The time-stamp came over an unencrypted connection (DigiCert). Please check it later with \"print-to-pdf validate\"."
+  },
+  "warnBotCheck": {
+    "message": "Warning: the page shows a bot check (for example a CAPTCHA) instead of its content. The capture only shows this check page. Please complete the check yourself, then save again."
+  },
+  "noteAddressRedacted": {
+    "message": "The page address contained your IP address. It was blacked out in the capture (REDACTED-IP)."
   }
 }

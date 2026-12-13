@@ -51,6 +51,26 @@ export class PageError extends Error {
 }
 
 /**
+ * What: Runs a step on the page again if the page moved on to another
+ *   address while the step ran ("Execution context was destroyed").
+ * Why: Some sites forward the reader by script shortly after loading (for
+ *   example to a regional edition). The step then belongs to the new page.
+ * Security/quality: One second try only, after the new page has settled;
+ *   capturePage reads the final address itself and refuses a page that keeps
+ *   changing, so no wrong address can end up in the evidence.
+ */
+async function onSettledPage<T>(page: Page, step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    if (!/execution context was destroyed|navigat/iu.test((error as Error).message)) throw error;
+    await page.waitForNavigation({ waitUntil: 'load' }).catch(() => undefined);
+    await settle(page);
+    return step();
+  }
+}
+
+/**
  * What: Waits until the page and its late network requests have settled.
  * Why: News pages keep loading ads and trackers forever; waiting for full
  *   network silence would often time out, so this waits a limited time.
@@ -112,10 +132,11 @@ export async function capturePageAt(
     const status = response?.status() ?? 0;
     if (status >= 400) throw new PageError(options.httpError(status));
     await settle(page);
-    await page.evaluate(SCROLL_SCRIPT);
+    await onSettledPage(page, () => page.evaluate(SCROLL_SCRIPT));
     await settle(page);
     const session = await page.createCDPSession();
-    const hiddenElements = options.filters === undefined ? false : await hideAdElements(page, session, options.filters);
+    const filters = options.filters;
+    const hiddenElements = filters === undefined ? false : await onSettledPage(page, () => hideAdElements(page, session, filters));
     const send: CdpSend = (method, params) => session.send(method as never, params as never);
     const capture = await capturePage(send, {
       requestedUrl: url,

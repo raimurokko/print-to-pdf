@@ -22,6 +22,8 @@ import type { Locale } from './messages.ts';
 import { buildPrintSettings } from './print-options.ts';
 import { parseWebUrl } from './text.ts';
 import { formatIsoWithOffset, localOffsetMinutes } from './time.ts';
+import { looksLikeBotCheck } from './botcheck.ts';
+import { redactClientAddress } from './clientaddress.ts';
 import { articleMarkdown, extractPage } from './extract.ts';
 import { findIdentifiers } from './identifiers.ts';
 import { captureFullScreenshot, captureMhtml, MAX_SCREENSHOT_HEIGHT } from './archive.ts';
@@ -75,6 +77,8 @@ export interface Capture {
   readonly baseName: string;
   readonly url: string;
   readonly finalUrl: string;
+  /** True if the user's IP address was removed from finalUrl. */
+  readonly finalUrlRedacted?: boolean;
   readonly title: string;
   readonly retrievedAt: Date;
   readonly offsetMinutes: number;
@@ -95,6 +99,10 @@ export interface Capture {
 /** A problem with an extra file; `detail` is the browser's own reason. */
 export type CaptureNote =
   | { readonly kind: 'mhtml-failed' | 'screenshot-failed'; readonly detail: string }
+  // The page shows a bot check instead of its content (see botcheck.ts).
+  | { readonly kind: 'bot-check' }
+  // The user's IP address was removed from the page address (see clientaddress.ts).
+  | { readonly kind: 'address-redacted' }
   | { readonly kind: 'screenshot-cut'; readonly heightPx: number };
 
 /** The page changed its address while it was being saved. */
@@ -155,12 +163,16 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   const info = await readPageInfo(send);
   if (parseWebUrl(info.url) === undefined) throw new TypeError('Only http and https pages can be saved');
   const url = options.requestedUrl ?? info.url;
+  // The address as shown in the evidence: without the user's IP address,
+  // which some sites put into forwarding addresses (see clientaddress.ts).
+  const shown = redactClientAddress(info.url);
   const retrievedAt = (options.now ?? (() => new Date()))();
   const offsetMinutes = localOffsetMinutes(retrievedAt);
   const tlp = options.tlp ?? DEFAULT_TLP;
   let page: PageRecord | undefined;
   let articleBody: string | undefined;
   let articleCleanedBlocks: number | undefined;
+  let visibleText = '';
   if (options.extractor !== undefined) {
     const extract = await extractPage(send, options.extractor, info.url);
     // Only the visible text is searched: link targets, image and tracking
@@ -173,9 +185,13 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     };
     articleBody = extract.markdown;
     articleCleanedBlocks = extract.cleanedBlocks;
+    visibleText = extract.text;
   }
   // Screen-view files are made before the print view is switched on.
   const notes: CaptureNote[] = [];
+  // Without the extractor only the title is looked at.
+  if (looksLikeBotCheck(info.title, visibleText)) notes.push({ kind: 'bot-check' });
+  if (shown.changed) notes.push({ kind: 'address-redacted' });
   let mhtml: Uint8Array | undefined;
   let screenshot: Uint8Array | undefined;
   if (options.mhtml === true) {
@@ -194,7 +210,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
       notes.push({ kind: 'screenshot-failed', detail: (error as Error).message });
     }
   }
-  const settings = buildPrintSettings({ url: info.url, title: info.title, retrievedAt, offsetMinutes, locale: options.locale, tlp });
+  const settings = buildPrintSettings({ url: shown.url, title: info.title, retrievedAt, offsetMinutes, locale: options.locale, tlp });
 
   let printed: unknown;
   await send('Emulation.setEmulatedMedia', { media: settings.media });
@@ -211,7 +227,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   // capture would otherwise be saved under the wrong address.
   const after = await readPageInfo(send);
   if (after.url !== info.url) throw new PageChangedError(info.url, after.url);
-  const docInfo = buildPdfDocumentInfo({ url: info.url, title: info.title, retrievedAt, offsetMinutes });
+  const docInfo = buildPdfDocumentInfo({ url: shown.url, title: info.title, retrievedAt, offsetMinutes });
   const rawPdf = base64ToBytes(data);
   const pdf = await toPdfA(rawPdf, docInfo, { part: 2, level: DEFAULT_LEVEL });
   return {
@@ -221,10 +237,11 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     rawPdf,
     docInfo,
     sha256: await sha256Hex(pdf),
-    suggestedName: filenameFromUrl(info.url, info.title),
-    baseName: baseNameFromUrl(info.url, info.title),
+    suggestedName: filenameFromUrl(shown.url, info.title),
+    baseName: baseNameFromUrl(shown.url, info.title),
     url,
-    finalUrl: info.url,
+    finalUrl: shown.url,
+    ...(shown.changed ? { finalUrlRedacted: true } : {}),
     title: info.title,
     retrievedAt,
     offsetMinutes,
@@ -287,6 +304,7 @@ export function evidenceForCapture(
   return buildEvidenceRecord({
     url: capture.url,
     finalUrl: capture.finalUrl,
+    ...(capture.finalUrlRedacted === true ? { finalUrlRedacted: true } : {}),
     title: capture.title,
     retrievedAt: capture.retrievedAt,
     offsetMinutes: capture.offsetMinutes,

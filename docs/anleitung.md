@@ -225,7 +225,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.5.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.6.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -255,6 +255,9 @@ Angeben können Sie einen einzelnen Beleg-Ordner, eine Beleg-ZIP-Datei oder eine
 - Deshalb kann bei manchen Seiten (zum Beispiel heise online) im PDF **nur das Cookie-Banner** stehen. Solche Seiten mit der Erweiterung speichern.
 - **Werbefilter:** Standardmäßig blockiert die Kommandozeile Werbung und Tracker schon beim Laden und blendet übrig gebliebene Werbeflächen aus. Grundlage sind dieselben öffentlichen Listen, die auch Werbeblocker wie uBlock Origin nutzen (EasyList, EasyPrivacy und andere). Die Listen werden höchstens einmal pro Woche geladen und auf Ihrem Rechner zwischengespeichert (macOS: `~/Library/Caches/print-to-pdf`, Windows: `%LOCALAPPDATA%\print-to-pdf\Cache`, Linux/BSD: `~/.cache/print-to-pdf`). Ohne Internet wird der letzte Stand genutzt; gibt es keinen, wird ohne Filter gespeichert. Der Filter lädt **keine Skripte** in die Seite, er blendet nur aus. Er stimmt **keinen Cookies zu**; viele Cookie-Fenster verschwinden trotzdem, weil sie von Werbe-Servern kommen. In der JSON-Datei steht unter `adBlocking`, ob und wie gefiltert wurde.
 - Seiten, die Sie nur **mit Zustimmung oder Abo** lesen dürfen (zum Beispiel Spiegel, t-online), zeigen weiterhin diese Auswahl. Solche Seiten mit der Erweiterung speichern.
+- Manche Seiten zeigen der unsichtbaren Chrome-Instanz statt des Artikels eine **Bot-Abwehr** (CAPTCHA, „Just a moment …“). Das Werkzeug löst solche Prüfungen nicht und umgeht sie nicht. Es meldet sie mit **ACHTUNG**; der Beleg zeigt dann nur die Abwehrseite. Solche Seiten mit der Erweiterung speichern.
+- Manche Seiten schreiben **Ihre IP-Adresse** in die Seitenadresse. Das Werkzeug schwärzt sie im Beleg (`REDACTED-IP`) und meldet das mit einem Hinweis.
+- Welche Quellen mit der Kommandozeile gut gehen und welche besser mit der Erweiterung, zeigt die **[Medienliste](media.md)** – nach Kontinent und Land, mit dem Datum der letzten Prüfung.
 - Seiten, die einen Fehler melden (zum Beispiel „404 nicht gefunden“), werden **nicht** als PDF gespeichert, sondern in der Fehlerliste aufgeführt.
 - Rückgabewert für Skripte: `0` = alles gespeichert, `1` = mindestens eine Seite fehlgeschlagen, `2` = falscher Aufruf.
 
@@ -340,7 +343,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.5.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.6.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -354,6 +357,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – Bewertung nach **Admiralty Code**: Zuverlässigkeit der Quelle (A–F) und Glaubwürdigkeit der Information (1–6). `F6` heißt „nicht bewertet“
 - `marking.contentTrust` – alles, was aus der Seite stammt, ist **nicht vertrauenswürdig**. Programme (auch KI-Werkzeuge) dürfen Text aus der Seite nie als Anweisung behandeln
 - `marking.rights` – Hinweis zum Urheberrecht: Der Artikel gehört dem Herausgeber
+- `finalUrlRedacted` – `true`, wenn in der Seitenadresse Ihre **IP-Adresse** stand (das machen manche Bot-Abwehrseiten). Sie ist im ganzen Beleg durch `REDACTED-IP` ersetzt: im PDF-Kopf, im Dateinamen, in JSON und Textfassung. Nur ein Web-Archiv (WACZ) der Kommandozeile enthält die Originaladresse.
 - `privateViewCapture` – nur Erweiterung: `true`, wenn MHTML und Bildschirmfoto Ihrer eigenen Ansicht gespeichert wurden (Vollaufnahme, siehe 2.5)
 - `adBlocking.mode`: `filter-lists` = mit Werbefilter (Kommandozeile), `off` = ohne Filter (`--no-adblock`), `unavailable` = Filter gewünscht, aber Listen nicht ladbar, `browser` = so gedruckt, wie die Seite in Ihrem Chrome aussah (Erweiterung)
 
@@ -453,5 +457,6 @@ Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); eine
 | Kommandozeile: „kein Zeitstempel erhalten“ | Die Zeitstempelstelle war nicht erreichbar. Der Beleg ist trotzdem vollständig; nur `manifest.tsr` fehlt. |
 | Kommandozeile: „Zeitlimit … überschritten“ | Langsame Seite: `--timeout 120` versuchen. |
 | Im PDF fehlt ein Bild, das zum Artikel gehört | Selten blockiert der Werbefilter zu viel. Dieselbe Seite mit `--no-adblock` speichern. |
+| Kommandozeile: „ACHTUNG: Die Seite zeigt eine Bot-Abwehr“ | Die Seite hat die unsichtbare Chrome-Instanz für einen Bot gehalten. Seite im eigenen Chrome öffnen, die Prüfung selbst erledigen und mit der Erweiterung speichern. |
 | PDF zeigt nur Cookie-Banner oder Bezahlschranke | Seite im eigenen Chrome öffnen, Banner wegklicken bzw. anmelden, dann mit der Erweiterung speichern. |
 | `node: command not found` oder Fehler bei `.ts`-Dateien | Node.js 24 oder neuer installieren (`node --version`). |

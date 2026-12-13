@@ -15,6 +15,7 @@
  *   Bodies are stored as the browser decoded them; encoding headers are
  *   removed and lengths set to match, so the archive stays consistent.
  */
+import { redactClientAddress } from './clientaddress.ts';
 import { sha256Hex } from './evidence.ts';
 import { buildZip, compress, concatBytes } from './zipwrite.ts';
 
@@ -84,6 +85,9 @@ export function redactUrlSecrets(url: string): { url: string; changed: boolean }
     parsed.password = '';
     changed = true;
   }
+  // The user's own IP address, which some forwarding addresses contain.
+  const withoutIp = redactClientAddress(changed ? parsed.href : url);
+  if (withoutIp.changed) return withoutIp;
   return changed ? { url: parsed.href, changed } : { url, changed };
 }
 

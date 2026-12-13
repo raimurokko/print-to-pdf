@@ -24,7 +24,7 @@ export interface CleanResult {
 }
 
 /** Version of the rule set, written into the file so results can be traced. */
-export const CLEANING_RULES_VERSION = 2;
+export const CLEANING_RULES_VERSION = 3;
 
 /**
  * Whole blocks that are page furniture, not article text (German and
@@ -43,6 +43,30 @@ const BOILERPLATE = new Set([
   // Call-to-action links standing alone.
   'jetzt aktivieren', 'mehr erfahren', 'hier klicken', 'zum angebot', 'jetzt testen', 'jetzt lesen', 'weiterlesen', 'learn more',
   'click here', 'sign up', 'try it now', 'get the app', 'app herunterladen', 'jetzt herunterladen',
+  // French.
+  'publicité', 'pub', 'contenu sponsorisé', 'lire aussi', 'à lire aussi', 'lire la suite', 'voir aussi', 'sur le même sujet',
+  'partager', 'partager cet article', "s'abonner", 'abonnez-vous', 'commentaires', 'en savoir plus', 'cliquez ici', 'fermer',
+  'rechercher', 'se connecter', 'retour', 'suivant', 'précédent', 'les plus lus',
+  // Spanish.
+  'publicidad', 'anuncio', 'contenido patrocinado', 'lee también', 'lea también', 'leer más', 'te puede interesar', 'noticias relacionadas',
+  'compartir', 'suscríbete', 'suscribirse', 'comentarios', 'más información', 'haz clic aquí', 'cerrar', 'buscar', 'iniciar sesión',
+  'volver', 'siguiente', 'anterior', 'ver más', 'lo más leído',
+  // Portuguese.
+  'publicidade', 'anúncio', 'conteúdo patrocinado', 'leia também', 'leia mais', 'veja também', 'compartilhar', 'partilhar', 'assine',
+  'comentários', 'saiba mais', 'clique aqui', 'fechar', 'entrar', 'voltar', 'próximo', 'mais lidas',
+  // Hebrew.
+  'פרסומת', 'קראו עוד', 'קראו גם', 'שתפו', 'תגובות', 'כתבות נוספות', 'לכתבה המלאה',
+  // Arabic.
+  'إعلان', 'اعلان', 'إعلانات', 'اقرأ أيضا', 'اقرأ أيضاً', 'اقرأ ايضا', 'شارك', 'مشاركة', 'تابعنا', 'اشترك', 'التعليقات', 'المزيد',
+  'اقرأ المزيد', 'أخبار ذات صلة', 'الأكثر قراءة', 'إغلاق', 'بحث', 'رجوع',
+  // Chinese.
+  '广告', '廣告', '相关阅读', '相关新闻', '相關新聞', '延伸阅读', '分享', '分享到', '返回顶部', '更多', '点击查看', '订阅', '评论', '热门推荐',
+  // Russian.
+  'реклама', 'читайте также', 'читать также', 'поделиться', 'подписывайтесь', 'подписаться', 'комментарии', 'подробнее', 'новости партнеров',
+  'самое читаемое', 'закрыть', 'поиск', 'назад',
+  // Ukrainian.
+  'читайте також', 'поділитися', 'підписуйтесь', 'підписатися', 'коментарі', 'детальніше', 'новини партнерів', 'найпопулярніше', 'закрити',
+  'пошук',
 ]);
 
 /**
@@ -50,7 +74,7 @@ const BOILERPLATE = new Set([
  * anywhere in a short block (for example "Klicken Sie hier, um sich Artikel
  * von … in der Google-Suche bevorzugt anzeigen zu lassen").
  */
-const PROMO_BLOCK = /(in der google-suche bevorzugt|als bevorzugte quelle|preferred source on google|add .{1,40} as a preferred source|^player: ?(video|audio)|^(video|audio)-?player\b|^lesedauer: ?\d+ ?min|^reading time: ?\d+ ?min)/iu;
+const PROMO_BLOCK = /(in der google-suche bevorzugt|als bevorzugte quelle|preferred source on google|^\[?follow us on \**google\**\]?|add .{1,40} as a preferred source|^player: ?(video|audio)|^(video|audio)-?player\b|^lesedauer: ?\d+ ?min|^reading time: ?\d+ ?min|^temps de lecture ?: ?\d+ ?min|^lecture ?: ?\d+ ?min|^tiempo de lectura ?: ?\d+ ?min|^tempo de leitura ?: ?\d+ ?min|^время чтения:? ?\d+ ?мин|^час читання:? ?\d+ ?хв|^责任编辑[:：])/iu;
 
 /** Lone time code (duration of an embedded video or audio). */
 const TIME_CODE = /^\d{1,2}:\d{2}(:\d{2})?$/u;
@@ -66,7 +90,7 @@ const LINK_TITLE_HINT = /\s+"(link wird in einem neuen tab geöffnet|link öffne
 const BOILERPLATE_HEADINGS = new Set(['e-mail-adresse', 'email address', 'e-mail', 'email', 'passwort', 'password']);
 
 /** Headings that start a box to be removed with its content. */
-const BOX_HEADING = /(abonnieren|newsletter|subscribe|sign up for|jetzt bestellen|angebot sichern|ihr experten-paket|winterangebot|sommerangebot|weitere artikel|mehr artikel|meistgelesen|most read|empfehlungen|recommended)/iu;
+const BOX_HEADING = /(abonnieren|newsletter|subscribe|sign up for|jetzt bestellen|angebot sichern|ihr experten-paket|winterangebot|sommerangebot|weitere artikel|mehr artikel|meistgelesen|most read|empfehlungen|recommended|abonnez-vous|les plus lus|suscríbete|boletín|lo más leído|assine|mais lidas|النشرة البريدية|الأكثر قراءة|热门|相关阅读|подписк|самое читаемое|рассылк|розсилк|найпопулярніше)/iu;
 
 /** Alternative texts of images that are controls, adverts or decoration. */
 const NOISE_IMAGE_ALT = /^(|video abspielen|play|play video|abspielen|werbung|anzeige|ad|advertisement|banner|logo|icon|bild|image|foto|photo|placeholder|loading)$/iu;
@@ -146,7 +170,7 @@ function isNoiseImageBlock(block: string): boolean {
 }
 
 /** Words and values of media player controls (time codes, quality, speed …). */
-const PLAYER_CONTROL = /^(\d{1,2}:\d{2}(:\d{2})?|\/|\d{3,4}p|(qualit(ät|y)|wiedergabegeschwindigkeit|playback ?speed|speed|geschwindigkeit)\w*|normal|auto|aus|off|an|on|back|zurück|untertitel\w*|subtitles?|captions?|audio|vollbild|fullscreen|stumm|mute|play|pause|0?[.,]\d{1,2}|[1-4]([.,]\d{1,2})?x?)$/iu;
+const PLAYER_CONTROL = /^(\d{1,2}:\d{2}(:\d{2})?|\/|\d{3,4}p|(qualit(ät|y|é)|qualidade|calidad|wiedergabegeschwindigkeit|playback ?speed|speed|geschwindigkeit|vitesse|velocidad|velocidade)\w*|normal|auto|aus|off|an|on|back|zurück|retour|volver|voltar|untertitel\w*|subtitles?|captions?|sous-titres|subtítulos|legendas|audio|vollbild|fullscreen|stumm|mute|play|pause|0?[.,]\d{1,2}|[1-4]([.,]\d{1,2})?x?)$/iu;
 
 /**
  * What: Tells whether a block is a short "control fragment": a few words or

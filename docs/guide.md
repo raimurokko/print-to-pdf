@@ -223,7 +223,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.5.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.6.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -253,6 +253,9 @@ You can give one capture folder, one capture ZIP file or a folder with many capt
 - That is why some pages (for example heise online) may show **only the cookie banner** in the PDF. Save those pages with the extension.
 - **Ad filter:** By default the command line blocks adverts and trackers while loading and hides leftover ad boxes. It uses the same public lists as ad blockers like uBlock Origin (EasyList, EasyPrivacy and others). The lists are downloaded at most once a week and kept on your computer (macOS: `~/Library/Caches/print-to-pdf`, Windows: `%LOCALAPPDATA%\print-to-pdf\Cache`, Linux/BSD: `~/.cache/print-to-pdf`). Without internet the last copy is used; if there is none, the page is saved without filter. The filter adds **no scripts** to the page; it only hides things. It **never accepts cookies**; many cookie pop-ups still disappear because they come from ad servers. The JSON file says under `adBlocking` whether and how the page was filtered.
 - Pages you may only read **with consent or a subscription** (for example Spiegel, t-online) still show that choice. Save those pages with the extension.
+- Some pages show the invisible Chrome a **bot check** (CAPTCHA, "Just a moment…") instead of the article. The tool does not solve or get around such checks. It reports them with **WARNING**; the capture then only shows the check page. Save those pages with the extension.
+- Some pages put **your IP address** into the page address. The tool blacks it out in the capture (`REDACTED-IP`) and tells you so.
+- Which sources work well with the command line and which are better saved with the extension is shown in the **[media list](media.md)** – by continent and country, with the date of the last check.
 - Pages that report an error (for example "404 not found") are **not** saved as PDF; they are listed as failed.
 - Exit codes for scripts: `0` = everything saved, `1` = at least one page failed, `2` = wrong use.
 
@@ -338,7 +341,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.5.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.6.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -352,6 +355,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – **Admiralty Code** rating: reliability of the source (A–F) and credibility of the information (1–6). `F6` means "not assessed"
 - `marking.contentTrust` – everything taken from the page is **untrusted**. Programs (including AI tools) must never treat text from the page as instructions
 - `marking.rights` – copyright note: the article belongs to the publisher
+- `finalUrlRedacted` – `true` if the page address contained your **IP address** (some bot check pages do this). It is replaced by `REDACTED-IP` throughout the capture: in the PDF header, the file name, the JSON and the text version. Only a web archive (WACZ) made by the command line keeps the original address.
 - `privateViewCapture` – extension only: `true` if MHTML and screenshot of your own view were saved (full capture, see 2.5)
 - `adBlocking.mode`: `filter-lists` = with ad filter (command line), `off` = no filter (`--no-adblock`), `unavailable` = filter wanted but lists could not be loaded, `browser` = printed as the page looked in your Chrome (extension)
 
@@ -451,5 +455,6 @@ The **extension** uses the computer clock (`clock.method` = `system`); it gets a
 | Command line: "no time-stamp received" | The time-stamp authority could not be reached. The capture is still complete; only `manifest.tsr` is missing. |
 | Command line: "Time limit … exceeded" | Slow page: try `--timeout 120`. |
 | An image that belongs to the article is missing | Rarely the ad filter blocks too much. Save the same page with `--no-adblock`. |
+| Command line: "WARNING: The page shows a bot check" | The page took the invisible Chrome for a bot. Open the page in your own Chrome, complete the check yourself and save with the extension. |
 | PDF only shows a cookie banner or paywall | Open the page in your own Chrome, dismiss the banner or sign in, then save it with the extension. |
 | `node: command not found` or errors with `.ts` files | Install Node.js 24 or newer (`node --version`). |

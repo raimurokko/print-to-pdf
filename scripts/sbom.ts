@@ -153,7 +153,8 @@ function cyclonedx(version: string, components: Map<string, Component>): string 
   };
   const serial = createHash('sha256').update(JSON.stringify(body)).digest('hex');
   const uuid = `${serial.slice(0, 8)}-${serial.slice(8, 12)}-5${serial.slice(13, 16)}-a${serial.slice(17, 20)}-${serial.slice(20, 32)}`;
-  return `${JSON.stringify({ bomFormat: body.bomFormat, specVersion: body.specVersion, serialNumber: `urn:uuid:${uuid}`, ...body }, null, 2)}\n`;
+  const { bomFormat, specVersion, ...rest } = body;
+  return `${JSON.stringify({ bomFormat, specVersion, serialNumber: `urn:uuid:${uuid}`, ...rest }, null, 2)}\n`;
 }
 
 /**

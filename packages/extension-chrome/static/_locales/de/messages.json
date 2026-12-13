@@ -189,5 +189,11 @@
   },
   "warnTimestampHttp": {
     "message": "Der Zeitstempel kam über eine unverschlüsselte Verbindung (DigiCert). Bitte später mit „print-to-pdf validate“ prüfen."
+  },
+  "warnBotCheck": {
+    "message": "Achtung: Die Seite zeigt eine Bot-Abwehr (z. B. CAPTCHA) statt des Inhalts. Der Beleg zeigt nur diese Abwehrseite. Bitte die Prüfung selbst erledigen und dann neu speichern."
+  },
+  "noteAddressRedacted": {
+    "message": "Die Seitenadresse enthielt Ihre IP-Adresse. Sie wurde im Beleg geschwärzt (REDACTED-IP)."
   }
 }

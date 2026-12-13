@@ -78,6 +78,8 @@ interface RawPage {
   metas?: unknown;
   jsonld?: unknown;
   times?: unknown;
+  timePublished?: unknown;
+  timeModified?: unknown;
   markdown?: unknown;
   text?: unknown;
   links?: unknown;
@@ -114,6 +116,12 @@ function pageScript(Readability: any, TurndownService: any, doc: any): unknown {
   out.times = Array.from(scope?.querySelectorAll('time[datetime]') ?? [])
     .slice(0, 5)
     .map((t: any) => t.getAttribute('datetime') ?? '');
+  // Dates explicitly marked up as publication or change dates anywhere on
+  // the page (some sites put them outside the article element). Plain
+  // <time> elements elsewhere are not used: they may belong to other
+  // articles in a side bar, and a wrong date is worse than none.
+  out.timePublished = doc.querySelector('time[itemprop="datePublished" i][datetime]')?.getAttribute('datetime') ?? '';
+  out.timeModified = doc.querySelector('time[itemprop="dateModified" i][datetime]')?.getAttribute('datetime') ?? '';
   let html = '';
   try {
     // Pre-cleaning on the copy: players, adverts, share, newsletter,
@@ -304,9 +312,10 @@ function names(value: unknown): string[] {
  * Security/quality: Each block is parsed on its own; a broken block is
  *   skipped.
  */
-function articleFromJsonLd(blocks: unknown): Record<string, unknown> | undefined {
-  if (!Array.isArray(blocks)) return undefined;
-  let fallback: Record<string, unknown> | undefined;
+function articleFromJsonLd(blocks: unknown): Array<Record<string, unknown>> {
+  const articles: Array<Record<string, unknown>> = [];
+  const pages: Array<Record<string, unknown>> = [];
+  if (!Array.isArray(blocks)) return articles;
   for (const block of blocks) {
     if (typeof block !== 'string' || block.length > MAX_JSON_LD) continue;
     let parsed: unknown;
@@ -317,11 +326,11 @@ function articleFromJsonLd(blocks: unknown): Record<string, unknown> | undefined
     }
     for (const obj of jsonLdObjects(parsed)) {
       const types = (Array.isArray(obj['@type']) ? obj['@type'] : [obj['@type']]).filter((t): t is string => typeof t === 'string');
-      if (types.some((t) => ARTICLE_TYPES.test(t) && t !== 'WebPage')) return obj;
-      if (types.includes('WebPage') && fallback === undefined) fallback = obj;
+      if (types.some((t) => ARTICLE_TYPES.test(t) && t !== 'WebPage')) articles.push(obj);
+      else if (types.includes('WebPage')) pages.push(obj);
     }
   }
-  return fallback;
+  return [...articles, ...pages];
 }
 
 /**
@@ -388,10 +397,14 @@ function webAddress(value: unknown, base: string): string | undefined {
  */
 export function pageFacts(raw: RawPage, pageUrl: string): PageFacts {
   const meta = metaLookup(raw.metas);
-  const ld = articleFromJsonLd(raw.jsonld) ?? {};
+  const lds = articleFromJsonLd(raw.jsonld);
+  const ld = lds[0] ?? {};
+  // A date may sit in a later JSON-LD object than the one with the headline.
+  const ldDate = (key: string): unknown => lds.map((o) => o[key]).find((v) => v !== undefined && v !== null && v !== '');
   const times = Array.isArray(raw.times) ? raw.times : [];
   const published = firstDate([
-    ['json-ld', ld['datePublished']],
+    ['json-ld', ldDate('datePublished')],
+    ['json-ld:dateCreated', ldDate('dateCreated')],
     ['meta:article:published_time', meta('article:published_time')],
     ['meta:og:published_time', meta('og:published_time')],
     ['meta:date', meta('date')],
@@ -400,14 +413,23 @@ export function pageFacts(raw: RawPage, pageUrl: string): PageFacts {
     ['meta:pubdate', meta('pubdate')],
     ['meta:citation_publication_date', meta('citation_publication_date')],
     ['meta:parsely-pub-date', meta('parsely-pub-date')],
+    ['meta:datePublished', meta('datepublished')],
+    ['meta:article:published', meta('article:published')],
+    ['meta:dc.date', meta('dc.date')],
+    ['meta:dcterms.date', meta('dcterms.date')],
+    ['meta:publish-date', meta('publish-date') ?? meta('publishdate') ?? meta('publication_date')],
+    ['meta:sailthru.date', meta('sailthru.date')],
+    ['time-element:datePublished', raw.timePublished],
     ['time-element', times[0]],
   ]);
   const modified = firstDate([
-    ['json-ld', ld['dateModified']],
+    ['json-ld', ldDate('dateModified')],
     ['meta:article:modified_time', meta('article:modified_time')],
     ['meta:og:updated_time', meta('og:updated_time')],
     ['meta:dcterms.modified', meta('dcterms.modified')],
     ['meta:last-modified', meta('last-modified')],
+    ['meta:dateModified', meta('datemodified')],
+    ['time-element:dateModified', raw.timeModified],
   ]);
   let authors = names(ld['author']);
   if (authors.length === 0) authors = [meta('author'), meta('article:author'), meta('parsely-author')].map(field).filter((a): a is string => a !== undefined && !/^https?:/iu.test(a));

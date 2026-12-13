@@ -60,6 +60,16 @@ describe('pageFacts', () => {
     assert.equal(facts.authors, undefined);
   });
 
+  it('finds dates in a later JSON-LD object, in more meta names and in marked-up <time> elements', () => {
+    const later = pageFacts({ metas: [], jsonld: [JSON.stringify([{ '@type': 'NewsArticle', headline: 'x' }, { '@type': 'WebPage', dateCreated: '2026-12-12T09:01:59Z' }])], times: [] }, PAGE);
+    assert.deepEqual(later.published, { value: '2026-12-12T09:01:59Z', origin: 'json-ld:dateCreated' });
+    const meta = pageFacts({ metas: [['dc.date', '2026-12-10']], jsonld: [], times: [] }, PAGE);
+    assert.deepEqual(meta.published, { value: '2026-12-10', origin: 'meta:dc.date' });
+    const marked = pageFacts({ metas: [], jsonld: [], times: [], timePublished: '2026-12-12T11:29:54-03:00', timeModified: '2026-12-12T11:30:00-03:00' }, PAGE);
+    assert.deepEqual(marked.published, { value: '2026-12-12T11:29:54-03:00', origin: 'time-element:datePublished' });
+    assert.deepEqual(marked.modified, { value: '2026-12-12T11:30:00-03:00', origin: 'time-element:dateModified' });
+  });
+
   it('copes with wrong types everywhere', () => {
     assert.deepEqual(pageFacts({ lang: 5, canonical: {}, metas: 'x', jsonld: {}, times: null, links: [1, [null]] }, PAGE), {});
   });

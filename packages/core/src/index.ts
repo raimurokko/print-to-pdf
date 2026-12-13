@@ -12,6 +12,8 @@ export {
   type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type PdfAStatus, type EvidenceInput, type EvidenceRecord, type PageRecord, type WebArchiveInfo, type PdfDocumentInfo,
 } from './evidence.ts';
 export { formatIsoWithOffset, formatPdfDate, localOffsetMinutes } from './time.ts';
+export { looksLikeBotCheck } from './botcheck.ts';
+export { REDACTED_ADDRESS, redactClientAddress } from './clientaddress.ts';
 export { localeFromTag, messagesFor, type Locale, type Messages } from './messages.ts';
 export { cleanText, parseWebUrl, redactUrl } from './text.ts';
 export { TOOL_NAME, TOOL_VERSION } from './version.ts';
