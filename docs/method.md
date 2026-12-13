@@ -2,7 +2,7 @@
 
 # Method: saving web pages as evidence
 
-- **Applies to:** print-to-pdf from version 0.13.0 (command line and Chrome extension)
+- **Applies to:** print-to-pdf from version 0.14.0 (command line and Chrome extension)
 - **As of:** 2026-12-13
 - **Status:** draft. A review by a lawyer is still pending. This document describes the method and its limits. It is not legal advice and no promise that a capture will be accepted in court.
 
