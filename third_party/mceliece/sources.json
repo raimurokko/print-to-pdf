@@ -1,0 +1,8 @@
+{
+  "description": "Pinned sources of the Classic McEliece programs shipped with releases. scripts/build-mceliece.sh downloads exactly these archives, refuses any other checksum, applies the patches listed and builds mceliece6960119-keypair, -enc and -dec.",
+  "sources": [
+    { "name": "librandombytes", "version": "20240318", "url": "https://randombytes.cr.yp.to/librandombytes-20240318.tar.gz", "sha256": "fae6fb839096e54ce8abb6dc8ae46ed67b02034474e83cbda088eddd2e584641", "license": "LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT", "homepage": "https://randombytes.cr.yp.to/" },
+    { "name": "libcpucycles", "version": "20260901", "url": "https://cpucycles.cr.yp.to/libcpucycles-20260901.tar.gz", "sha256": "c914c7275952ed00bb188e1170409c83b61abfd0b828cdb2b5a87275be43344e", "license": "LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT", "homepage": "https://cpucycles.cr.yp.to/" },
+    { "name": "libmceliece", "version": "20260622", "url": "https://lib.mceliece.org/libmceliece-20260622.tar.gz", "sha256": "a30b93fcc51281881a31007c0b82cdfaff532a9d2dba87c7f99760f1f83266b7", "license": "LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT", "homepage": "https://lib.mceliece.org/", "patches": ["limits-macos.patch"] }
+  ]
+}

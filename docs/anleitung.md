@@ -377,21 +377,33 @@ Der Beweis zeigt, dass dieser Beleg zum Zeitpunkt des Ereignisses Teil der Akte 
 
 Eine Akte lässt sich verschlüsseln, damit bei Verlust oder Beschlagnahme nichts Lesbares herauskommt: keine Titel, Adressen, Ordnernamen, Notizen oder Personen.
 
+**Wie stark?** Die Daten selbst sind **nur symmetrisch** verschlüsselt (ChaCha20-Poly1305 mit 256-Bit-Schlüsseln, je Datei ein eigener Schlüssel). Das ist auch gegen Quantenrechner sicher und hängt nicht an Gitterverfahren. Wie man an die Schlüssel kommt, wählen Sie:
+
+| Weg | Wie | Hängt ab von |
+|---|---|---|
+| **Akten-Schlüssel mit Passphrase** | `--passphrase keychain:…` (mindestens 20 Zeichen) | nur symmetrisch |
+| **Teilschlüssel außerhalb** | `--shares <k> --plain-shares <n> --shares-out <Ordner>`: Teile als Dateien, die Sie auf Papier (QR) oder Stick weitergeben | nur symmetrisch; mit weniger als k Teilen erfährt man nichts |
+| **`pq+mce`** (Standard bei `case keygen`) | Empfänger aus `case keygen` | beide müssen brechen: Post-Quanten-age (ML-KEM, Gitter) **und** Classic McEliece (codebasiert, seit fast 50 Jahren ungebrochen) |
+| `mce` | `case keygen --kind mce` | nur Classic McEliece – ohne Gitter |
+| `pq` | `age1pq1…` oder `case keygen --kind pq`; auch Hardware-Token `age1tagpq1…` | Post-Quanten-age |
+
 ```bash
-print-to-pdf case keygen ~/schluessel.txt          # eigener Schlüssel (Post-Quanten); danach in den Schlüsselbund
-print-to-pdf case encrypt ~/Akten/Hafen /Volumes/Stick/Hafen --recipient empfaenger.txt
-print-to-pdf case check /Volumes/Stick/Hafen        # prüfen OHNE Schlüssel
-print-to-pdf case open /Volumes/Stick/Hafen ~/Arbeit/Hafen --identity keychain:Hafen-Schluessel
+print-to-pdf case keygen ~/schluessel.key              # pq+mce; schreibt schluessel.key (geheim) und schluessel.key.pub
+print-to-pdf case init /Volumes/Stick/Hafen --title "Hafen Nord" --recipient ~/schluessel.key.pub \
+  --shares 2 --plain-shares 3 --shares-out ~/Teile        # dazu 3 Teile auf Papier/Stick, 2 genügen
+print-to-pdf --case /Volumes/Stick/Hafen --profile high-risk links.txt   # erfassen OHNE Schlüssel auf dem Gerät
+print-to-pdf case check /Volumes/Stick/Hafen             # prüfen OHNE Schlüssel
+print-to-pdf case open /Volumes/Stick/Hafen ~/Arbeit/Hafen --key-file ~/schluessel.key
+print-to-pdf case open /Volumes/Stick/Hafen ~/Arbeit/Hafen --share teil1.json --share teil2.json
 ```
 
-- **Ohne Schlüssel prüfbar:** Eine öffentliche Datei `seal.jsonl` enthält nur Zufallskennungen, die Zahl der Belege, die Wurzel und Prüfsummen. Die Zeitstempel der Akte liegen offen daneben. `case check` bestätigt so ohne Schlüssel, dass die verschlüsselte Akte vollständig und unverändert ist und wann ihre Ereignisse waren.
-- **Ohne unser Werkzeug lesbar:** Alle Dateien sind im Format von **age** verschlüsselt, nur mit Post-Quanten-Schlüsseln (`age1pq1…`, für Hardware-Token `age1tagpq1…`) oder einer langen Passphrase (mindestens 20 Zeichen). Mit dem Programm `age` und dem eigenen Schlüssel lassen sie sich auch ohne print-to-pdf öffnen.
-- **Mehrere Wege, die Sie wählen:** persönliche Schlüssel (`--recipient`, mehrfach), eine Passphrase (`--passphrase keychain:…`), ein Hardware-Token (Öffnen über das installierte `age` mit Plugin: `--age-identity <Datei>`).
-- **k von n:** Mit `--shares 3 --holder <Empfänger> …` wird ein gemeinsamer Schlüssel in Teile zerlegt, je Halterin einer, verschlüsselt an ihren eigenen Schlüssel. Zum Öffnen entschlüsseln k Halterinnen ihren Teil (z. B. `age -d -i ihr-schluessel.txt shares/….age > teil.json`) und geben ihn frei: `--share teil1.json --share teil2.json …`. Der Schlüssel wird nur im Speicher zusammengesetzt.
-  - **Variante A** (`--variant A`, Standard): zusätzlich zu persönlichen Schlüsseln – für Notfall, Entsiegeln und Löschen.
-  - **Variante B** (`--variant B`): **nur** mit Teilen zu öffnen – niemand kann die Akte allein öffnen.
-- Die Akte im Klartext bleibt beim Verschlüsseln unverändert; löschen Sie sie selbst, wenn sie nicht mehr gebraucht wird. Auf SSDs lässt sich Klartext nicht zuverlässig löschen – nutzen Sie deshalb die Verschlüsselung Ihres Betriebssystems (FileVault, BitLocker, LUKS) als Grundschicht.
-- Heute verschlüsseln Sie eine Akte von Hand mit `case encrypt`. Dass die Schutzstufen das beim Erfassen automatisch tun, folgt.
+- **Ohne Schlüssel prüfbar:** `seal.jsonl` enthält nur Zufallskennungen, die Zahl der Belege, Wurzeln und Prüfsummen; die Zeitstempel liegen offen daneben. Wer einen einzelnen Beleg besitzt, kann daran erkennen, ob er in dieser Akte liegt.
+- **Erfassen ohne Schlüssel:** Neue Belege werden mit den öffentlichen Empfängern verschlüsselt; auf dem Gerät muss nichts liegen, was die Akte öffnet. In der Stufe `high-risk` ist das der einzige Weg zu speichern, und FileVault muss an sein.
+- **Varianten bei Teilschlüsseln:** `--variant A` (Standard) zusätzlich zu persönlichen Schlüsseln – für Notfall, Entsiegeln, Löschen; `--variant B` **nur** mit Teilen – niemand kann die Akte allein öffnen. Teile können auch an die Empfänger von Halterinnen verschlüsselt werden (`--holder <Empfänger>`).
+- **Classic McEliece** braucht drei kleine Programme von libmceliece. Sie liegen jedem Release bei (`mceliece-tools-…-darwin-arm64.tar.gz`, `…-linux-x64.tar.gz`, mit Herkunftsnachweis). Entpacken und `PRINT_TO_PDF_MCELIECE_DIR` auf ihren `bin`-Ordner setzen. Unter Windows: über WSL. Selbst bauen: `scripts/build-mceliece.sh` (feste Quellen mit Prüfsumme; auf macOS mit einem kleinen, offen gelegten Patch).
+- **Geheime Schlüssel** (`*.key`) sind für manche Schlüsselbunde zu groß: Bewahren Sie sie auf einem verschlüsselten Stick auf (`--key-file`). Ein reiner age-Schlüssel oder der Akten-Schlüssel geht auch über `--identity keychain:…`.
+- Akten aus Version 0.18 (Format 1) bleiben les- und prüfbar.
+- Auf SSDs lässt sich Klartext nicht zuverlässig löschen – nutzen Sie die Verschlüsselung Ihres Betriebssystems (FileVault, BitLocker, LUKS) als Grundschicht.
 
 ## 4. Was gespeichert wird
 

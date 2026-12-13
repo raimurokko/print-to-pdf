@@ -9,8 +9,9 @@
  *   tells scripts whether everything worked.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile } from 'node:fs/promises';
-import { arch, homedir, release, type } from 'node:os';
+import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { arch, homedir, release, tmpdir, type } from 'node:os';
+import { join } from 'node:path';
 import { levelProfile, articleFileFor, buildCaptureLog, type CaseEvent, type CaseProof, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
@@ -26,9 +27,10 @@ import { checkWaczSignature, loadWaczKey, publicKeyOf, waczSigner, WACZ_SIGNING_
 import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts';
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
-import { findSyncService, spotlightSkips } from './syncedfolder.ts';
+import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, readCase, recordCaptured, removeOrNote } from './case.ts';
-import { checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, writeNewCaseKey } from './casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase } from './casecrypt.ts';
+import { joinKeys, KeyError, makeKeyFiles, parseRecipient, parseSecret, type PublicRecipient } from './casekeys.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
@@ -275,9 +277,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     };
     try {
       if (c.sub === 'keygen') {
-        const made = await writeNewCaseKey(c.target);
-        io.out(m.caseKeyWritten(c.target, made.recipient));
-        emit('case', { action: 'keygen', file: c.target, recipientSha256: createHash('sha256').update(made.recipient).digest('hex') });
+        const made = await makeKeyFiles(c.target, c.kind ?? 'pq+mce', env);
+        io.out(m.caseKeyFilesWritten(c.target, made.publicFile, c.kind ?? 'pq+mce'));
+        emit('case', { action: 'keygen', file: c.target, publicFile: made.publicFile, recipientId: made.id });
         return EXIT.ok;
       }
       if (c.sub === 'check' && (await isEncryptedCase(c.target))) {
@@ -290,17 +292,22 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         emit('case', { action: 'check', encrypted: true, ok: r.ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
         return r.ok ? EXIT.ok : EXIT.someFailed;
       }
-      if (c.sub === 'encrypt' || c.sub === 'open') {
-        // Secrets are read once, from references only, and never printed.
-        const secret = async (ref: NonNullable<typeof c.passphrase>): Promise<string> => (await readSecret(ref, env)).value.trim();
-        const recipientsOf = async (values: readonly string[]): Promise<string[]> => {
-          const out: string[] = [];
-          for (const v of values) {
-            if (v.startsWith('age1')) out.push(v.trim());
-            else out.push(...(await readFile(resolveOutDir(v, process.cwd()), 'utf8')).split('\n').map((l) => l.trim()).filter((l) => l.startsWith('age1')));
+      // Secrets are read once, from references only, and never printed.
+      const secret = async (ref: NonNullable<typeof c.passphrase>): Promise<string> => (await readSecret(ref, env)).value.trim();
+      const recipientsOf = async (values: readonly string[]): Promise<PublicRecipient[]> => {
+        const out: PublicRecipient[] = [];
+        for (const v of values) {
+          if (v.startsWith('age1')) {
+            out.push(parseRecipient(v));
+            continue;
           }
-          return out;
-        };
+          const text = await readFile(resolveOutDir(v, process.cwd()), 'utf8');
+          if (text.trim().startsWith('{')) out.push(parseRecipient(text));
+          else for (const line of text.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('age1'))) out.push(parseRecipient(line));
+        }
+        return out;
+      };
+      if (c.sub === 'encrypt' || c.sub === 'open') {
         if (c.sub === 'encrypt') {
           const made = await encryptCase(
             c.target,
@@ -308,10 +315,12 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             {
               recipients: await recipientsOf(c.recipients ?? []),
               ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
-              ...(c.shares === undefined ? {} : { shares: { k: c.shares.k, holders: await recipientsOf(c.shares.holders), variant: c.shares.variant } }),
+              ...(c.shares === undefined ? {} : { shares: { k: c.shares.k, holders: await recipientsOf(c.shares.holders), variant: c.shares.variant, ...(c.shares.plainCount === undefined ? {} : { plainCount: c.shares.plainCount }), ...(c.shares.plainOut === undefined ? {} : { plainOut: c.shares.plainOut }) } }),
             },
             lists,
+            env,
           );
+          for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
           io.out(m.caseEncrypted(c.args[0] as string, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
           emit('case', { action: 'encrypt', members: made.members, root: made.root, files: made.files });
           return EXIT.ok;
@@ -320,7 +329,13 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           c.target,
           c.args[0] as string,
           {
-            identities: await Promise.all((c.identities ?? []).map(secret)),
+            ...(await (async () => {
+              // Secrets from references and key files: age identities, key
+              // files with McEliece keys, or the case key itself.
+              const sets = [...(await Promise.all((c.identities ?? []).map(async (ref) => parseSecret(await secret(ref))))), ...(await Promise.all((c.keyFiles ?? []).map(async (f) => parseSecret(await readFile(f, 'utf8')))))];
+              const all = joinKeys(...sets);
+              return { identities: all.pqIdentities ?? [], mceSecretKeys: all.mceSecretKeys ?? [], ...(all.caseKey === undefined ? {} : { caseKeys: [all.caseKey] }) };
+            })()),
             ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
             shares: await Promise.all((c.shareFiles ?? []).map((f) => readFile(f, 'utf8'))),
             ...(c.ageIdentityFiles === undefined ? {} : { ageIdentityFiles: c.ageIdentityFiles }),
@@ -365,10 +380,38 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       const stamp = made.stamper;
       const who = c.actor === undefined ? {} : { actor: c.actor };
       if (c.sub === 'init') {
-        const r = await initCase(c.target, { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }) });
-        io.out(m.caseOpened(c.target, r.caseId));
-        done(r);
-        return EXIT.ok;
+        const lockIt = (c.recipients ?? []).length > 0 || c.passphrase !== undefined || c.shares !== undefined;
+        if (!lockIt) {
+          const r = await initCase(c.target, { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }) });
+          io.out(m.caseOpened(c.target, r.caseId));
+          done(r);
+          return EXIT.ok;
+        }
+        // An encrypted case is opened in a private temporary folder, locked
+        // into the target and the plain start removed: the title never
+        // stays in plain text.
+        const staging = await mkdtemp(join(tmpdir(), 'ptp-case-'));
+        try {
+          const r = await initCase(join(staging, 'case'), { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }) });
+          const made = await encryptCase(
+            join(staging, 'case'),
+            c.target,
+            {
+              recipients: await recipientsOf(c.recipients ?? []),
+              ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
+              ...(c.shares === undefined ? {} : { shares: { k: c.shares.k, holders: await recipientsOf(c.shares.holders), variant: c.shares.variant, ...(c.shares.plainCount === undefined ? {} : { plainCount: c.shares.plainCount }), ...(c.shares.plainOut === undefined ? {} : { plainOut: c.shares.plainOut }) } }),
+            },
+            lists,
+            env,
+          );
+          for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+          io.out(m.caseOpened(c.target, r.caseId));
+          io.out(m.caseEncrypted(c.target, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
+          done(r);
+          return EXIT.ok;
+        } finally {
+          await rm(staging, { recursive: true, force: true });
+        }
       }
       if (c.sub === 'add') {
         for (const capture of c.args) done(await addToCase(c.target, capture, { ...who, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }), ...(lists === undefined ? {} : { lists }) }));
@@ -382,6 +425,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           ? m.caseProblem(error.reason, error.message)
           : error instanceof CryptError
             ? m.cryptProblem(error.reason, error.message)
+            : error instanceof KeyError
+              ? m.keyProblem(error.reason, error.message)
             : error instanceof SecretError
               ? m.secretProblem(error.reason, error.message)
               : m.cannotRead(c.target, reason(error, ''));
@@ -511,13 +556,22 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     return EXIT.usage;
   }
 
-  const folder = options.outDir;
-  // With --case the output folder must already be a case with an intact log.
+  let folder = options.outDir;
+  // With --case the output folder must already be a case with an intact log
+  // or, for an encrypted case, an intact seal. Captures for an encrypted
+  // case are made in a private working folder inside it, locked into the
+  // case right away and removed; no key that opens the case is needed.
+  let encryptedCase = false;
   if (options.caseDir !== undefined) {
     try {
-      await readCase(options.caseDir);
+      if (await isEncryptedCase(options.caseDir)) {
+        const seal = await checkSeal(options.caseDir);
+        if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
+        encryptedCase = true;
+        folder = join(options.caseDir, `.work-${randomUUID()}`);
+      } else await readCase(options.caseDir);
     } catch (error) {
-      const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : m.cannotRead(options.caseDir, reason(error, ''));
+      const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : error instanceof CryptError ? m.cryptProblem(error.reason, error.message) : m.cannotRead(options.caseDir, reason(error, ''));
       io.err(text);
       emit('error', { code: 'usage', message: text });
       return EXIT.usage;
@@ -526,7 +580,30 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   // The level is named first; missing protections are a warning on the
   // error stream, so they cannot be overlooked in a log.
   const level = levelProfile(options.profile);
-  (level.planned.length === 0 ? io.out : io.err)(m.profileInfo(level.level, level.planned));
+  // Saving into an encrypted case already gives the encrypted case, the
+  // capture into it and the encrypted private record; a hardware token
+  // counts when the case has a hardware recipient.
+  const hardware = encryptedCase && (await readFile(join(options.caseDir as string, 'case.json'), 'utf8').then((t) => t.includes('"tagpq"'), () => false));
+  const missing = level.planned.filter((p) => !(encryptedCase && (p === 'encrypted-case' || p === 'capture-into-case' || p === 'encrypted-private-record')) && !(hardware && p === 'hardware-token'));
+  (missing.length === 0 ? io.out : io.err)(m.profileInfo(level.level, missing));
+  if (level.level === 'high-risk') {
+    // High-risk: captures go only into an encrypted case, and the disk must
+    // be encrypted by the system, as plain text cannot be wiped from SSDs.
+    if (!encryptedCase) {
+      io.err(m.highRiskNeedsCase);
+      emit('error', { code: 'usage', message: m.highRiskNeedsCase });
+      return EXIT.usage;
+    }
+    const disk = await diskEncryption();
+    if (disk !== 'on') {
+      const text = m.diskEncryption(disk);
+      io.err(text);
+      if (disk === 'off') {
+        emit('error', { code: 'usage', message: text });
+        return EXIT.usage;
+      }
+    }
+  }
   // Cloud and sync services copy every capture to outside servers: a note
   // at the standard level, a refusal above it unless the user overrides it.
   const synced = await findSyncService(folder, homedir(), env);
@@ -833,7 +910,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             return new TextEncoder().encode(`${JSON.stringify(captureLog, null, 2)}\n`);
           },
           makeReport: (record, files, sealed) => new TextEncoder().encode(captureReport(record, captureLog, files, options.locale, sealed)),
-          ...(options.privateRecord
+          ...(options.privateRecord || (encryptedCase && level.level !== 'standard')
             ? {
                 makePrivateRecord: (id: string, cid: string) =>
                   buildPrivateRecord(id, cid, {
@@ -895,7 +972,20 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         saved += 1;
         const zipPath = options.bundle === 'zip' ? await packBundle(bundle) : undefined;
         io.out(zipPath === undefined ? m.saved(`${bundle.id}/${bundle.pdfName}`) : m.saved(`${bundle.id}.zip`));
-        if (options.caseDir !== undefined) {
+        if (options.caseDir !== undefined && encryptedCase) {
+          // Locked into the encrypted case and removed from the working
+          // folder at once; a failure is reported and the capture is kept.
+          try {
+            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}) });
+            await rm(bundle.folder, { recursive: true, force: true });
+            for (const n of await readdir(folder)) if (n.startsWith(`${bundle.id}_`)) await rm(join(folder, n), { recursive: true, force: true });
+            io.out(`      ${m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root)}`);
+            if (r.stampedAt !== undefined) io.out(m.caseStamped(r.event.seq, formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
+            if (r.stampFailed === true) io.err(m.caseStampFailed(r.event.seq));
+          } catch (error) {
+            io.err(error instanceof CryptError ? m.cryptProblem(error.reason, error.message) : reason(error, ''));
+          }
+        } else if (options.caseDir !== undefined) {
           // Taken into the case right after saving; a failure here is
           // reported, the capture itself stays.
           try {
@@ -957,11 +1047,19 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     }
   } finally {
     await browser.close().catch(() => undefined);
+    // The working folder of an encrypted case is removed if it is empty of
+    // captures; a capture that could not be locked stays and is reported.
+    if (encryptedCase) {
+      const left = (await readdir(folder).catch(() => [] as string[])).filter((n) => n.endsWith('__ptp'));
+      if (left.length === 0) await rm(folder, { recursive: true, force: true });
+      else io.err(m.workLeft(folder));
+    }
   }
 
   io.out('');
-  io.out(m.summary(saved, failures.length, folder));
-  emit('summary', { saved, failed: failures.length, outDir: folder });
+  io.out(m.summary(saved, failures.length, encryptedCase ? (options.caseDir as string) : folder));
+  // For an encrypted case the working folder is gone; name the case.
+  emit('summary', { saved, failed: failures.length, outDir: encryptedCase ? (options.caseDir as string) : folder });
   if (failures.length > 0) {
     io.out(m.failedHeading);
     for (const f of failures) io.out(`  - ${f.url}\n    ${f.reason}`);

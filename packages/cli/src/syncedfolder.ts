@@ -125,3 +125,23 @@ export async function findSyncService(dir: string, home: string, env: NodeJS.Pro
 export function spotlightSkips(dir: string): boolean {
   return dir.split(/[\\/]/u).some((part) => part.toLowerCase().endsWith('.noindex'));
 }
+
+/**
+ * What: Tells whether the system encrypts its disk (macOS FileVault).
+ * Why: In the high-risk level captures are briefly plain text in a working
+ *   folder; on SSDs plain text cannot be wiped reliably, so the disk itself
+ *   must be encrypted.
+ * Security/quality: Runs "fdesetup status" with a fixed argument list and a
+ *   short time limit; other systems answer "unknown" (the guide explains
+ *   how to check BitLocker or LUKS), never a guess.
+ */
+export async function diskEncryption(platform: NodeJS.Platform = process.platform): Promise<'on' | 'off' | 'unknown'> {
+  if (platform !== 'darwin') return 'unknown';
+  const { execFile } = await import('node:child_process');
+  return new Promise((resolve) => {
+    execFile('fdesetup', ['status'], { timeout: 10_000 }, (error, stdout) => {
+      if (error) resolve('unknown');
+      else resolve(/FileVault is On/u.test(String(stdout)) ? 'on' : /FileVault is Off/u.test(String(stdout)) ? 'off' : 'unknown');
+    });
+  });
+}

@@ -77,4 +77,4 @@ export {
 } from './custody.ts';
 export { CAPTURE_REPORT_NAME, captureReport } from './report.ts';
 export { levelProfile, parseProtectionLevel, PROTECTION_LEVELS, type LevelDefaults, type LevelProfile, type PlannedProtection, type ProtectionLevel } from './profile.ts';
-export { buildCaseProof, CASE_ACTIONS, CASE_EVENT_SCHEMA, CASE_EVENT_SCHEMA_VERSION, CASE_FILE, CASE_LOG_FILE, CASE_PROOF_SCHEMA, CASE_STAMP_FOLDER, caseLeaf, caseRoot, checkCaseLog, inclusionPath, merkleRoot, nextCaseLine, sortedMembers, verifyCaseProof, verifyInclusion, type CaseAction, type CaseEvent, type CaseInput, type CaseLogCheck, type CaseMember, type CaseProof, type CaseProofProblem } from './caselog.ts';
+export { buildCaseProof, CASE_ACTIONS, CASE_EVENT_SCHEMA, CASE_EVENT_SCHEMA_VERSION, CASE_FILE, CASE_LOG_FILE, CASE_PROOF_SCHEMA, CASE_STAMP_FOLDER, caseLeaf, caseRoot, checkCaseLog, inclusionPath, merkleRoot, nextCaseLine, nextCaseLineAfter, sortedMembers, verifyCaseProof, verifyInclusion, type CaseAction, type CaseEvent, type CaseInput, type CaseLogCheck, type CaseMember, type CaseProof, type CaseProofProblem } from './caselog.ts';

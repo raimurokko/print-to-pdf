@@ -25,12 +25,13 @@
  */
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
-import { Decrypter, Encrypter, generateHybridIdentity, identityToRecipient } from 'age-encryption';
+import { Decrypter, identityToRecipient } from 'age-encryption';
 import { combine, split } from 'shamir-secret-sharing';
-import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, checkCaseLog, isBundleFolderName, type CaseEvent } from '@print-to-pdf/core';
+import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, caseRoot, checkCaseLog, formatIsoWithOffset, isBundleFolderName, localOffsetMinutes, MANIFEST_NAME, nextCaseLineAfter, type CaseEvent, type CaseMember } from '@print-to-pdf/core';
 import { checkCase, readCase } from './case.ts';
+import { fileKeyOf, joinKeys, KeyError, lockFile, lockWithKey, makeKey, newKey, openWithKey, parseRecipient, parseSecret, publicFileOf, recipientId, type Envelope, type OpeningKeys, type PublicRecipient } from './casekeys.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
@@ -40,9 +41,16 @@ export const SEAL_FILE = 'seal.jsonl';
 export const SEAL_STAMPS = 'seal-stamps';
 const LOG_AGE = 'log.age';
 const INFO_AGE = 'info.age';
+const LOG_DIR = 'log';
 const PASS_AGE = 'passphrase.age';
 const ITEMS = 'items';
 const SHARES = 'shares';
+const KEYS = 'keys';
+const RECIPIENTS = 'recipients';
+const CASEKEY_PASS = 'casekey/passphrase.age';
+const CASE_RECIPIENT = 'casekey/case-recipient.age';
+/** Format name of encrypted cases with symmetric data and key envelopes. */
+export const FORMAT_V2 = 'print-to-pdf/case-v2';
 
 /** Smallest passphrase length accepted (about six random words). */
 export const MIN_PASSPHRASE = 20;
@@ -84,6 +92,15 @@ export interface SealLine {
   readonly action: 'event' | 'locked';
   /** For "event": SHA-256 of the exact log line, which its time-stamp covers. */
   readonly eventSha256?: string;
+  /**
+   * For "event" lines that add or remove a capture: its identifier and
+   * manifest hash, i.e. its Merkle leaf. With these the root can be
+   * recomputed and new captures appended without any key. Whoever holds a
+   * capture can therefore see whether it is in this case.
+   */
+  readonly change?: 'added' | 'removed';
+  readonly captureId?: string;
+  readonly manifestSha256?: string;
   readonly members: number;
   readonly root: string;
   /** For "locked": hashes of every encrypted file. */
@@ -97,17 +114,6 @@ function sealLine(body: Omit<SealLine, 'sha256'>): string {
   return JSON.stringify({ ...body, sha256: sha(JSON.stringify(body)) });
 }
 
-/**
- * What: Encrypts bytes to recipients, or to a passphrase alone.
- * Why: age allows a passphrase only as the sole way to open a file.
- * Security/quality: Callers pass either recipients or a passphrase.
- */
-async function lock(data: Uint8Array, recipients: readonly string[], passphrase?: string): Promise<Uint8Array> {
-  const e = new Encrypter();
-  if (passphrase !== undefined) e.setPassphrase(passphrase);
-  else for (const r of recipients) e.addRecipient(r);
-  return e.encrypt(data);
-}
 
 /** Files of a folder, recursively, as ZIP entries (relative names). */
 async function folderEntries(root: string, base: string): Promise<Array<{ name: string; data: Uint8Array; deflate: boolean }>> {
@@ -132,6 +138,10 @@ export interface CaseKeys {
   readonly shares?: readonly string[];
   /** Identity files for the age program (hardware plugins). */
   readonly ageIdentityFiles?: readonly string[];
+  /** Classic McEliece secret keys (format 2). */
+  readonly mceSecretKeys?: readonly Uint8Array[];
+  /** The symmetric case key itself (\"ptp-ck1-…\", format 2). */
+  readonly caseKeys?: readonly string[];
 }
 
 /** One key share as handed to its holder (inside an age file to them). */
@@ -148,110 +158,138 @@ interface Share {
   readonly share: string;
 }
 
-/** Options for encrypting a case. */
+/** Options for encrypting a case (format 2). */
 export interface EncryptOptions {
-  readonly recipients: readonly string[];
+  /** Public recipients: age post-quantum, Classic McEliece, or both together. */
+  readonly recipients: readonly PublicRecipient[];
+  /** Passphrase that protects the symmetric case key. */
   readonly passphrase?: string;
-  /** k of n: holders' own recipients (one share each), k and the variant. */
-  readonly shares?: { readonly k: number; readonly holders: readonly string[]; readonly variant: 'A' | 'B' };
+  /**
+   * k of n shares of the symmetric case key: handed to holders sealed to
+   * their own public recipients and/or written as plain share files into a
+   * folder, to be passed on outside any public-key method (paper, stick).
+   */
+  readonly shares?: { readonly k: number; readonly holders: readonly PublicRecipient[]; readonly plainCount?: number; readonly plainOut?: string; readonly variant: 'A' | 'B' };
 }
 
+/** One share of the case key. */
+interface CaseKeyShare {
+  readonly schema: 'print-to-pdf/case-key-share';
+  readonly schemaVersion: 2;
+  readonly caseId: string;
+  readonly variant: 'A' | 'B';
+  readonly k: number;
+  readonly n: number;
+  readonly index: number;
+  /** SHA-256 of the case key, so shares of other keys are refused. */
+  readonly caseKeySha256: string;
+  readonly share: string;
+}
+
+/** File name of the envelope of a locked file. */
+const envelopeName = (name: string): string => `${KEYS}/${name.replace(/\//gu, '__')}.json`;
+
 /**
- * What: Writes an encrypted copy of a plain case into a new folder.
+ * What: Writes an encrypted copy of a plain case into a new folder
+ *   (format 2: data only symmetric, key envelopes per file).
  * Why: First step from a working case to one that can travel or be stored.
  * Security/quality:
  *   - The plain case must pass the full case check first.
- *   - Variant B keeps no personal recipients: the case opens only with k
- *     shares. Variant A adds the shared recipient to the personal ones.
- *   - The shared identity exists only in memory and is split right away.
- *   - The target must be new or empty; nothing is overwritten. The plain
- *     case is left as it is (removing it is the user's step).
+ *   - A random 256-bit case key exists when a passphrase or shares are
+ *     chosen; it is never written in plain form. Variant B allows neither
+ *     personal recipients nor a passphrase: only k shares open the case.
+ *   - Each file gets its own file key; envelopes hold it for the case key
+ *     and each public recipient ("pq+mce" needs both kinds to open).
+ *   - Plain share files are written new with mode 0600 into the folder the
+ *     user named; nothing is overwritten. The plain case stays as it is.
  */
-export async function encryptCase(plain: string, target: string, options: EncryptOptions, lists?: TrustedLists): Promise<{ caseId: string; members: number; root: string; files: number }> {
-  for (const r of options.recipients) recipientKind(r);
+export async function encryptCase(plain: string, target: string, options: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<{ caseId: string; members: number; root: string; files: number; plainShares?: readonly string[] }> {
   if (options.passphrase !== undefined && options.passphrase.length < MIN_PASSPHRASE) throw new CryptError('weak-passphrase', String(MIN_PASSPHRASE));
-  const holders = options.shares?.holders ?? [];
-  for (const r of holders) recipientKind(r);
-  if (options.shares !== undefined) {
-    const { k } = options.shares;
-    if (!Number.isInteger(k) || k < 2 || k > holders.length || holders.length > 255) throw new CryptError('bad-share', `${k}/${holders.length}`);
-  }
-  if (options.shares?.variant === 'B' ? options.recipients.length > 0 || options.passphrase !== undefined : options.recipients.length === 0 && options.passphrase === undefined) {
-    throw new CryptError('no-key', options.shares?.variant === 'B' ? 'variant B allows no personal keys' : 'no recipient');
+  const sh = options.shares;
+  const n = sh === undefined ? 0 : sh.holders.length + (sh.plainCount ?? 0);
+  if (sh !== undefined && (!Number.isInteger(sh.k) || sh.k < 2 || sh.k > n || n > 255 || ((sh.plainCount ?? 0) > 0 && sh.plainOut === undefined))) throw new CryptError('bad-share', `${sh.k}/${n}`);
+  if (sh?.variant === 'B' ? options.recipients.length > 0 || options.passphrase !== undefined : options.recipients.length === 0 && options.passphrase === undefined && sh === undefined) {
+    throw new CryptError('no-key', sh?.variant === 'B' ? 'variant B allows no personal keys' : 'no way to open');
   }
   const check = await checkCase(plain, lists);
   if (!check.ok) throw new CryptError('broken', check.problem ?? 'case check failed');
   const state = await readCase(plain);
   await mkdir(target, { recursive: true });
-  if ((await readdir(target)).some((n) => !n.startsWith('.'))) throw new CryptError('exists', target);
-
-  // Shared key for k of n: made in memory, split, never written in plain.
+  if ((await readdir(target)).some((x) => !x.startsWith('.'))) throw new CryptError('exists', target);
+  const caseKey = options.passphrase !== undefined || sh !== undefined ? newKey('ptp-ck1-') : undefined;
+  const written: Record<string, Uint8Array> = {};
+  // With a case key the case gets a recipient of its own: captures added
+  // later without any key are also sealed to it, and whoever holds the case
+  // key (passphrase, shares) opens its secret half and so every capture.
+  // "pq+mce" where Classic McEliece is installed, else "pq".
   let recipients = [...options.recipients];
-  let sharesWritten: Array<{ name: string; data: Uint8Array }> = [];
-  if (options.shares !== undefined) {
-    const sharedIdentity = await generateHybridIdentity();
-    const sharedRecipient = await identityToRecipient(sharedIdentity);
-    recipients = [...recipients, sharedRecipient];
-    const parts = await split(new TextEncoder().encode(sharedIdentity), holders.length, options.shares.k);
-    sharesWritten = await Promise.all(
-      parts.map(async (part, i) => {
-        const share: Share = {
-          schema: 'print-to-pdf/case-key-share',
-          schemaVersion: 1,
-          caseId: state.info.caseId,
-          variant: options.shares?.variant ?? 'A',
-          k: options.shares?.k ?? 0,
-          n: holders.length,
-          index: i + 1,
-          sharedRecipientSha256: sha(sharedRecipient),
-          share: Buffer.from(part).toString('base64'),
-        };
-        return { name: `${sha(holders[i] as string).slice(0, 16)}-${i + 1}.age`, data: await lock(new TextEncoder().encode(JSON.stringify(share)), [holders[i] as string]) };
-      }),
-    );
+  if (caseKey !== undefined) {
+    let own: Awaited<ReturnType<typeof makeKey>>;
+    try {
+      own = await makeKey('pq+mce', env);
+    } catch (error) {
+      if (!(error instanceof KeyError && error.reason === 'no-mceliece')) throw error;
+      own = await makeKey('pq', env);
+    }
+    recipients = [...recipients, own.recipient];
+    written[CASE_RECIPIENT] = await lockWithKey(new TextEncoder().encode(own.secret), caseKey, true);
   }
-  // A passphrase protects a key of its own, which is one more recipient of
-  // the case: so passphrase, personal keys and shares work side by side.
-  const files: Record<string, Uint8Array> = {};
-  const passOnly = options.passphrase;
-  if (passOnly !== undefined) {
-    const passIdentity = await generateHybridIdentity();
-    recipients = [...recipients, await identityToRecipient(passIdentity)];
-    files[PASS_AGE] = await lock(new TextEncoder().encode(passIdentity), [], passOnly);
-  }
-  const lockAll = async (data: Uint8Array): Promise<Uint8Array> => lock(data, recipients);
-  files[INFO_AGE] = await lockAll(new Uint8Array(await readFile(join(plain, CASE_FILE))));
-  files[LOG_AGE] = await lockAll(new Uint8Array(await readFile(join(plain, CASE_LOG_FILE))));
+  const put = async (name: string, data: Uint8Array): Promise<void> => {
+    const { cipher, envelope } = await lockFile(name, data, { ...(caseKey === undefined ? {} : { caseKey }), recipients }, env);
+    written[name] = cipher;
+    written[envelopeName(name)] = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
+  };
+  await put(INFO_AGE, new Uint8Array(await readFile(join(plain, CASE_FILE))));
+  await put(LOG_AGE, new Uint8Array(await readFile(join(plain, CASE_LOG_FILE))));
   const names = await readdir(plain);
   for (const m of state.members) {
     const entries = await folderEntries(join(plain, m.folder), plain);
-    for (const extra of names.filter((n) => n !== m.folder && n.startsWith(`${m.folder}_`))) {
+    for (const extra of names.filter((x) => x !== m.folder && x.startsWith(`${m.folder}_`))) {
       const full = join(plain, extra);
       if ((await stat(full)).isDirectory()) entries.push(...(await folderEntries(full, plain)));
       else entries.push({ name: extra, data: new Uint8Array(await readFile(full)), deflate: true });
     }
-    files[`${ITEMS}/${randomUUID()}.age`] = await lockAll(await buildZip(entries, new Date(0)));
+    await put(`${ITEMS}/${randomUUID()}.age`, await buildZip(entries, new Date(0)));
   }
-  await mkdir(join(target, ITEMS), { recursive: true });
-  for (const [name, data] of Object.entries(files)) await writeFile(join(target, name), data, { flag: 'wx', mode: 0o644 });
-  if (sharesWritten.length > 0) {
-    await mkdir(join(target, SHARES), { recursive: true });
-    for (const s of sharesWritten) await writeFile(join(target, SHARES, s.name), s.data, { flag: 'wx', mode: 0o644 });
+  // Public recipients are kept, so captures can be added without a key.
+  for (const r of recipients) written[`${RECIPIENTS}/${recipientId(r)}.pub`] = new TextEncoder().encode(`${JSON.stringify(publicFileOf(r))}\n`);
+  if (caseKey !== undefined && options.passphrase !== undefined) written[CASEKEY_PASS] = await lockWithKey(new TextEncoder().encode(caseKey), options.passphrase, false);
+  const plainShares: string[] = [];
+  if (sh !== undefined && caseKey !== undefined) {
+    const parts = await split(new TextEncoder().encode(caseKey), n, sh.k);
+    const shareOf = (i: number): CaseKeyShare => ({ schema: 'print-to-pdf/case-key-share', schemaVersion: 2, caseId: state.info.caseId, variant: sh.variant, k: sh.k, n, index: i + 1, caseKeySha256: sha(caseKey), share: Buffer.from(parts[i] as Uint8Array).toString('base64') });
+    for (const [i, holder] of sh.holders.entries()) {
+      const { cipher, envelope } = await lockFile(`${SHARES}/${i + 1}.age`, new TextEncoder().encode(JSON.stringify(shareOf(i))), { recipients: [holder] }, env);
+      written[`${SHARES}/${i + 1}.age`] = cipher;
+      written[envelopeName(`${SHARES}/${i + 1}.age`)] = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
+    }
+    if ((sh.plainCount ?? 0) > 0 && sh.plainOut !== undefined) {
+      await mkdir(sh.plainOut, { recursive: true, mode: 0o700 });
+      for (let i = sh.holders.length; i < n; i += 1) {
+        const file = join(sh.plainOut, `${state.info.caseId}-share-${i + 1}-of-${n}.json`);
+        await writeFile(file, `${JSON.stringify(shareOf(i))}\n`, { flag: 'wx', mode: 0o600 });
+        plainShares.push(file);
+      }
+    }
   }
-  // The log's own time-stamps become public: they cover only line hashes.
+  for (const [name, data] of Object.entries(written)) {
+    await mkdir(join(target, name, '..'), { recursive: true });
+    await writeFile(join(target, name), data, { flag: 'wx', mode: 0o644 });
+  }
   const stampNames = await readdir(join(plain, CASE_STAMP_FOLDER)).catch(() => [] as string[]);
   if (stampNames.length > 0) await cp(join(plain, CASE_STAMP_FOLDER), join(target, SEAL_STAMPS), { recursive: true, errorOnExist: true, force: false });
-
   const lines: string[] = [];
   const add = (body: Omit<SealLine, 'sha256' | 'prev' | 'seq'>): void => {
     const prev = lines.length === 0 ? null : sha(lines[lines.length - 1] as string);
     lines.push(sealLine({ ...body, seq: lines.length + 1, prev } as Omit<SealLine, 'sha256'>));
   };
-  for (const [i, e] of state.events.entries()) add({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: e.caseId, at: e.at, action: 'event', eventSha256: sha(state.lines[i] as string), members: e.members, root: e.root });
+  for (const [i, e] of state.events.entries()) {
+    const change = e.action === 'added' || e.action === 'removed' ? { change: e.action, captureId: e.captureId as string, manifestSha256: e.manifestSha256 as string } : {};
+    add({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: e.caseId, at: e.at, action: 'event', eventSha256: sha(state.lines[i] as string), ...change, members: e.members, root: e.root });
+  }
   const last = state.events[state.events.length - 1] as CaseEvent;
   const allFiles: Record<string, string> = {};
-  for (const [name, data] of Object.entries(files)) allFiles[name] = sha(data);
-  for (const s of sharesWritten) allFiles[`${SHARES}/${s.name}`] = sha(s.data);
+  for (const [name, data] of Object.entries(written)) allFiles[name] = sha(data);
   add({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: last.caseId, at: last.at, action: 'locked', members: last.members, root: last.root, files: allFiles });
   await writeFile(join(target, SEAL_FILE), `${lines.join('\n')}\n`, { flag: 'wx', mode: 0o644 });
   const info = {
@@ -261,15 +299,14 @@ export async function encryptCase(plain: string, target: string, options: Encryp
     createdAt: state.info.createdAt,
     tool: state.info.tool,
     encrypted: {
-      format: 'age-encryption.org/v1',
-      recipients: recipients.map((r) => ({ kind: recipientKind(r), sha256: sha(r) })),
-      // The passphrase's own key appears as one of the recipients above.
-      passphrase: passOnly !== undefined,
-      ...(options.shares === undefined ? {} : { shares: { variant: options.shares.variant, k: options.shares.k, n: holders.length } }),
+      format: FORMAT_V2,
+      recipients: recipients.map((r) => ({ kind: r.kind, id: recipientId(r) })),
+      passphrase: options.passphrase !== undefined,
+      ...(sh === undefined ? {} : { shares: { variant: sh.variant, k: sh.k, n } }),
     },
   };
   await writeFile(join(target, CASE_FILE), `${JSON.stringify(info, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
-  return { caseId: state.info.caseId, members: last.members, root: last.root, files: Object.keys(allFiles).length };
+  return { caseId: state.info.caseId, members: last.members, root: last.root, files: Object.keys(allFiles).length, ...(plainShares.length === 0 ? {} : { plainShares }) };
 }
 
 /** Result of checking an encrypted case without a key. */
@@ -324,6 +361,16 @@ export async function checkSeal(dir: string, lists?: TrustedLists): Promise<Seal
     if (seals.length > 0 && s.caseId !== (seals[0] as SealLine).caseId) return { ...empty, ok: false, problem: `line ${i + 1}: another case` };
     seals.push(s);
     previous = line;
+  }
+  // The roots must follow from the public leaves of the event lines. Seals
+  // written before leaves were added (version 0.18) carry none; for them
+  // the roots are checked when the case is opened.
+  let members: Array<{ captureId: string; manifestSha256: string; folder: string }> = [];
+  const withLeaves = seals.some((x) => x.change !== undefined) || seals.every((x) => x.members === 0);
+  for (const s of withLeaves ? seals.filter((x) => x.action === 'event') : []) {
+    if (s.change === 'added' && s.captureId !== undefined && s.manifestSha256 !== undefined) members.push({ captureId: s.captureId, manifestSha256: s.manifestSha256, folder: 'x' });
+    if (s.change === 'removed') members = members.filter((m) => m.captureId !== s.captureId);
+    if (s.members !== members.length || s.root !== (await caseRoot(members))) return { ...empty, ok: false, problem: `line ${s.seq}: member count or root does not follow from the seal` };
   }
   const locked = [...seals].reverse().find((s) => s.action === 'locked');
   if (locked?.files === undefined) return { ...empty, ok: false, problem: 'no "locked" line' };
@@ -388,6 +435,23 @@ async function sharedIdentity(caseId: string, shares: readonly string[], recorde
 }
 
 /**
+ * What: Rebuilds the symmetric case key from k plain shares (format 2).
+ * Why: Variants A and B open with shares of the case key.
+ * Security/quality: Shares must belong to this case and the same key, with
+ *   distinct indexes; the result must have the recorded hash.
+ */
+async function caseKeyFromShares(caseId: string, shares: readonly string[]): Promise<string> {
+  const parsed = shares.map((t) => JSON.parse(t) as CaseKeyShare);
+  const first = parsed[0];
+  if (first === undefined) throw new CryptError('bad-share', 'none');
+  for (const x of parsed) if (x.schema !== 'print-to-pdf/case-key-share' || x.schemaVersion !== 2 || x.caseId !== caseId || x.caseKeySha256 !== first.caseKeySha256 || x.k !== first.k) throw new CryptError('bad-share', `${x.index}`);
+  if (new Set(parsed.map((x) => x.index)).size !== parsed.length || parsed.length < first.k) throw new CryptError('bad-share', `${parsed.length}/${first.k}`);
+  const key = new TextDecoder().decode(await combine(parsed.slice(0, first.k).map((x) => new Uint8Array(Buffer.from(x.share, 'base64')))));
+  if (!key.startsWith('ptp-ck1-') || sha(key) !== first.caseKeySha256) throw new CryptError('bad-share', 'combine');
+  return key;
+}
+
+/**
  * What: Opens an encrypted case into a new plain case folder and checks it.
  * Why: To work with a case again, or to hand it over in plain form.
  * Security/quality: The seal is checked first; each decrypted log line
@@ -399,30 +463,7 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
   if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
   const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { recipients: Array<{ sha256: string }> } };
   if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
-  const d = new Decrypter();
-  for (const id of keys.identities ?? []) d.addIdentity(id);
-  if (keys.passphrase !== undefined) {
-    const wrapped = await readFile(join(dir, PASS_AGE)).catch(() => undefined);
-    if (wrapped === undefined) throw new CryptError('wrong-key', 'no passphrase on this case');
-    const p = new Decrypter();
-    p.addPassphrase(keys.passphrase);
-    try {
-      d.addIdentity(new TextDecoder().decode(await p.decrypt(new Uint8Array(wrapped))));
-    } catch {
-      throw new CryptError('wrong-key', 'passphrase');
-    }
-  }
-  if ((keys.shares ?? []).length > 0) d.addIdentity(await sharedIdentity(info.caseId, keys.shares ?? [], info.encrypted.recipients.map((r) => r.sha256)));
-  const hasKey = (keys.identities ?? []).length > 0 || keys.passphrase !== undefined || (keys.shares ?? []).length > 0;
-  if (!hasKey && (keys.ageIdentityFiles ?? []).length === 0) throw new CryptError('no-key', dir);
-  const open = async (data: Uint8Array): Promise<Uint8Array> => {
-    if (hasKey) {
-      try {
-        return await d.decrypt(data);
-      } catch {
-        if ((keys.ageIdentityFiles ?? []).length === 0) throw new CryptError('wrong-key', dir);
-      }
-    }
+  const external = (keys.ageIdentityFiles ?? []).length === 0 ? undefined : async (data: Uint8Array): Promise<Uint8Array> => {
     for (const f of keys.ageIdentityFiles ?? []) {
       try {
         return await ageProgram(data, f);
@@ -430,21 +471,92 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
         // try the next identity file
       }
     }
-    throw new CryptError('wrong-key', dir);
+    throw new CryptError('wrong-key', 'age program');
   };
+  let openFile: (name: string) => Promise<Uint8Array>;
+  if ((info.encrypted as { format?: string }).format === FORMAT_V2) {
+    // Format 2: find each file's key in its envelope, then open it.
+    let caseKey: string | undefined = keys.caseKeys?.[0];
+    if (keys.passphrase !== undefined) {
+      try {
+        caseKey = new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, CASEKEY_PASS))), keys.passphrase));
+      } catch {
+        throw new CryptError('wrong-key', 'passphrase');
+      }
+    }
+    if ((keys.shares ?? []).length > 0) caseKey = await caseKeyFromShares(info.caseId, keys.shares ?? []);
+    let own: OpeningKeys = {};
+    if (caseKey !== undefined) {
+      const wrapped = await readFile(join(dir, CASE_RECIPIENT)).catch(() => undefined);
+      if (wrapped !== undefined) {
+        try {
+          own = parseSecret(new TextDecoder().decode(await openWithKey(new Uint8Array(wrapped), caseKey)));
+        } catch {
+          throw new CryptError('wrong-key', 'case key');
+        }
+      }
+    }
+    const opening = joinKeys(
+      own,
+      caseKey === undefined ? {} : { caseKey },
+      { pqIdentities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] },
+      external === undefined ? {} : { pqExternal: external },
+    );
+    if (opening.caseKey === undefined && (opening.pqIdentities ?? []).length === 0 && (opening.mceSecretKeys ?? []).length === 0 && external === undefined) throw new CryptError('no-key', dir);
+    openFile = async (name) => {
+      const envelope = JSON.parse(await readFile(join(dir, envelopeName(name)), 'utf8')) as Envelope;
+      if (envelope.file !== name) throw new CryptError('broken', `envelope of ${name}`);
+      const fileKey = await fileKeyOf(envelope, opening);
+      if (fileKey === undefined) throw new CryptError('wrong-key', dir);
+      return openWithKey(new Uint8Array(await readFile(join(dir, name))), fileKey);
+    };
+  } else {
+    // Format 1 (version 0.18): files encrypted to age recipients directly.
+    const d = new Decrypter();
+    for (const id of keys.identities ?? []) d.addIdentity(id);
+    if (keys.passphrase !== undefined) {
+      const wrapped = await readFile(join(dir, PASS_AGE)).catch(() => undefined);
+      if (wrapped === undefined) throw new CryptError('wrong-key', 'no passphrase on this case');
+      const p = new Decrypter();
+      p.addPassphrase(keys.passphrase);
+      try {
+        d.addIdentity(new TextDecoder().decode(await p.decrypt(new Uint8Array(wrapped))));
+      } catch {
+        throw new CryptError('wrong-key', 'passphrase');
+      }
+    }
+    if ((keys.shares ?? []).length > 0) d.addIdentity(await sharedIdentity(info.caseId, keys.shares ?? [], info.encrypted.recipients.map((r) => r.sha256)));
+    const hasKey = (keys.identities ?? []).length > 0 || keys.passphrase !== undefined || (keys.shares ?? []).length > 0;
+    if (!hasKey && external === undefined) throw new CryptError('no-key', dir);
+    openFile = async (name) => {
+      const data = new Uint8Array(await readFile(join(dir, name)));
+      if (hasKey) {
+        try {
+          return await d.decrypt(data);
+        } catch {
+          if (external === undefined) throw new CryptError('wrong-key', dir);
+        }
+      }
+      if (external !== undefined) return external(data);
+      throw new CryptError('wrong-key', dir);
+    };
+  }
   await mkdir(target, { recursive: true });
   if ((await readdir(target)).some((n) => !n.startsWith('.'))) throw new CryptError('exists', target);
-  const log = await open(new Uint8Array(await readFile(join(dir, LOG_AGE))));
-  const logLines = new TextDecoder().decode(log).split('\n').filter((l) => l !== '');
+  // The first lines are in log.age; lines appended later each have a file.
+  const logLines = new TextDecoder().decode(await openFile(LOG_AGE)).split('\n').filter((l) => l !== '');
+  const later = (await readdir(join(dir, LOG_DIR)).catch(() => [] as string[])).filter((n) => /^\d+\.age$/u.test(n)).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
+  for (const name of later) logLines.push(new TextDecoder().decode(await openFile(`${LOG_DIR}/${name}`)).trim());
+  const log = new TextEncoder().encode(`${logLines.join('\n')}\n`);
   const sealLines = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as SealLine).filter((s) => s.action === 'event');
   if (logLines.length !== sealLines.length || logLines.some((l, i) => sha(l) !== sealLines[i]?.eventSha256)) throw new CryptError('broken', 'log does not match the seal');
   if (!(await checkCaseLog(logLines.join('\n'), info.caseId)).ok) throw new CryptError('broken', 'log');
-  await writeFile(join(target, CASE_FILE), await open(new Uint8Array(await readFile(join(dir, INFO_AGE)))), { flag: 'wx', mode: 0o644 });
+  await writeFile(join(target, CASE_FILE), await openFile(INFO_AGE), { flag: 'wx', mode: 0o644 });
   await writeFile(join(target, CASE_LOG_FILE), log, { flag: 'wx', mode: 0o644 });
   const stamps = await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[]);
   if (stamps.length > 0) await cp(join(dir, SEAL_STAMPS), join(target, CASE_STAMP_FOLDER), { recursive: true, errorOnExist: true, force: false });
   for (const name of (await readdir(join(dir, ITEMS))).filter((n) => n.endsWith('.age')).sort()) {
-    const zip = openZip(await open(new Uint8Array(await readFile(join(dir, ITEMS, name)))));
+    const zip = openZip(await openFile(`${ITEMS}/${name}`));
     for (const entry of zip.names) {
       const top = entry.split('/')[0] as string;
       // Only capture folders and their side files may come out of an item.
@@ -462,16 +574,101 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
   return { members: check.members, root: check.root ?? '' };
 }
 
+
 /**
- * What: Makes a new post-quantum key pair; writes the identity to a new
- *   file only the user may read and returns the recipient.
- * Why: Users need keys without extra programs; the file can go into a
- *   keychain entry or stay on an encrypted volume.
- * Security/quality: The file must not exist; mode 0600; the identity is
- *   never printed.
+ * What: Adds one capture to an encrypted case without any key that opens
+ *   the case: the new log line and the capture are encrypted to the case's
+ *   public recipients, and the seal is extended.
+ * Why: In the high-risk level a device that captures should hold nothing
+ *   that opens the case; even under pressure, earlier captures stay locked.
+ * Security/quality:
+ *   - The seal must be intact; the new line follows from its public data.
+ *   - The capture must pass the folder check; it is packed with its chain
+ *     of custody and private record (if next to it) and encrypted at once.
+ *   - New files are created new; the seal gets an event line and a new
+ *     "locked" line listing every file's hash.
+ *   - The caller removes the plain capture afterwards.
  */
-export async function writeNewCaseKey(path: string): Promise<{ recipient: string }> {
-  const identity = await generateHybridIdentity();
-  await writeFile(path, `${identity}\n`, { flag: 'wx', mode: 0o600 });
-  return { recipient: await identityToRecipient(identity) };
+export async function appendToEncryptedCase(
+  dir: string,
+  capture: string,
+  options: { readonly actor?: string; readonly now?: Date; readonly stamp?: (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>; readonly lists?: TrustedLists },
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  const seal = await checkSeal(dir, options.lists);
+  if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
+  const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { format?: string; recipients: Array<{ id?: string }> } };
+  if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
+  if (info.encrypted.format !== FORMAT_V2) throw new CryptError('broken', 'this encrypted case was made by an older version; open it and encrypt it again to add captures');
+  // The public recipients kept in the case are all that is needed.
+  const recipients: PublicRecipient[] = [];
+  for (const r of info.encrypted.recipients) recipients.push(parseRecipient(await readFile(join(dir, RECIPIENTS, `${r.id ?? ''}.pub`), 'utf8')));
+  if (recipients.length === 0) throw new CryptError('no-key', 'this case has no public recipients; captures need the case key');
+  const lines = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '');
+  const seals = lines.map((l) => JSON.parse(l) as SealLine);
+  const events = seals.filter((s) => s.action === 'event');
+  const lastEvent = events[events.length - 1];
+  if (lastEvent?.eventSha256 === undefined) throw new CryptError('broken', 'seal');
+  let members: CaseMember[] = [];
+  for (const s of events) {
+    if (s.change === 'added' && s.captureId !== undefined && s.manifestSha256 !== undefined) members.push({ captureId: s.captureId, manifestSha256: s.manifestSha256, folder: 'x' });
+    if (s.change === 'removed') members = members.filter((m) => m.captureId !== s.captureId);
+  }
+  const { checkFolder } = await import('./check.ts');
+  if (!(await checkFolder(capture, undefined, options.lists)).ok) throw new CryptError('broken', 'the capture fails the folder check');
+  const manifest = await readFile(join(capture, MANIFEST_NAME));
+  const captureId = (JSON.parse(manifest.toString('utf8')) as { captureId?: unknown }).captureId;
+  if (typeof captureId !== 'string') throw new CryptError('broken', 'capture without identifier');
+  const folder = capture.split(/[\\/]/u).filter((p) => p !== '').pop() as string;
+  const now = options.now ?? new Date();
+  const next = await nextCaseLineAfter({ seq: events.length, sha256: lastEvent.eventSha256 }, members, {
+    at: formatIsoWithOffset(now, localOffsetMinutes(now)),
+    caseId: info.caseId,
+    action: 'added',
+    member: { captureId, manifestSha256: sha(manifest), folder },
+    ...(options.actor === undefined ? {} : { actor: options.actor }),
+  });
+  const event = JSON.parse(next.line) as CaseEvent;
+  const side = join(capture, '..');
+  const entries = await folderEntries(capture, side);
+  for (const extra of (await readdir(side)).filter((n) => n !== folder && n.startsWith(`${folder}_`))) {
+    const full = join(side, extra);
+    if ((await stat(full)).isDirectory()) entries.push(...(await folderEntries(full, side)));
+    else entries.push({ name: extra, data: new Uint8Array(await readFile(full)), deflate: true });
+  }
+  const lineFile = `${LOG_DIR}/${event.seq}.age`;
+  const itemFile = `${ITEMS}/${randomUUID()}.age`;
+  const newFiles: Record<string, Uint8Array> = {};
+  for (const [name, data] of [[lineFile, new TextEncoder().encode(`${next.line}\n`)], [itemFile, await buildZip(entries, new Date(0))]] as const) {
+    const { cipher, envelope } = await lockFile(name, data, { recipients }, env);
+    newFiles[name] = cipher;
+    newFiles[envelopeName(name)] = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
+  }
+  for (const [name, data] of Object.entries(newFiles)) {
+    await mkdir(join(dir, name, '..'), { recursive: true });
+    await writeFile(join(dir, name), data, { flag: 'wx', mode: 0o644 });
+  }
+  let stampedAt: Date | undefined;
+  let stampFailed = false;
+  if (options.stamp !== undefined) {
+    const got = await options.stamp(new TextEncoder().encode(next.line));
+    if (got === undefined) stampFailed = true;
+    else {
+      await mkdir(join(dir, SEAL_STAMPS), { recursive: true });
+      await writeFile(join(dir, SEAL_STAMPS, `${event.seq}.tsr`), got.response, { flag: 'wx', mode: 0o644 });
+      stampedAt = got.genTime;
+    }
+  }
+  const previousFiles = [...seals].reverse().find((s) => s.action === 'locked')?.files ?? {};
+  const out = [...lines];
+  const push = (body: Omit<SealLine, 'sha256' | 'prev' | 'seq'>): void => {
+    out.push(sealLine({ ...body, seq: out.length + 1, prev: sha(out[out.length - 1] as string) } as Omit<SealLine, 'sha256'>));
+  };
+  push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at: event.at, action: 'event', eventSha256: sha(next.line), change: 'added', captureId, manifestSha256: sha(manifest), members: event.members, root: event.root });
+  push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at: event.at, action: 'locked', members: event.members, root: event.root, files: { ...previousFiles, ...Object.fromEntries(Object.entries(newFiles).map(([name, data]) => [name, sha(data)])) } });
+  // Written to a new file and then renamed, so a crash never leaves half a seal.
+  const tmp = join(dir, `${SEAL_FILE}.${randomUUID()}.tmp`);
+  await writeFile(tmp, `${out.join('\n')}\n`, { flag: 'wx', mode: 0o644 });
+  await rename(tmp, join(dir, SEAL_FILE));
+  return { event, ...(stampedAt === undefined ? {} : { stampedAt }), ...(stampFailed ? { stampFailed: true as const } : {}) };
 }

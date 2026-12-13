@@ -12,6 +12,7 @@ Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (Cy
 | MPL-2.0 | 10 |
 | Apache-2.0 | 6 |
 | ISC | 4 |
+| LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT | 3 |
 | BSD-3-Clause | 2 |
 | (BSD-2-Clause AND MIT) | 1 |
 
@@ -19,6 +20,9 @@ Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (Cy
 
 | Component | Version | Licence | Used by | Website |
 |---|---|---|---|---|
+| libcpucycles | 20260901 | LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT | mceliece-tools | https://cpucycles.cr.yp.to/ |
+| libmceliece | 20260622 | LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT | mceliece-tools | https://lib.mceliece.org/ |
+| librandombytes | 20240318 | LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT | mceliece-tools | https://randombytes.cr.yp.to/ |
 | @ghostery/adblocker-content | 2.20.3 | MPL-2.0 | cli | https://github.com/ghostery/adblocker#readme |
 | @ghostery/adblocker-extended-selectors | 2.20.3 | MPL-2.0 | cli | https://github.com/ghostery/adblocker#readme |
 | @ghostery/adblocker | 2.20.3 | MPL-2.0 | cli | https://github.com/ghostery/adblocker#readme |

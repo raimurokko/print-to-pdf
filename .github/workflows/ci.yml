@@ -79,3 +79,33 @@ jobs:
       - run: |
           cat zip-*.sha256; echo
           test "$(cat zip-*.sha256 | sort -u | wc -l)" -eq 1
+
+  mceliece:
+    # Builds the Classic McEliece programs from the pinned sources and runs
+    # the encrypted-case tests that need them (pq+mce, mce only).
+    name: Classic McEliece / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Build tools (macOS needs an ELF reader and OpenSSL headers)
+        if: runner.os == 'macOS'
+        run: brew install llvm openssl@3
+      - run: npm ci
+      - name: Build the McEliece programs
+        shell: bash
+        run: scripts/build-mceliece.sh "$RUNNER_TEMP/mceliece-tools.tar.gz" && mkdir -p "$RUNNER_TEMP/mce" && tar -xzf "$RUNNER_TEMP/mceliece-tools.tar.gz" -C "$RUNNER_TEMP/mce"
+      - name: Encrypted-case tests with Classic McEliece
+        shell: bash
+        run: PRINT_TO_PDF_MCELIECE_DIR="$RUNNER_TEMP/mce/mceliece-tools/bin" node --test packages/cli/test/casecrypt.test.ts
+

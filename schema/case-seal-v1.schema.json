@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-seal-v1.schema.json",
   "title": "print-to-pdf public seal of an encrypted case (one line of seal.jsonl), version 1",
-  "description": "The public part of an encrypted case: readable without a key, holding only random identifiers, counts, Merkle roots, hashes and times. Each 'event' line names the SHA-256 of the exact case-log line, which the RFC 3161 time-stamp seal-stamps/<n>.tsr covers; so the stamps can be checked without decrypting. The 'locked' line lists the SHA-256 of every encrypted file. Lines are chained by prev and their own sha256.",
+  "description": "The public part of an encrypted case: readable without a key, holding only random identifiers, counts, Merkle roots, hashes and times. Each 'event' line names the SHA-256 of the exact case-log line, which the RFC 3161 time-stamp seal-stamps/<n>.tsr covers; so the stamps can be checked without decrypting. The 'locked' line lists the SHA-256 of every encrypted file. Lines are chained by prev and their own sha256. 'event' lines that add or remove a capture also carry its captureId and manifestSha256 (its Merkle leaf), so roots can be recomputed and captures appended without any key; whoever holds a capture can therefore see whether it is in the case.",
   "type": "object",
   "required": [
     "schema",
@@ -66,6 +66,20 @@
       ]
     },
     "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "change": {
+      "enum": [
+        "added",
+        "removed"
+      ]
+    },
+    "captureId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "manifestSha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     }

@@ -251,18 +251,33 @@ function body(seq: number, input: CaseInput, members: number, root: string, prev
  *   is ever appended.
  */
 export async function nextCaseLine(previousLine: string | undefined, members: readonly CaseMember[], input: CaseInput): Promise<{ readonly line: string; readonly members: CaseMember[] }> {
+  if (previousLine === undefined) return nextCaseLineAfter(undefined, members, input);
+  const last = JSON.parse(previousLine) as { seq?: unknown; caseId?: unknown };
+  if (typeof last.seq !== 'number' || last.caseId !== input.caseId) throw new TypeError('The previous line is not an event of this case');
+  return nextCaseLineAfter({ seq: last.seq, sha256: await sha256Hex(new TextEncoder().encode(previousLine)) }, members, input);
+}
+
+/**
+ * What: Builds the next line from the previous line's number and hash
+ *   instead of its text.
+ * Why: An encrypted case keeps its log locked; its public seal holds each
+ *   line's hash and the members' identifiers and manifest hashes, which is
+ *   all that is needed to append, so captures can be added without any key
+ *   that opens the case.
+ * Security/quality: Same rules and output as nextCaseLine.
+ */
+export async function nextCaseLineAfter(previous: { readonly seq: number; readonly sha256: string } | undefined, members: readonly CaseMember[], input: CaseInput): Promise<{ readonly line: string; readonly members: CaseMember[] }> {
   if (!CASE_ACTIONS.includes(input.action)) throw new TypeError('Unknown case action');
   if (!UUID.test(input.caseId)) throw new TypeError('The case identifier must be a UUID');
   let seq = 1;
   let prev: string | null = null;
-  if (previousLine === undefined) {
+  if (previous === undefined) {
     if (input.action !== 'opened') throw new TypeError('A case log starts with "opened"');
   } else {
-    const last = JSON.parse(previousLine) as { seq?: unknown; caseId?: unknown };
-    if (typeof last.seq !== 'number' || last.caseId !== input.caseId) throw new TypeError('The previous line is not an event of this case');
+    if (!Number.isInteger(previous.seq) || previous.seq < 1 || !HEX64.test(previous.sha256)) throw new TypeError('Bad previous line');
     if (input.action === 'opened') throw new TypeError('The case is already open');
-    seq = last.seq + 1;
-    prev = await sha256Hex(new TextEncoder().encode(previousLine));
+    seq = previous.seq + 1;
+    prev = previous.sha256;
   }
   const after = apply(members, input.action, input.member);
   const unsigned = body(seq, input, after.length, await caseRoot(after), prev);

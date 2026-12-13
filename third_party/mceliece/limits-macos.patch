@@ -1,0 +1,15 @@
+On macOS, fdopen() fails with EMFILE once RLIMIT_NOFILE is 0, so the
+command-line tools cannot open their key and session-key descriptors after
+limits() runs. This patch leaves RLIMIT_NOFILE out on macOS only; the other
+self-imposed limits (no new processes, no core dumps) stay in place.
+--- a/command/limits.inc
++++ b/command/limits.inc
+@@ -4,7 +4,7 @@
+   struct rlimit r;
+   r.rlim_cur = 0;
+   r.rlim_max = 0;
+-#ifdef RLIMIT_NOFILE
++#if defined(RLIMIT_NOFILE) && !defined(__APPLE__)
+   setrlimit(RLIMIT_NOFILE,&r);
+ #endif
+ #ifdef RLIMIT_NPROC

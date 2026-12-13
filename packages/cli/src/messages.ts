@@ -74,6 +74,12 @@ export interface CliMessages {
   readonly badWaczKey: string;
   readonly badProfile: string;
   readonly badCase: string;
+  readonly plainShareWritten: (file: string) => string;
+  readonly caseKeyFilesWritten: (file: string, publicFile: string, kind: string) => string;
+  readonly keyProblem: (reason: 'no-mceliece' | 'mceliece-failed' | 'bad-key' | 'no-way', detail: string) => string;
+  readonly highRiskNeedsCase: string;
+  readonly diskEncryption: (state: 'off' | 'unknown') => string;
+  readonly workLeft: (folder: string) => string;
   readonly caseEncrypted: (target: string, members: number, files: number, shares: string | undefined) => string;
   readonly caseOpenedPlain: (target: string, members: number) => string;
   readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
@@ -160,7 +166,8 @@ const de: CliMessages = {
     '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name>] [--note <Text>]',
     '                                         (Ereignis an die Verwahrkette anhängen)',
     '        print-to-pdf wacz-key <Datei>    (neuen Schlüssel zum Signieren von WACZ anlegen)',
-    '        print-to-pdf case init <Akte> [--title <Titel>]       (neue Akte anlegen)',
+    '        print-to-pdf case init <Akte> [--title <Titel>] [--recipient … | --passphrase … | --shares …]',
+    '                        (neue Akte anlegen; mit Schlüssel gleich verschlüsselt)',
     '        print-to-pdf case add <Akte> <Beleg-Ordner …>         (Belege als Kopie aufnehmen)',
     '        print-to-pdf case remove <Akte> <Beleg> --note <Grund> (Austragen vermerken)',
     '        print-to-pdf case note <Akte> --note <Text>          (Notiz ins Akten-Protokoll)',
@@ -360,6 +367,22 @@ const de: CliMessages = {
       ? `Der Zielordner wird von ${service} abgeglichen (${where}). Belege würden auf fremde Server kopiert. Diese Schutzstufe speichert dort nicht. Bitte einen anderen Ordner wählen, oder bewusst --allow-synced-folder angeben.`
       : `Hinweis: Der Zielordner wird von ${service} abgeglichen (${where}). Alle Belege werden damit auch auf dessen Server kopiert.`,
   spotlightAdvice: 'Hinweis: Spotlight nimmt die Belege in seinen Suchindex auf. Ein Zielordner, dessen Name auf „.noindex“ endet (z. B. Belege.noindex), wird nicht erfasst.',
+  plainShareWritten: (file) => `Teilschlüssel (Klartext, nur für Sie lesbar) in ${file}. Bitte außerhalb jedes Rechners weitergeben (Papier, Stick) und die Datei danach löschen.`,
+  caseKeyFilesWritten: (file, pub, kind) =>
+    [`Neuer Schlüssel (${kind}) gespeichert in ${file} (nur für Sie lesbar).`, 'Bitte an einem sicheren Ort aufbewahren (z. B. verschlüsselter Stick) – die Datei ist zu groß für manche Schlüsselbunde.', `Öffentlicher Empfänger zum Weitergeben (für --recipient): ${pub}`].join('\n'),
+  keyProblem: (reason, detail) =>
+    ({
+      'no-mceliece': `Das Programm von libmceliece wurde nicht gefunden (${detail}). Bitte libmceliece installieren und gegebenenfalls PRINT_TO_PDF_MCELIECE_DIR auf seinen bin-Ordner setzen (siehe Anleitung).`,
+      'mceliece-failed': `libmceliece meldet einen Fehler: ${detail}`,
+      'bad-key': `Dieser Schlüssel oder Empfänger wird nicht angenommen (nur Post-Quanten-age, Classic McEliece 6960119 oder beides): ${detail}`,
+      'no-way': `Für ${detail} gibt es keinen Weg zum Öffnen – bitte Empfänger, Passphrase oder Teilschlüssel angeben.`,
+    })[reason],
+  highRiskNeedsCase: 'Schutzstufe Hochrisiko: Belege werden nur direkt in eine verschlüsselte Akte gespeichert. Bitte eine anlegen (case init <Akte> --recipient …) und mit --case <Akte> speichern.',
+  diskEncryption: (state) =>
+    state === 'off'
+      ? 'Schutzstufe Hochrisiko: Die Festplatte ist nicht verschlüsselt (FileVault aus). Belege liegen beim Erfassen kurz im Klartext, und auf SSDs lässt sich das nicht sicher löschen. Bitte erst FileVault einschalten.'
+      : 'Hinweis: Ob die Festplatte verschlüsselt ist, lässt sich auf diesem System nicht prüfen. Bitte selbst sicherstellen (BitLocker, LUKS), denn Belege liegen beim Erfassen kurz im Klartext.',
+  workLeft: (folder) => `Im Arbeitsordner der Akte liegen noch Belege, die nicht verschlüsselt werden konnten: ${folder}. Bitte prüfen und danach löschen.`,
   caseEncrypted: (target, members, files, shares) =>
     `Verschlüsselte Akte in ${target}: ${members} Beleg(e), ${files} verschlüsselte Datei(en)${shares === undefined ? '' : `, Teilschlüssel ${shares}`}. Die Akte im Klartext bleibt unverändert; löschen Sie sie selbst, wenn sie nicht mehr gebraucht wird.`,
   caseOpenedPlain: (target, members) => `Akte geöffnet nach ${target}: ${members} Beleg(e), vollständig und unverändert. Dieser Ordner ist Klartext – bitte nur in einem geschützten Bereich nutzen.`,
@@ -480,7 +503,8 @@ const en: CliMessages = {
     '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name>] [--note <text>]',
     '                                         (add an event to the chain of custody)',
     '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
-    '       print-to-pdf case init <case> [--title <title>]         (open a new case file)',
+    '       print-to-pdf case init <case> [--title <title>] [--recipient … | --passphrase … | --shares …]',
+    '                        (open a new case file; with a key, encrypted from the start)',
     '       print-to-pdf case add <case> <capture folder …>         (take captures in as a copy)',
     '       print-to-pdf case remove <case> <capture> --note <why>  (record a removal)',
     '       print-to-pdf case note <case> --note <text>             (note in the case log)',
@@ -679,6 +703,22 @@ const en: CliMessages = {
       ? `The output folder is kept in step by ${service} (${where}). Captures would be copied to outside servers. This protection level does not save there. Please choose another folder, or knowingly add --allow-synced-folder.`
       : `Note: the output folder is kept in step by ${service} (${where}). Every capture is copied to its servers too.`,
   spotlightAdvice: 'Note: Spotlight adds the captures to its search index. An output folder whose name ends in ".noindex" (for example Evidence.noindex) is left out.',
+  plainShareWritten: (file) => `Key share (plain, only you can read it) in ${file}. Please pass it on outside any computer (paper, stick), then delete the file.`,
+  caseKeyFilesWritten: (file, pub, kind) =>
+    [`New key (${kind}) saved in ${file} (only you can read it).`, 'Please keep it in a safe place (for example an encrypted stick) – the file is too large for some keychains.', `Public recipient to pass on (for --recipient): ${pub}`].join('\n'),
+  keyProblem: (reason, detail) =>
+    ({
+      'no-mceliece': `The libmceliece program was not found (${detail}). Please install libmceliece and, if needed, set PRINT_TO_PDF_MCELIECE_DIR to its bin folder (see the guide).`,
+      'mceliece-failed': `libmceliece reports an error: ${detail}`,
+      'bad-key': `This key or recipient is not accepted (only post-quantum age, Classic McEliece 6960119 or both): ${detail}`,
+      'no-way': `There is no way to open ${detail} – please give recipients, a passphrase or key shares.`,
+    })[reason],
+  highRiskNeedsCase: 'Protection level high-risk: captures are saved only straight into an encrypted case file. Please create one (case init <case> --recipient …) and save with --case <case>.',
+  diskEncryption: (state) =>
+    state === 'off'
+      ? 'Protection level high-risk: the disk is not encrypted (FileVault off). Captures are briefly plain text while they are made, and that cannot be wiped safely on SSDs. Please switch on FileVault first.'
+      : 'Note: whether the disk is encrypted cannot be checked on this system. Please make sure yourself (BitLocker, LUKS), as captures are briefly plain text while they are made.',
+  workLeft: (folder) => `The case's working folder still holds captures that could not be encrypted: ${folder}. Please check and then delete them.`,
   caseEncrypted: (target, members, files, shares) =>
     `Encrypted case in ${target}: ${members} capture(s), ${files} encrypted file(s)${shares === undefined ? '' : `, key shares ${shares}`}. The plain case is left unchanged; delete it yourself when it is no longer needed.`,
   caseOpenedPlain: (target, members) => `Case opened into ${target}: ${members} capture(s), complete and unchanged. This folder is plain text – please use it only in a protected place.`,

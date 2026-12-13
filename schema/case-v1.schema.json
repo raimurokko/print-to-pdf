@@ -47,7 +47,7 @@
     },
     "encrypted": {
       "type": "object",
-      "description": "Present in an encrypted case: format, recipients (kind and SHA-256 of each, never the key), whether a passphrase opens it, and the key-share setting. The title is then kept only inside the encrypted info.age.",
+      "description": "Present in an encrypted case. Format 1 (version 0.18): files encrypted to age recipients. Format 2 ('print-to-pdf/case-v2'): data encrypted only symmetrically, with per-file key envelopes for a symmetric case key and public recipients (pq, mce, pq+mce); public recipient files lie in recipients/<id>.pub. Never holds a secret key. The title is kept only inside the encrypted info.age.",
       "required": [
         "format",
         "recipients",
@@ -56,27 +56,38 @@
       "additionalProperties": false,
       "properties": {
         "format": {
-          "const": "age-encryption.org/v1"
+          "enum": [
+            "age-encryption.org/v1",
+            "print-to-pdf/case-v2"
+          ]
         },
         "recipients": {
           "type": "array",
           "items": {
             "type": "object",
             "required": [
-              "kind",
-              "sha256"
+              "kind"
             ],
             "additionalProperties": false,
             "properties": {
               "kind": {
                 "enum": [
                   "pq",
-                  "tagpq"
+                  "tagpq",
+                  "mce",
+                  "pq+mce"
                 ]
               },
               "sha256": {
                 "type": "string",
                 "pattern": "^[0-9a-f]{64}$"
+              },
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "recipient": {
+                "type": "string"
               }
             }
           }

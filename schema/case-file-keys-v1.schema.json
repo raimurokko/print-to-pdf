@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-file-keys-v1.schema.json",
+  "title": "print-to-pdf key envelopes of one encrypted file (keys/<name>.json), version 1",
+  "description": "Format 2 encrypted cases: each file is encrypted with age using only a passphrase, which is a random 256-bit file key ('ptp-fk1-…'). This envelope makes the file key reachable: caseKey = the file key encrypted with age (passphrase = the case key 'ptp-ck1-…'); for each public recipient: kind 'pq' (age post-quantum, Base64 age file holding the file key), 'mce' (Classic McEliece 6960119: ct = ciphertext, box = 12-byte nonce || ChaCha20-Poly1305 of the file key under the session key), or 'pq+mce' (the file key XOR-split into two halves, one in pq and one in mce; both are needed).",
+  "type": "object",
+  "required": [
+    "schema",
+    "schemaVersion",
+    "file",
+    "recipients"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "print-to-pdf/case-file-keys"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "file": {
+      "type": "string"
+    },
+    "caseKey": {
+      "type": "string"
+    },
+    "recipients": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "kind": {
+            "enum": [
+              "pq",
+              "mce",
+              "pq+mce"
+            ]
+          },
+          "pq": {
+            "type": "string"
+          },
+          "mce": {
+            "type": "object",
+            "required": [
+              "ct",
+              "box"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "ct": {
+                "type": "string"
+              },
+              "box": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

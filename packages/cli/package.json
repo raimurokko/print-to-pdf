@@ -15,6 +15,7 @@
   "dependencies": {
     "@ghostery/adblocker": "2.20.3",
     "@mozilla/readability": "0.6.0",
+    "@noble/ciphers": "2.5.0",
     "@print-to-pdf/core": "^0.18.0",
     "age-encryption": "0.3.1",
     "puppeteer-core": "26.1.0",
