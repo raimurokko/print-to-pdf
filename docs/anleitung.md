@@ -190,7 +190,9 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--no-time-sync` | keine Zeitquelle fragen, nur die Uhr des Rechners nutzen | `--no-time-sync` |
 | `--no-timestamp` | keinen Zeitstempel für `manifest.json` holen | `--no-timestamp` |
 | `--tsa <Adresse>` | eigene Zeitstempelstelle statt DigiCert und Sectigo | `--tsa https://tsa.example.eu/tsp` |
-| `--tsa-qualified` | die eigene Stelle ist **qualifiziert** nach eIDAS (wird so vermerkt) | `--tsa-qualified` |
+| `--tsa-qualified` | Sie geben an, die eigene Stelle sei **qualifiziert** nach eIDAS (wird als Ihre Angabe vermerkt) | `--tsa-qualified` |
+| `--tsa-auth`, `--tsa-secret`, `--tsa-user`, `--tsa-cert` | Anmeldung bei der eigenen Stelle, siehe [Qualifizierter Zeitstempel](#qualifizierter-zeitstempel-eidas) | `--tsa-auth basic --tsa-secret "keychain:Meine TSA"` |
+| `--no-trusted-list` | die eigene Stelle nicht mit der EU-Vertrauensliste prüfen | `--no-trusted-list` |
 | `--no-mhtml` | keine MHTML-Datei | `--no-mhtml` |
 | `--no-screenshot` | kein Bildschirmfoto der ganzen Seite | `--no-screenshot` |
 | `--no-wacz` | kein Web-Archiv (WACZ) | `--no-wacz` |
@@ -225,7 +227,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.6.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.7.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -291,12 +293,13 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 | `…_pdfa3u.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei und der Textfassung als Anhang |
 | `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
 | `manifest.tsr` | **Zeitstempel** einer unabhängigen Stelle über `manifest.json` (Erweiterung: wenn eingeschaltet, siehe 2.6) |
+| `manifest.tsr.json` | nur bei eigener Stelle (`--tsa`): ob der Zeitstempel **qualifiziert** ist und wer das bestätigt, siehe [Qualifizierter Zeitstempel](#qualifizierter-zeitstempel-eidas) |
 
 Dateinamen haben **nur einen Punkt** (vor der Endung); Punkte aus dem Seitentitel werden zu Bindestrichen. Belege älterer Versionen (`….pdf`, `….pdfa3.pdf`, `manifest.json.tsr`) erkennt `validate` weiterhin.
 
 Speichern Sie dieselbe Seite in derselben Sekunde zweimal, bekommt der zweite Ordner „ (1)“ vor `__ptp`. **Es wird nie etwas überschrieben.**
 
-Die Kommandozeile führt außerdem im Zielordner die Datei **`index.jsonl`**: eine Zeile je Beleg mit Ordnername, Abrufzeit, Adresse, Titel, TLP-Kennzeichen und – falls vorhanden – der Zeit des Zeitstempels (`timestampedAt`). Programme und KI-Werkzeuge können so alle Belege auf einmal lesen. Haben Sie Ordner verschoben, gelöscht oder mit der Erweiterung gespeichert, bauen Sie die Liste neu auf:
+Die Kommandozeile führt außerdem im Zielordner die Datei **`index.jsonl`**: eine Zeile je Beleg mit Ordnername, Abrufzeit, Adresse, Titel, TLP-Kennzeichen und – falls vorhanden – der Zeit des Zeitstempels (`timestampedAt`) und bei eigener Stelle der Stufe aus `manifest.tsr.json` (`timestampQualified`). Programme und KI-Werkzeuge können so alle Belege auf einmal lesen. Haben Sie Ordner verschoben, gelöscht oder mit der Erweiterung gespeichert, bauen Sie die Liste neu auf:
 
 ```bash
 node packages/cli/src/main.ts index ~/Downloads
@@ -343,7 +346,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.6.1", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.7.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -414,7 +417,7 @@ Klappt NTS nicht (zum Beispiel weil eine Firewall den Port 4460 sperrt), wird di
 **Zeitstempel:** Nach dem Speichern schickt die Kommandozeile **nur die Prüfsumme** von `manifest.json` an eine Zeitstempelstelle (RFC 3161). Die Stelle bestätigt mit ihrer Signatur: „Diese Prüfsumme gab es zu diesem Zeitpunkt.“ Die Antwort liegt als `manifest.tsr` im Beleg-Ordner. Weil `manifest.json` die Prüfsummen aller anderen Dateien enthält, gilt die Bestätigung für den ganzen Ordner. Der Inhalt der Seite verlässt Ihren Rechner dabei nicht.
 
 - Standard sind die kostenlosen Stellen von **DigiCert** und, falls DigiCert nicht antwortet, **Sectigo**. DigiCert antwortet nur über unverschlüsseltes HTTP. Das ist hier unbedenklich: Übertragen wird nur die Prüfsumme, und die Antwort ist signiert.
-- Diese Zeitstempel sind **nicht qualifiziert** im Sinne der eIDAS-Verordnung. Für einen qualifizierten Zeitstempel geben Sie die Adresse eines qualifizierten Anbieters mit `--tsa` an und setzen `--tsa-qualified`.
+- Diese Zeitstempel sind **nicht qualifiziert** im Sinne der eIDAS-Verordnung. Für einen qualifizierten Zeitstempel siehe den nächsten Abschnitt.
 - Die Kommandozeile prüft jede Antwort sofort: passende Prüfsumme, gültige Signatur, Zertifikat für Zeitstempel und Kette bis zu einem Wurzelzertifikat, dem Ihr Rechner vertraut.
 
 **Später selbst prüfen** (zum Beispiel durch Dritte), im Beleg-Ordner mit OpenSSL:
@@ -425,7 +428,61 @@ openssl ts -verify -data manifest.json -in manifest.tsr -CAfile /etc/ssl/cert.pe
 
 Die Ausgabe `Verification: OK` bestätigt Zeitstempel und Datei. Auf Linux heißt die Datei mit den Wurzelzertifikaten meist `/etc/ssl/certs/ca-certificates.crt`. Die Zeit des Stempels zeigt `openssl ts -reply -in manifest.tsr -text`. Hinweis: Zeitstempel von Sectigo meldet OpenSSL derzeit wegen einer Eigenheit der Zertifikatsliste als fehlgeschlagen, obwohl sie gültig sind. Darum ist DigiCert die erste Wahl.
 
-Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); einen Zeitstempel holt sie, wenn er eingeschaltet ist (Abschnitt 2.6).
+Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); einen Zeitstempel holt sie, wenn er eingeschaltet ist (Abschnitt 2.6). Eine Anmeldung bei einer eigenen Stelle gibt es dort bewusst nicht: Zugangsdaten gehören nicht in den Browser.
+
+### Qualifizierter Zeitstempel (eIDAS)
+
+Nur ein **qualifizierter** elektronischer Zeitstempel hat in der EU die gesetzliche Vermutung, dass Datum, Uhrzeit und Unversehrtheit der Daten stimmen (eIDAS-Verordnung, Art. 41 Abs. 2). Ihn stellen nur **qualifizierte Vertrauensdiensteanbieter** aus. Welche das sind, steht in den **EU-Vertrauenslisten**; durchsuchbar im eIDAS-Dashboard der EU-Kommission unter <https://eidas.ec.europa.eu/efda/> (Diensttyp „Qualified electronic time stamp“).
+
+**1. Anbieter wählen.** Die meisten Anbieter verlangen ein Konto; Kosten fallen meist je Stempel oder als Paket an. Einige antworten auch ohne Konto, zum Beispiel `http://timestamp.sectigo.com/qualified` (mit diesem Werkzeug getestet). Lesen Sie die Nutzungsbedingungen des Anbieters: Kostenlose Zugänge sind oft begrenzt.
+
+**2. Zugangsdaten sicher ablegen** – nie in eine Datei und nie direkt in den Befehl:
+
+- macOS (Schlüsselbund; das Passwort wird abgefragt, es steht danach nicht in der Shell-Historie):
+  ```bash
+  security add-generic-password -s "Meine TSA" -a mein-benutzername -w
+  ```
+- Linux (Secret Service, z. B. GNOME Schlüsselbund):
+  ```bash
+  secret-tool store --label="Meine TSA" service "Meine TSA"
+  ```
+- Sonst eine Umgebungsvariable, z. B. aus einem Passwort-Manager gesetzt: `env:TSA_PASSWORT`.
+
+**3. Speichern mit Anmeldung:**
+
+```bash
+print-to-pdf links.txt --tsa https://tsa.beispiel.eu/tsp --tsa-auth basic --tsa-secret "keychain:Meine TSA"
+```
+
+| Option | Bedeutung |
+|---|---|
+| `--tsa-auth basic\|bearer\|p12` | Art der Anmeldung: Benutzername und Passwort, Token oder Zertifikatsdatei. Nur mit `https://` |
+| `--tsa-secret <Ort>` | wo Passwort, Token oder P12-Passwort liegt: `keychain:<Name>`, `secret-service:<Name>` oder `env:<VARIABLE>` |
+| `--tsa-user <Name>` | Benutzername für `basic` (beim Schlüsselbund nicht nötig: er steht im Eintrag) |
+| `--tsa-cert <Datei>` | Zertifikatsdatei (`.p12`) für `p12` |
+| `--no-trusted-list` | die eigene Stelle **nicht** mit der EU-Vertrauensliste prüfen |
+
+Die Zugangsdaten werden einmal je Lauf gelesen und nur an Ihre Stelle geschickt, nie an DigiCert oder Sectigo. Sie stehen in keiner Datei, keiner Meldung und keiner JSON-Ausgabe.
+
+**4. Was geprüft wird.** Bei einer eigenen Stelle lädt die Kommandozeile die **EU-Liste der Vertrauenslisten** (von `ec.europa.eu`) und die Liste des Landes der Stelle. Sie prüft die Signaturen beider Listen. Die Liste der Kommission muss mit einem Schlüssel signiert sein, der im Amtsblatt der EU veröffentlicht wurde. Dann sucht sie den Dienst, der den Stempel ausgestellt hat, und dessen Status **zum Zeitpunkt des Stempels**. Die Listen werden einen Tag lang zwischengespeichert. Das Ergebnis steht in **`manifest.tsr.json`**:
+
+| `qualified` | Bedeutung |
+|---|---|
+| `verified-by-trusted-list` | Die EU-Vertrauensliste bestätigt: qualifizierter Zeitstempeldienst, Status „granted“ zum Zeitpunkt des Stempels. **Das ist der Nachweis, der zählt.** |
+| `stated-by-authority` | Nur die Stelle selbst sagt im Stempel, er sei qualifiziert; die Liste hat es nicht bestätigt (siehe `trustedList.problem`) |
+| `stated-by-user` | Nur Sie haben es mit `--tsa-qualified` angegeben |
+| `no` | nicht qualifiziert |
+
+Dazu kommen: Land, Nummer und Datum der Liste, Anbieter, Dienst, Status und das Zertifikat aus der Liste (`timestamp.anchorCertificate`). `print-to-pdf validate` prüft das alles später **neu**, auch Jahre danach, immer für den Zeitpunkt des Stempels.
+
+**Selbst prüfen** (auch Dritte): Viele qualifizierte Stellen nutzen Wurzelzertifikate, die Ihr System nicht kennt. Nehmen Sie dann das Zertifikat aus der Liste:
+
+```bash
+jq -r .timestamp.anchorCertificate manifest.tsr.json > anker.pem
+openssl ts -verify -data manifest.json -in manifest.tsr -CAfile anker.pem -partial_chain
+```
+
+Ob dieses Zertifikat wirklich in der Vertrauensliste steht, zeigt das oben genannte eIDAS-Dashboard.
 
 ---
 
@@ -438,7 +495,7 @@ Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); eine
 - **Dass andere dasselbe gesehen haben.** Seiten unterscheiden sich je nach Land, Anmeldung, Cookie-Zustimmung, Werbung und Zeitpunkt. Die Kommandozeile lädt ohne Anmeldung; die Erweiterung zeigt Ihre eigene Ansicht.
 - **Dass der Inhalt stimmt.** Alles, was von der Seite stammt (Text, Datumsangaben, Autoren, Kennungen), ist die Aussage des Herausgebers, nicht geprüft. Die Bewertung nach Admiralty Code steht deshalb zunächst auf F6 („nicht bewertet“).
 - **„Revisionssicher“ im Sinne von Vorschriften wie den GoBD.** Das ist eine Eigenschaft des **gesamten Archivs**: unveränderbare Ablage (zum Beispiel WORM-Speicher), Zugriffsschutz, Aufbewahrungsfristen, Protokollierung und eine Verfahrensdokumentation. print-to-pdf liefert dafür gute Bausteine – Archivformat PDF/A, Prüfsummen, Zeitstempel einer unabhängigen Stelle –, ersetzt aber kein solches Archiv. Legen Sie die Beleg-Ordner dort ab, wenn Sie diese Anforderung erfüllen müssen.
-- **Rechtlich besonders starke Zeitangaben.** Die voreingestellten Zeitstempel (DigiCert, Sectigo) sind **nicht qualifiziert** nach eIDAS. Brauchen Sie einen qualifizierten Zeitstempel, geben Sie mit `--tsa` und `--tsa-qualified` einen qualifizierten Anbieter an.
+- **Rechtlich besonders starke Zeitangaben** mit den Voreinstellungen. Die voreingestellten Zeitstempel (DigiCert, Sectigo) sind **nicht qualifiziert** nach eIDAS. Mit einem qualifizierten Anbieter (`--tsa`) prüft die Kommandozeile die Qualifikation gegen die EU-Vertrauensliste, siehe [Qualifizierter Zeitstempel](#qualifizierter-zeitstempel-eidas).
 
 **Maßgeblich** ist das PDF/A-2 mit Prüfsummen und Zeitstempel. Textfassung, Seitendaten und Kennungen sind Arbeitshilfen.
 
@@ -455,6 +512,9 @@ Die **Erweiterung** nutzt die Uhr des Rechners (`clock.method` = `system`); eine
 | Kommandozeile: „Chrome konnte nicht gestartet werden“ | Ist Google Chrome installiert? Sonst den Pfad mit `--chrome` angeben. |
 | Kommandozeile: „Zeit: keine Zeitquelle erreicht“ | Eine Firewall sperrt wahrscheinlich TCP-Port 4460 und UDP-Port 123. Der Beleg wird trotzdem gespeichert, mit der Uhr des Rechners. Mit `--time-server` einen anderen Server versuchen oder die Ports freigeben lassen. |
 | Kommandozeile: „kein Zeitstempel erhalten“ | Die Zeitstempelstelle war nicht erreichbar. Der Beleg ist trotzdem vollständig; nur `manifest.tsr` fehlt. |
+| Kommandozeile: „Keine Anmeldedaten gefunden unter …“ | Den Eintrag im Schlüsselbund bzw. die Variable anlegen; der Name hinter `keychain:` muss genau passen. Es wurde nichts gespeichert. |
+| „Qualifiziert: nur laut Zeitstempelstelle“ | Die EU-Vertrauensliste war nicht erreichbar oder nennt die Stelle nicht. Den Grund zeigt `trustedList.problem` in `manifest.tsr.json`. Später mit `print-to-pdf validate` erneut prüfen. |
+| `validate`: „leads neither to a trusted root nor to the EU trusted list“ oder „the EU trusted lists were not asked“ | Die Stelle nutzt eine Wurzel, die Ihr System nicht kennt. Ohne `--no-trusted-list` und mit Netz erneut prüfen. |
 | Kommandozeile: „Zeitlimit … überschritten“ | Langsame Seite: `--timeout 120` versuchen. |
 | Im PDF fehlt ein Bild, das zum Artikel gehört | Selten blockiert der Werbefilter zu viel. Dieselbe Seite mit `--no-adblock` speichern. |
 | Kommandozeile: „ACHTUNG: Die Seite zeigt eine Bot-Abwehr“ | Die Seite hat die unsichtbare Chrome-Instanz für einen Bot gehalten. Seite im eigenen Chrome öffnen, die Prüfung selbst erledigen und mit der Erweiterung speichern. |

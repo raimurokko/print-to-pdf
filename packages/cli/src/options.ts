@@ -10,6 +10,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { localeFromTag, parseRating, parseTlp, type Locale, type Rating, type TlpLabel } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
+import { parseSecretRef, type AuthKind, type AuthSpec } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
 
 /** Parsed options of one run. */
@@ -34,6 +35,8 @@ export interface CliOptions {
   readonly timestamp: boolean;
   /** Authority chosen by the user instead of the built-in ones. */
   readonly tsa?: Authority;
+  /** Check qualified time-stamps against the EU trusted lists (default true). */
+  readonly trustedList: boolean;
   /** Save article text (Markdown), page facts and identifiers (default true). */
   readonly article: boolean;
   /** Save the page as MHTML (default true). */
@@ -60,7 +63,7 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'bundle';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle';
 export class OptionError extends Error {
   readonly option: OptionName;
   constructor(option: OptionName) {
@@ -104,6 +107,45 @@ export function parseAuthority(value: string, qualified: boolean): Authority | u
   return { name: url.host, url: url.href, qualified };
 }
 
+/** Ways to log in to a time-stamp authority. */
+const AUTH_KINDS: readonly AuthKind[] = ['basic', 'bearer', 'p12'];
+
+/**
+ * What: Checks the log-in options for the user's own time-stamp authority.
+ * Why: The parts only make sense together: "basic" needs a secret (and a
+ *   user name, unless the keychain entry has one), "bearer" a token,
+ *   "p12" a certificate file and its passphrase.
+ * Security/quality: Log-in is only allowed over https, so a password or
+ *   token never crosses the network in clear text. Only references to the
+ *   secret are accepted; parts without "--tsa-auth" are an error rather
+ *   than being ignored.
+ */
+export function parseAuthSpec(
+  tsa: Authority | undefined,
+  values: { readonly kind?: string; readonly user?: string; readonly secret?: string; readonly cert?: string },
+  cwd: string,
+): AuthSpec | undefined {
+  if (values.kind === undefined) {
+    if (values.user !== undefined || values.secret !== undefined || values.cert !== undefined) throw new OptionError('tsa-auth');
+    return undefined;
+  }
+  const kind = values.kind.toLowerCase() as AuthKind;
+  if (tsa === undefined || !tsa.url.startsWith('https:') || !AUTH_KINDS.includes(kind)) throw new OptionError('tsa-auth');
+  const secret = values.secret === undefined ? undefined : parseSecretRef(values.secret);
+  if (secret === undefined) throw new OptionError('tsa-auth');
+  if (kind === 'p12') {
+    if (values.cert === undefined || values.cert.trim() === '' || values.user !== undefined) throw new OptionError('tsa-auth');
+    return { kind, secret, certPath: resolveOutDir(values.cert.trim(), cwd) };
+  }
+  if (values.cert !== undefined) throw new OptionError('tsa-auth');
+  if (kind === 'bearer') {
+    if (values.user !== undefined) throw new OptionError('tsa-auth');
+    return { kind, secret };
+  }
+  if (values.user === undefined && secret.source !== 'keychain') throw new OptionError('tsa-auth');
+  return values.user === undefined ? { kind, secret } : { kind, secret, user: values.user };
+}
+
 /**
  * What: Parses argv (without node and script path) and the environment.
  * Why: The language comes from --lang, else from LC_ALL, LC_MESSAGES or LANG,
@@ -137,6 +179,11 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       bundle: { type: 'string' },
       tsa: { type: 'string' },
       'tsa-qualified': { type: 'boolean', default: false },
+      'tsa-auth': { type: 'string' },
+      'tsa-user': { type: 'string' },
+      'tsa-secret': { type: 'string' },
+      'tsa-cert': { type: 'string' },
+      'no-trusted-list': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -154,8 +201,19 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   if (!PDFA_CHECKS.includes(pdfaCheck)) throw new OptionError('pdfa-check');
   const timeSource = parseTimeSource(values['time-server'] ?? DEFAULT_TIME_SOURCE);
   if (timeSource === undefined) throw new OptionError('time-server');
-  const tsa = values.tsa === undefined ? undefined : parseAuthority(values.tsa, values['tsa-qualified'] === true);
-  if (values.tsa !== undefined && tsa === undefined) throw new OptionError('tsa');
+  const plainTsa = values.tsa === undefined ? undefined : parseAuthority(values.tsa, values['tsa-qualified'] === true);
+  if (values.tsa !== undefined && plainTsa === undefined) throw new OptionError('tsa');
+  const auth = parseAuthSpec(
+    plainTsa,
+    {
+      ...(values['tsa-auth'] === undefined ? {} : { kind: values['tsa-auth'] }),
+      ...(values['tsa-user'] === undefined ? {} : { user: values['tsa-user'] }),
+      ...(values['tsa-secret'] === undefined ? {} : { secret: values['tsa-secret'] }),
+      ...(values['tsa-cert'] === undefined ? {} : { cert: values['tsa-cert'] }),
+    },
+    cwd,
+  );
+  const tsa = plainTsa === undefined || auth === undefined ? plainTsa : { ...plainTsa, auth };
   const bundle = (values.bundle ?? 'folder').toLowerCase() as 'folder' | 'zip';
   if (bundle !== 'folder' && bundle !== 'zip') throw new OptionError('bundle');
   const command = positionals[0] === 'index' ? 'index' : positionals[0] === 'validate' ? 'validate' : 'save';
@@ -169,6 +227,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     pdfaCheck,
     ...(values['no-time-sync'] === true ? {} : { timeSource }),
     timestamp: values['no-timestamp'] !== true,
+    trustedList: values['no-trusted-list'] !== true,
     article: values['no-article'] !== true,
     mhtml: values['no-mhtml'] !== true,
     screenshot: values['no-screenshot'] !== true,

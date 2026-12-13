@@ -188,7 +188,9 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--no-time-sync` | do not ask a time source, use the computer clock only | `--no-time-sync` |
 | `--no-timestamp` | do not get a time-stamp for `manifest.json` | `--no-timestamp` |
 | `--tsa <address>` | your own time-stamp authority instead of DigiCert and Sectigo | `--tsa https://tsa.example.eu/tsp` |
-| `--tsa-qualified` | your own authority is **qualified** under eIDAS (recorded as such) | `--tsa-qualified` |
+| `--tsa-qualified` | you state that your own authority is **qualified** under eIDAS (recorded as your statement) | `--tsa-qualified` |
+| `--tsa-auth`, `--tsa-secret`, `--tsa-user`, `--tsa-cert` | log-in to your own authority, see [Qualified time-stamp](#qualified-time-stamp-eidas) | `--tsa-auth basic --tsa-secret "keychain:My TSA"` |
+| `--no-trusted-list` | do not check your own authority against the EU trusted list | `--no-trusted-list` |
 | `--no-mhtml` | no MHTML file | `--no-mhtml` |
 | `--no-screenshot` | no screenshot of the whole page | `--no-screenshot` |
 | `--no-wacz` | no web archive (WACZ) | `--no-wacz` |
@@ -223,7 +225,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.6.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.7.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -289,12 +291,13 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 | `…_pdfa3u.pdf` | the same print view as **PDF/A-3**, with the JSON file and the text version attached |
 | `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
 | `manifest.tsr` | **Time-stamp** from an independent authority over `manifest.json` (extension: if switched on, see 2.6) |
+| `manifest.tsr.json` | only with your own authority (`--tsa`): whether the time-stamp is **qualified** and who confirms it, see [Qualified time-stamp](#qualified-time-stamp-eidas) |
 
 File names have **only one dot** (before the ending); dots from the page title become hyphens. `validate` still recognises captures of older versions (`….pdf`, `….pdfa3.pdf`, `manifest.json.tsr`).
 
 If you save the same page twice within one second, the second folder gets " (1)" before `__ptp`. **Nothing is ever overwritten.**
 
-The command line also keeps the file **`index.jsonl`** in the output folder: one line per capture with folder name, time, address, title, TLP label and – if there is one – the time of the time-stamp (`timestampedAt`). Programs and AI tools can read all captures at once. If you moved or deleted folders, or saved with the extension, rebuild the list:
+The command line also keeps the file **`index.jsonl`** in the output folder: one line per capture with folder name, time, address, title, TLP label and – if there is one – the time of the time-stamp (`timestampedAt`) and, with your own authority, the level from `manifest.tsr.json` (`timestampQualified`). Programs and AI tools can read all captures at once. If you moved or deleted folders, or saved with the extension, rebuild the list:
 
 ```bash
 node packages/cli/src/main.ts index ~/Downloads
@@ -341,7 +344,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.6.1", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.7.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -412,7 +415,7 @@ If NTS does not work (for example because a firewall blocks port 4460), the time
 **Time-stamp:** After saving, the command line sends **only the checksum** of `manifest.json` to a time-stamp authority (RFC 3161). The authority confirms with its signature: "This checksum existed at this time." The answer is saved as `manifest.tsr` in the capture folder. Because `manifest.json` holds the checksums of all other files, the confirmation covers the whole folder. The content of the page never leaves your computer.
 
 - The defaults are the free authorities of **DigiCert** and, if DigiCert does not answer, **Sectigo**. DigiCert only answers over unencrypted HTTP. That is fine here: only the checksum is sent, and the answer is signed.
-- These time-stamps are **not qualified** under the EU eIDAS regulation. For a qualified time-stamp, give the address of a qualified provider with `--tsa` and add `--tsa-qualified`.
+- These time-stamps are **not qualified** under the EU eIDAS regulation. For a qualified time-stamp, see the next section.
 - The command line checks every answer right away: matching checksum, valid signature, a certificate meant for time-stamps, and a chain up to a root certificate your computer trusts.
 
 **Check it yourself later** (for example as a third party), in the capture folder with OpenSSL:
@@ -423,7 +426,61 @@ openssl ts -verify -data manifest.json -in manifest.tsr -CAfile /etc/ssl/cert.pe
 
 The output `Verification: OK` confirms the time-stamp and the file. On Linux the file with root certificates is usually `/etc/ssl/certs/ca-certificates.crt`. `openssl ts -reply -in manifest.tsr -text` shows the time of the stamp. Note: OpenSSL currently reports Sectigo time-stamps as failed because of a quirk in their certificate list, even though they are valid. That is why DigiCert is the first choice.
 
-The **extension** uses the computer clock (`clock.method` = `system`); it gets a time-stamp if switched on (section 2.6).
+The **extension** uses the computer clock (`clock.method` = `system`); it gets a time-stamp if switched on (section 2.6). It has no log-in to your own authority on purpose: log-in data does not belong in the browser.
+
+### Qualified time-stamp (eIDAS)
+
+Only a **qualified** electronic time-stamp has, in the EU, the legal presumption that date, time and integrity of the data are correct (eIDAS regulation, Art. 41(2)). Only **qualified trust service providers** issue them. They are listed in the **EU trusted lists**; searchable in the European Commission's eIDAS dashboard at <https://eidas.ec.europa.eu/efda/> (service type "Qualified electronic time stamp").
+
+**1. Choose a provider.** Most providers want an account; costs are usually per stamp or as a package. Some also answer without an account, for example `http://timestamp.sectigo.com/qualified` (tested with this tool). Read the provider's terms of use: free access is often limited.
+
+**2. Store the log-in data safely** – never in a file and never in the command itself:
+
+- macOS (keychain; the password is asked for, so it does not end up in the shell history):
+  ```bash
+  security add-generic-password -s "My TSA" -a my-user-name -w
+  ```
+- Linux (Secret Service, e.g. GNOME Keyring):
+  ```bash
+  secret-tool store --label="My TSA" service "My TSA"
+  ```
+- Otherwise an environment variable, for example set from a password manager: `env:TSA_PASSWORD`.
+
+**3. Save with log-in:**
+
+```bash
+print-to-pdf links.txt --tsa https://tsa.example.eu/tsp --tsa-auth basic --tsa-secret "keychain:My TSA"
+```
+
+| Option | Meaning |
+|---|---|
+| `--tsa-auth basic\|bearer\|p12` | kind of log-in: user name and password, token, or certificate file. Only with `https://` |
+| `--tsa-secret <place>` | where the password, token or P12 password is kept: `keychain:<name>`, `secret-service:<name>` or `env:<VARIABLE>` |
+| `--tsa-user <name>` | user name for `basic` (not needed with the keychain: it is in the entry) |
+| `--tsa-cert <file>` | certificate file (`.p12`) for `p12` |
+| `--no-trusted-list` | do **not** check your own authority against the EU trusted list |
+
+The log-in data is read once per run and only sent to your authority, never to DigiCert or Sectigo. It is in no file, no message and no JSON output.
+
+**4. What is checked.** With your own authority, the command line loads the **EU list of trusted lists** (from `ec.europa.eu`) and the list of the authority's country. It checks the signatures of both lists. The Commission's list must be signed with a key published in the Official Journal of the EU. Then it looks for the service that made the time-stamp and its status **at the time of the stamp**. The lists are cached for one day. The result is saved in **`manifest.tsr.json`**:
+
+| `qualified` | Meaning |
+|---|---|
+| `verified-by-trusted-list` | The EU trusted list confirms: qualified time-stamp service, status "granted" at the time of the stamp. **This is the proof that counts.** |
+| `stated-by-authority` | Only the authority itself says in the stamp that it is qualified; the list did not confirm it (see `trustedList.problem`) |
+| `stated-by-user` | Only you said so with `--tsa-qualified` |
+| `no` | not qualified |
+
+It also holds: country, number and date of the list, provider, service, status, and the certificate from the list (`timestamp.anchorCertificate`). `print-to-pdf validate` checks all of this **again** later, even years later, always for the time of the stamp.
+
+**Check it yourself** (also third parties): many qualified authorities use root certificates your system does not know. Then use the certificate from the list:
+
+```bash
+jq -r .timestamp.anchorCertificate manifest.tsr.json > anchor.pem
+openssl ts -verify -data manifest.json -in manifest.tsr -CAfile anchor.pem -partial_chain
+```
+
+Whether this certificate really is in the trusted list is shown by the eIDAS dashboard named above.
 
 ---
 
@@ -436,7 +493,7 @@ The **extension** uses the computer clock (`clock.method` = `system`); it gets a
 - **That others saw the same.** Pages differ by country, sign-in, cookie consent, ads and time. The command line loads without sign-in; the extension shows your own view.
 - **That the content is true.** Everything from the page (text, dates, authors, identifiers) is the publisher's statement and is not checked. This is why the Admiralty Code rating starts at F6 ("not assessed").
 - **"Audit-proof" storage as required by rules such as the German GoBD.** That is a property of the **whole archive**: storage that cannot be changed (for example WORM storage), access control, retention periods, logging and a written procedure. print-to-pdf provides good building blocks – PDF/A archive format, checksums, a time-stamp from an independent authority – but does not replace such an archive. Put the capture folders there if you must meet this requirement.
-- **Legally especially strong time statements.** The default time-stamps (DigiCert, Sectigo) are **not qualified** under eIDAS. If you need a qualified time-stamp, name a qualified provider with `--tsa` and `--tsa-qualified`.
+- **Legally especially strong time statements** with the defaults. The default time-stamps (DigiCert, Sectigo) are **not qualified** under eIDAS. With a qualified provider (`--tsa`), the command line checks the qualification against the EU trusted list, see [Qualified time-stamp](#qualified-time-stamp-eidas).
 
 **The evidence** is the PDF/A-2 with checksums and time-stamp. Text version, page facts and identifiers are working aids.
 
@@ -453,6 +510,9 @@ The **extension** uses the computer clock (`clock.method` = `system`); it gets a
 | Command line: "Could not start Chrome" | Is Google Chrome installed? Otherwise give the path with `--chrome`. |
 | Command line: "Time: no time source reached" | A firewall probably blocks TCP port 4460 and UDP port 123. The capture is still saved, with the computer clock. Try another server with `--time-server`, or ask for the ports to be opened. |
 | Command line: "no time-stamp received" | The time-stamp authority could not be reached. The capture is still complete; only `manifest.tsr` is missing. |
+| Command line: "No log-in data found at …" | Create the keychain entry or the variable; the name after `keychain:` must match exactly. Nothing was saved. |
+| "Qualified: only according to the authority" | The EU trusted list could not be reached or does not name the authority. `trustedList.problem` in `manifest.tsr.json` says why. Check again later with `print-to-pdf validate`. |
+| `validate`: "leads neither to a trusted root nor to the EU trusted list" or "the EU trusted lists were not asked" | The authority uses a root your system does not know. Check again without `--no-trusted-list` and with network access. |
 | Command line: "Time limit … exceeded" | Slow page: try `--timeout 120`. |
 | An image that belongs to the article is missing | Rarely the ad filter blocks too much. Save the same page with `--no-adblock`. |
 | Command line: "WARNING: The page shows a bot check" | The page took the invisible Chrome for a bot. Open the page in your own Chrome, complete the check yourself and save with the extension. |

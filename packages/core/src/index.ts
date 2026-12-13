@@ -24,7 +24,7 @@ export {
 export { buildSrgbIcc, SRGB_DESCRIPTION } from './icc.ts';
 export {
   BUNDLE_SUFFIX, buildManifest, bundleFileName, bundleFolderName, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
-  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, validateBundleFile,
+  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, validateBundleFile,
   type BundleFile, type FileRole, type IndexEntry, type Manifest,
 } from './bundle.ts';
 export {
@@ -32,7 +32,8 @@ export {
   type InformationCredibility, type Marking, type Rating, type SourceReliability, type TlpLabel,
 } from './marking.ts';
 export {
-  buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, TimeStampError, TSA_OID, toHex, verifyTokenSignature,
+  buildTimeStampRequest, checkTimeStamp, hasQtstStatement, OID_QTST_STATEMENT, readTimeStampResponse, readTstInfo, TimeStampError, TSA_OID, toHex,
+  verifyTokenSignature,
   type TimeStampSigner, type TimeStampToken,
 } from './tsa.ts';
 export {
@@ -47,3 +48,8 @@ export {
   type EventSession, type Exchange, type RecorderOptions, type WarcResult,
 } from './webarchive.ts';
 export { CLEANING_RULES_VERSION, cleanMarkdown, type CleanResult } from './mdclean.ts';
+export {
+  attributeOf, childElements, DEFAULT_XML_LIMITS, onlyChild, parseXml, textOf, XML_NAMESPACE, XmlError,
+  type XmlAttribute, type XmlComment, type XmlDocument, type XmlElement, type XmlLimits, type XmlNode, type XmlText,
+} from './xml.ts';
+export { exclusiveC14n, type C14nOptions } from './c14n.ts';

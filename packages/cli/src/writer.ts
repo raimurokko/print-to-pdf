@@ -14,12 +14,12 @@
 import { appendFile, mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { verifyTimeStamp } from './timestamp.ts';
+import { verifyTimeStamp, type AnchorSource } from './timestamp.ts';
 import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
   buildManifest, bundleFileName, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
-  mediaTypeOf, sha256Hex, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
+  mediaTypeOf, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
 
@@ -76,7 +76,17 @@ export interface BundleContent {
   /** Builds the PDF/A-3 copy that embeds the finished JSON record. */
   readonly makePdfA3?: (recordJson: Uint8Array) => Promise<{ readonly bytes: Uint8Array; readonly pdfa: PdfAStatus }>;
   /** Gets a checked RFC 3161 answer for the finished manifest, if wanted. */
-  readonly stampManifest?: (manifest: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>;
+  readonly stampManifest?: (manifest: Uint8Array) => Promise<StampOutcome | undefined>;
+}
+
+/** A checked time-stamp, and its qualification check if one was made. */
+export interface StampOutcome {
+  readonly response: Uint8Array;
+  readonly genTime: Date;
+  /** JSON of the qualification check (manifest.tsr.json). */
+  readonly check?: Uint8Array;
+  /** Level from that check, for the index. */
+  readonly qualified?: string;
 }
 
 /** Result of saving one capture. */
@@ -87,6 +97,8 @@ export interface SavedBundle {
   readonly record: EvidenceRecord;
   /** Time stated by the time-stamp, if one was received. */
   readonly timestampedAt?: Date;
+  /** Qualification level, if the time-stamp was checked for it. */
+  readonly timestampQualified?: string;
   /** Files as listed in the manifest. */
   readonly files: readonly BundleFile[];
 }
@@ -134,8 +146,17 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   await writeFile(join(path, MANIFEST_NAME), manifestBytes, { flag: 'wx', mode: 0o644 });
   const stamp = content.stampManifest === undefined ? undefined : await content.stampManifest(manifestBytes);
   if (stamp !== undefined) await writeFile(join(path, TIMESTAMP_NAME), stamp.response, { flag: 'wx', mode: 0o644 });
-  await appendFile(join(outDir, INDEX_NAME), indexLine(indexEntryFor(record, stamp?.genTime)), { mode: 0o644 });
-  return { id, folder: path, pdfName, record, files: manifest.files, ...(stamp === undefined ? {} : { timestampedAt: stamp.genTime }) };
+  if (stamp?.check !== undefined) await writeFile(join(path, TIMESTAMP_CHECK_NAME), stamp.check, { flag: 'wx', mode: 0o644 });
+  await appendFile(join(outDir, INDEX_NAME), indexLine(indexEntryFor(record, stamp?.genTime, stamp?.qualified)), { mode: 0o644 });
+  return {
+    id,
+    folder: path,
+    pdfName,
+    record,
+    files: manifest.files,
+    ...(stamp === undefined ? {} : { timestampedAt: stamp.genTime }),
+    ...(stamp?.qualified === undefined ? {} : { timestampQualified: stamp.qualified }),
+  };
 }
 
 /**
@@ -144,7 +165,7 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
  *   time-stamp time so tools can see which captures have one.
  * Security/quality: Pure function.
  */
-function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date): IndexEntry {
+function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date, qualified?: string): IndexEntry {
   return {
     id: record.id,
     retrievedAt: record.retrieval.retrievedAt,
@@ -152,6 +173,7 @@ function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date): IndexEntry
     title: record.title,
     tlp: record.marking.tlp,
     ...(timestampedAt === undefined ? {} : { timestampedAt: formatIsoWithOffset(timestampedAt, localOffsetMinutes(timestampedAt)) }),
+    ...(timestampedAt === undefined || qualified === undefined ? {} : { timestampQualified: qualified }),
   };
 }
 
@@ -164,11 +186,17 @@ function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date): IndexEntry
  *   it stamps exactly these manifest bytes); a copied or forged file means
  *   "no time-stamp" in the index.
  */
-async function savedStampTime(source: CaptureSource, manifestBytes: Uint8Array): Promise<Date | undefined> {
+async function savedStampTime(source: CaptureSource, manifestBytes: Uint8Array, anchors?: AnchorSource): Promise<{ genTime: Date; qualified?: string } | undefined> {
   try {
     const tsr = (await source.read(TIMESTAMP_NAME)) ?? (await source.read(LEGACY_TIMESTAMP_NAME));
     if (tsr === undefined) return undefined;
-    return (await verifyTimeStamp(tsr, createHash('sha256').update(manifestBytes).digest())).token.genTime;
+    const { token } = await verifyTimeStamp(tsr, createHash('sha256').update(manifestBytes).digest(), undefined, anchors);
+    // The saved level is only taken over if the check file belongs to this
+    // very time-stamp (same serial); it is not re-checked here.
+    const check = await source.read(TIMESTAMP_CHECK_NAME);
+    const saved = check === undefined ? undefined : (JSON.parse(new TextDecoder().decode(check)) as { qualified?: unknown; timestamp?: { serial?: unknown } });
+    const qualified = saved?.timestamp?.serial === token.serial && typeof saved.qualified === 'string' ? saved.qualified : undefined;
+    return qualified === undefined ? { genTime: token.genTime } : { genTime: token.genTime, qualified };
   } catch {
     return undefined;
   }
@@ -191,7 +219,7 @@ export interface IndexRebuild {
  *   index is written to a temporary file and then renamed, so readers never
  *   see a half-written index.
  */
-export async function rebuildIndex(outDir: string): Promise<IndexRebuild> {
+export async function rebuildIndex(outDir: string, anchors?: AnchorSource): Promise<IndexRebuild> {
   const paths = await captureFolders(outDir);
   const lines: string[] = [];
   const incomplete: string[] = [];
@@ -209,7 +237,8 @@ export async function rebuildIndex(outDir: string): Promise<IndexRebuild> {
       // reported as incomplete instead of being indexed.
       if (recordBytes === undefined || createHash('sha256').update(recordBytes).digest('hex') !== entry?.sha256) throw new Error('record changed');
       const record = JSON.parse(new TextDecoder().decode(recordBytes)) as EvidenceRecord;
-      lines.push(indexLine(indexEntryFor(record, await savedStampTime(source, manifestBytes))));
+      const stamp = await savedStampTime(source, manifestBytes, anchors);
+      lines.push(indexLine(indexEntryFor(record, stamp?.genTime, stamp?.qualified)));
     } catch {
       incomplete.push(basename(path));
     }
@@ -233,7 +262,12 @@ export async function rebuildIndex(outDir: string): Promise<IndexRebuild> {
  *   else, it is kept.
  */
 export async function packBundle(saved: SavedBundle): Promise<string> {
-  const names = [...saved.files.map((file) => file.path), MANIFEST_NAME, ...(saved.timestampedAt === undefined ? [] : [TIMESTAMP_NAME])];
+  const names = [
+    ...saved.files.map((file) => file.path),
+    MANIFEST_NAME,
+    ...(saved.timestampedAt === undefined ? [] : [TIMESTAMP_NAME]),
+    ...(saved.timestampQualified === undefined ? [] : [TIMESTAMP_CHECK_NAME]),
+  ];
   const contents = new Map<string, Uint8Array>();
   for (const name of names) contents.set(name, new Uint8Array(await readFile(join(saved.folder, name))));
   const zip = await buildZip(

@@ -191,6 +191,12 @@ export interface IndexEntry {
   readonly tlp: TlpLabel;
   /** Time stated by the RFC 3161 time-stamp over manifest.json, if any. */
   readonly timestampedAt?: string;
+  /**
+   * How well "qualified" is backed for that time-stamp, if it was checked
+   * (see manifest.tsr.json): "verified-by-trusted-list", "stated-by-authority",
+   * "stated-by-user" or "no".
+   */
+  readonly timestampQualified?: string;
 }
 
 /**
@@ -199,6 +205,12 @@ export interface IndexEntry {
  * manifest's bytes after the manifest is finished.
  */
 export const TIMESTAMP_NAME = 'manifest.tsr';
+
+/**
+ * Name of the qualification check of the time-stamp (JSON). Like the
+ * time-stamp, it is made after the manifest and not listed in it.
+ */
+export const TIMESTAMP_CHECK_NAME = 'manifest.tsr.json';
 
 /** Name used before version 0.4; still read when checking older captures. */
 export const LEGACY_TIMESTAMP_NAME = 'manifest.json.tsr';
@@ -211,5 +223,6 @@ export const LEGACY_TIMESTAMP_NAME = 'manifest.json.tsr';
  */
 export function indexLine(entry: IndexEntry): string {
   const stamp = entry.timestampedAt === undefined ? {} : { timestampedAt: entry.timestampedAt };
-  return `${JSON.stringify({ id: entry.id, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp, ...stamp })}\n`;
+  const qualified = entry.timestampQualified === undefined ? {} : { timestampQualified: entry.timestampQualified };
+  return `${JSON.stringify({ id: entry.id, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp, ...stamp, ...qualified })}\n`;
 }

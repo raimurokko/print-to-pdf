@@ -19,7 +19,10 @@ import { syncClock, TIME_SOURCES } from './timesync.ts';
 import { loadExtractor } from './extractor.ts';
 import { captureFolders, checkFolder } from './check.ts';
 import { buildWacz } from './warc.ts';
+import { describeRef, resolveCredentials, SecretError, type Credentials } from './secrets.ts';
 import { DEFAULT_AUTHORITIES, stampBytes } from './timestamp.ts';
+import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
+import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { cliMessages } from './messages.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
 import { packBundle, rebuildIndex, saveBundle } from './writer.ts';
@@ -103,6 +106,18 @@ function countIds(capture: Capture): number {
 }
 
 /**
+ * What: Short text about the trusted-list result for the console.
+ * Why: Users should see which list and which service backed the result,
+ *   or why the list could not confirm it.
+ * Security/quality: Pure; uses only public list data.
+ */
+function listDetail(list: ListCheck | undefined): string {
+  if (list === undefined) return '';
+  if (list.outcome === 'granted') return `${list.list?.territory ?? ''} ${list.list?.sequence ?? ''}: ${list.provider ?? ''} – ${list.service ?? ''}`.trim();
+  return list.problem ?? list.outcome;
+}
+
+/**
  * What: Picks the message for a bad option value.
  * Why: Each option explains its own allowed values.
  * Security/quality: Pure lookup.
@@ -114,6 +129,7 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'pdfa-check': return m.badCheck;
     case 'time-server': return m.badTimeServer;
     case 'tsa': return m.badTsa;
+    case 'tsa-auth': return m.badTsaAuth;
     case 'bundle': return m.badBundle;
   }
 }
@@ -154,10 +170,14 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     io.out(`${TOOL_NAME} ${TOOL_VERSION}`);
     return EXIT.ok;
   }
+  const indexLists = trustedLists();
   if (options.command === 'index') {
     const folder = options.input === undefined ? options.outDir : resolveOutDir(options.input, process.cwd());
     try {
-      const result = await rebuildIndex(folder);
+      // The trusted lists are needed to recognise qualified time-stamps whose
+      // root the computer does not know; they are only loaded if such a
+      // time-stamp is found.
+      const result = await rebuildIndex(folder, options.trustedList ? (chain) => indexLists.anchors(chain) : undefined);
       for (const name of result.incomplete) io.err(m.incompleteFolder(name));
       io.out(m.indexRebuilt(result.entries, folder));
       emit('index', { folder, entries: result.entries, incomplete: result.incomplete });
@@ -189,11 +209,12 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     io.out(m.validating(folders.length, withPdfA));
     let good = 0;
     for (const folder of folders) {
-      const r = await checkFolder(folder, withPdfA ? checker : undefined);
+      const r = await checkFolder(folder, withPdfA ? checker : undefined, options.trustedList ? indexLists : undefined);
       const stampedAt = r.timestamp.genTime === undefined ? undefined : formatIsoWithOffset(r.timestamp.genTime, localOffsetMinutes(r.timestamp.genTime));
       if (r.ok) {
         good += 1;
         io.out(m.folderOk(r.id, r.checkedFiles, stampedAt));
+        if (r.timestamp.qualified !== undefined) io.out(m.stampQualified(r.timestamp.qualified, listDetail(r.timestamp.list)));
       } else {
         io.err(m.folderBad(r.id));
         if (r.problem !== undefined) io.err(m.folderDetail('manifest', r.problem));
@@ -214,7 +235,13 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         missing: r.missing,
         changed: r.changed,
         unlisted: r.unlisted,
-        timestamp: { status: r.timestamp.status, ...(stampedAt === undefined ? {} : { genTime: stampedAt }), ...(r.timestamp.problem === undefined ? {} : { problem: r.timestamp.problem }) },
+        timestamp: {
+          status: r.timestamp.status,
+          ...(stampedAt === undefined ? {} : { genTime: stampedAt }),
+          ...(r.timestamp.problem === undefined ? {} : { problem: r.timestamp.problem }),
+          ...(r.timestamp.qualified === undefined ? {} : { qualified: r.timestamp.qualified }),
+          ...(r.timestamp.list === undefined ? {} : { trustedList: r.timestamp.list.outcome }),
+        },
         pdfa: r.pdfa,
         ...(r.problem === undefined ? {} : { problem: r.problem }),
       });
@@ -290,7 +317,26 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
   const now = (): Date => new Date(Date.now() - clockOffsetMs);
   const authorities = options.tsa === undefined ? DEFAULT_AUTHORITIES : [options.tsa];
+  // Trusted lists are only loaded for the user's own authority, and only
+  // when a time-stamp needs them.
+  const lists: TrustedLists | undefined = options.tsa !== undefined && options.timestamp && options.trustedList ? indexLists : undefined;
+  if (options.tsa !== undefined && options.timestamp && !options.trustedList) io.out(m.trustedListOff);
   if (!options.timestamp) io.out(m.stampOff);
+  // Log-in data is read once, before any page is saved: a missing keychain
+  // entry or a wrong passphrase stops the run instead of producing captures
+  // without the time-stamp the user asked for. Only the reference is shown.
+  let credentials: Credentials | undefined;
+  if (options.timestamp && options.tsa?.auth !== undefined) {
+    try {
+      credentials = await resolveCredentials(options.tsa.auth, env);
+      io.out(m.secretRead(describeRef(options.tsa.auth.secret)));
+    } catch (error) {
+      const text = error instanceof SecretError ? m.secretProblem(error.reason, error.message) : m.secretProblem('failed', describeRef(options.tsa.auth.secret));
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    }
+  }
   let extractor: string | undefined;
   if (options.article) {
     try {
@@ -382,6 +428,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         let copyStatus: string = '';
         let stampProblem: string | undefined;
         let stampAuthority = '';
+        let stampLevel: QualifiedLevel | undefined;
+        let stampList: ListCheck | undefined;
         const bundle = await saveBundle(folder, capture, {
           pdf: main.bytes,
           pdfa: main.status,
@@ -408,13 +456,28 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           ...(options.timestamp
             ? {
                 stampManifest: async (manifest: Uint8Array) => {
-                  const stamped = await stampBytes(manifest, authorities);
+                  const stamped = await stampBytes(manifest, authorities, {
+                    ...(credentials === undefined ? {} : { credentials }),
+                    ...(lists === undefined ? {} : { anchors: (chain) => lists.anchors(chain) }),
+                  });
                   if (stamped.result === undefined) {
                     stampProblem = stamped.errors.join('; ');
                     return undefined;
                   }
-                  stampAuthority = `${stamped.result.authority.name}${stamped.result.authority.qualified ? ' (qualifiziert/qualified)' : ''}`;
-                  return { response: stamped.result.response, genTime: stamped.result.genTime };
+                  const got = stamped.result;
+                  stampAuthority = got.authority.name;
+                  // Only the user's own authority gets a qualification check;
+                  // the built-in free ones are not qualified.
+                  if (got.authority.builtIn === true) return { response: got.response, genTime: got.genTime };
+                  stampList = lists === undefined ? undefined : await lists.check(got.chain, got.genTime);
+                  stampLevel = qualifiedLevel(stampList, got.qualifiedStatement, got.authority.qualified);
+                  const record = qualificationRecord({ ...got, authority: got.authority.name }, stampList, got.authority.qualified, now());
+                  return {
+                    response: got.response,
+                    genTime: got.genTime,
+                    check: new TextEncoder().encode(`${JSON.stringify(record, null, 2)}\n`),
+                    qualified: stampLevel,
+                  };
                 },
               }
             : {}),
@@ -432,6 +495,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           files: bundle.files.map((f) => ({ path: f.path, role: f.role, sha256: f.sha256, sizeBytes: f.sizeBytes, ...(f.pdfa === undefined ? {} : { pdfa: f.pdfa }) })),
           ...(bundle.timestampedAt === undefined ? {} : { timestampedAt: formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt)) }),
           ...(stampProblem === undefined ? {} : { timestampProblem: stampProblem }),
+          ...(bundle.timestampQualified === undefined ? {} : { timestampQualified: bundle.timestampQualified }),
           identifiers: countIds(capture),
           notes: capture.notes.map((n) => n.kind),
           ...(filters === undefined ? {} : { blockedRequests: result.blockedRequests }),
@@ -452,6 +516,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
         if (bundle.timestampedAt !== undefined) {
           io.out(m.stampOk(stampAuthority, formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt))));
+          if (stampLevel !== undefined) io.out(m.stampQualified(stampLevel, listDetail(stampList)));
         } else if (stampProblem !== undefined) {
           io.err(m.stampFailed(stampProblem));
         }

@@ -9,8 +9,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { decodeOid, derChildren, encodeOid, encodeUnsigned, integerHex, readDer, readDerExact } from '../src/der.ts';
-import { buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, TimeStampError, verifyTokenSignature } from '../src/tsa.ts';
+import { decodeOid, derChildren, derEncode, encodeOid, encodeUnsigned, integerHex, readDer, readDerExact, TAG } from '../src/der.ts';
+import { buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, readTstInfo, TimeStampError, verifyTokenSignature } from '../src/tsa.ts';
 
 const FIXTURE = new Uint8Array(readFileSync(new URL('./fixtures/digicert-hello.tsr', import.meta.url)));
 const DIGEST = new Uint8Array(createHash('sha256').update('hello\n').digest());
@@ -99,5 +99,46 @@ describe('verifyTokenSignature', () => {
     attrs[attrs.length - 1] = (attrs[attrs.length - 1] as number) ^ 1;
     await assert.rejects(verifyTokenSignature({ ...token, signer: { ...token.signer, signedAttributes: attrs } }), TimeStampError);
     await assert.rejects(verifyTokenSignature({ ...token, certificates: [] }), /missing/u);
+  });
+});
+
+/**
+ * Builds a minimal TSTInfo with the given extensions (test helper).
+ * Fields: version, policy, imprint, serial, genTime, [1] extensions.
+ */
+function tstInfo(extensions?: Uint8Array): Uint8Array {
+  const imprint = derEncode(TAG.sequence, derEncode(TAG.sequence, encodeOid('2.16.840.1.101.3.4.2.1'), derEncode(TAG.null)), derEncode(TAG.octetString, DIGEST));
+  const parts = [
+    derEncode(TAG.integer, Uint8Array.of(1)),
+    encodeOid('1.2.3.4'),
+    imprint,
+    derEncode(TAG.integer, Uint8Array.of(7)),
+    derEncode(TAG.generalizedTime, new TextEncoder().encode('20261213100000Z')),
+  ];
+  if (extensions !== undefined) parts.push(derEncode(0xa1, extensions));
+  return derEncode(TAG.sequence, ...parts);
+}
+
+/** One Extension: OID and value (test helper). */
+function extension(oid: string, value: Uint8Array): Uint8Array {
+  return derEncode(TAG.sequence, encodeOid(oid), derEncode(TAG.octetString, value));
+}
+
+describe('qualified time-stamp statement', () => {
+  it('is missing in the public, not qualified authority\'s answer', () => {
+    assert.equal(readTimeStampResponse(FIXTURE).qualifiedStatement, false);
+  });
+
+  it('is found inside qcStatements, as ETSI EN 319 422 says', () => {
+    const statements = derEncode(TAG.sequence, derEncode(TAG.sequence, encodeOid('0.4.0.19422.1.1')));
+    assert.equal(readTstInfo(tstInfo(extension('1.3.6.1.5.5.7.1.3', statements))).qualifiedStatement, true);
+  });
+
+  it('is not claimed for other statements, other extensions or broken values', () => {
+    const other = derEncode(TAG.sequence, derEncode(TAG.sequence, encodeOid('0.4.0.1862.1.1')));
+    assert.equal(readTstInfo(tstInfo(extension('1.3.6.1.5.5.7.1.3', other))).qualifiedStatement, false);
+    assert.equal(readTstInfo(tstInfo(extension('2.5.29.15', Uint8Array.of(0x03, 0x01, 0x00)))).qualifiedStatement, false);
+    assert.equal(readTstInfo(tstInfo(extension('1.3.6.1.5.5.7.1.3', Uint8Array.of(0x30, 0x05, 0x01)))).qualifiedStatement, false);
+    assert.equal(readTstInfo(tstInfo()).qualifiedStatement, false);
   });
 });

@@ -65,6 +65,12 @@ export interface TimeStampToken {
   readonly serial: string;
   /** Policy OID of the authority. */
   readonly policy: string;
+  /**
+   * True if the token itself says it is a qualified electronic time-stamp
+   * (ETSI EN 319 422, statement esi4-qtstStatement-1). This is the
+   * authority's own claim; the trusted list confirms it.
+   */
+  readonly qualifiedStatement: boolean;
   /** Nonce echoed by the authority (hex), if any. */
   readonly nonce?: string;
   /** Hash algorithm and value the authority stamped. */
@@ -110,12 +116,47 @@ function hashOf(node: DerNode | undefined): string {
   return name;
 }
 
+/** Extension "qcStatements" (RFC 3739) as used in TSTInfo by ETSI EN 319 422. */
+const OID_QC_STATEMENTS = '1.3.6.1.5.5.7.1.3';
+/** Statement "this is a qualified electronic time-stamp" (ETSI EN 319 422, 9.1). */
+export const OID_QTST_STATEMENT = '0.4.0.19422.1.1';
+
+/**
+ * What: Tells whether the TSTInfo extensions hold the ETSI statement that
+ *   the time-stamp is qualified.
+ * Why: A qualified authority marks its qualified tokens this way. Reading it
+ *   gives a signed claim of the authority, better than the user's word but
+ *   weaker than a match in the EU trusted list.
+ * Security/quality: Unreadable extensions count as "no statement" rather
+ *   than breaking the time-stamp check; the statement is accepted inside
+ *   qcStatements (as the standard says) and, leniently, as an extension of
+ *   its own.
+ */
+export function hasQtstStatement(extensions: DerNode): boolean {
+  try {
+    for (const extension of derChildren(extensions)) {
+      const parts = derChildren(expectTag(extension, TAG.sequence, 'Extension'));
+      const oid = decodeOid(parts[0] as DerNode);
+      if (oid === OID_QTST_STATEMENT) return true;
+      if (oid !== OID_QC_STATEMENTS) continue;
+      const value = expectTag(parts[parts.length - 1], TAG.octetString, 'extnValue').value;
+      for (const statement of derChildren(expectTag(readDerExact(value), TAG.sequence, 'QCStatements'))) {
+        const id = derChildren(expectTag(statement, TAG.sequence, 'QCStatement'))[0];
+        if (id !== undefined && decodeOid(id) === OID_QTST_STATEMENT) return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 /**
  * What: Reads the TSTInfo structure.
  * Why: It holds the stamped digest, the time and the nonce.
  * Security/quality: Strict field order; optional fields are recognised by tag.
  */
-function readTstInfo(bytes: Uint8Array): Pick<TimeStampToken, 'genTime' | 'serial' | 'policy' | 'nonce' | 'imprintHash' | 'imprint'> {
+export function readTstInfo(bytes: Uint8Array): Pick<TimeStampToken, 'genTime' | 'serial' | 'policy' | 'nonce' | 'imprintHash' | 'imprint' | 'qualifiedStatement'> {
   const fields = derChildren(expectTag(readDerExact(bytes), TAG.sequence, 'TSTInfo'));
   if (integerValue(fields[0] as DerNode) !== 1) throw new TimeStampError('Unsupported TSTInfo version');
   const policy = decodeOid(fields[1] as DerNode);
@@ -125,10 +166,13 @@ function readTstInfo(bytes: Uint8Array): Pick<TimeStampToken, 'genTime' | 'seria
   const serial = integerHex(fields[3] as DerNode);
   const genTime = generalizedTime(fields[4] as DerNode);
   let nonce: string | undefined;
+  let qualifiedStatement = false;
   for (const field of fields.slice(5)) {
     if (field.tag === TAG.integer) nonce = integerHex(field);
+    // [1] IMPLICIT Extensions
+    if (field.tag === 0xa1) qualifiedStatement = hasQtstStatement(field);
   }
-  return { genTime, serial, policy, imprintHash, imprint, ...(nonce === undefined ? {} : { nonce }) };
+  return { genTime, serial, policy, imprintHash, imprint, qualifiedStatement, ...(nonce === undefined ? {} : { nonce }) };
 }
 
 /**

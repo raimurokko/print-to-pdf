@@ -13,8 +13,10 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_NAME } from '@print-to-pdf/core';
+import { isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME } from '@print-to-pdf/core';
+import { qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { verifyTimeStamp } from './timestamp.ts';
+import type { ListCheck, TrustedLists } from './trustedlist.ts';
 import type { Validator } from './validate.ts';
 import { openZip } from './zip.ts';
 
@@ -79,7 +81,14 @@ export interface FolderCheck {
   readonly changed: readonly string[];
   /** Files in the folder that the manifest does not list. */
   readonly unlisted: readonly string[];
-  readonly timestamp: { readonly status: 'valid' | 'invalid' | 'none'; readonly genTime?: Date; readonly problem?: string };
+  readonly timestamp: {
+    readonly status: 'valid' | 'invalid' | 'none';
+    readonly genTime?: Date;
+    readonly problem?: string;
+    /** Qualification found now, if it was checked (see manifest.tsr.json). */
+    readonly qualified?: QualifiedLevel;
+    readonly list?: ListCheck;
+  };
   /** "error": the validator could not finish; this is not a finding about the file. */
   readonly pdfa: ReadonlyArray<{ readonly path: string; readonly target: string; readonly result: 'pass' | 'fail' | 'error' }>;
   /** Set if the manifest itself could not be read. */
@@ -120,7 +129,7 @@ export async function captureFolders(path: string): Promise<string[]> {
  * Why: See module comment.
  * Security/quality: Every problem is reported, none stops the check.
  */
-export async function checkFolder(folder: string, validator?: Validator): Promise<FolderCheck> {
+export async function checkFolder(folder: string, validator?: Validator, lists?: TrustedLists): Promise<FolderCheck> {
   let source: CaptureSource;
   try {
     source = await openCapture(folder);
@@ -145,7 +154,7 @@ export async function checkFolder(folder: string, validator?: Validator): Promis
   const missing: string[] = [];
   const changed: string[] = [];
   const pdfa: Array<{ path: string; target: string; result: 'pass' | 'fail' | 'error' }> = [];
-  const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME]);
+  const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, TIMESTAMP_CHECK_NAME]);
   for (const file of files) {
     const name = typeof file.path === 'string' ? file.path : '';
     if (name === '' || /[/\\]/u.test(name) || name === '.' || name === '..') {
@@ -174,8 +183,24 @@ export async function checkFolder(folder: string, validator?: Validator): Promis
   const tsr = (await source.read(TIMESTAMP_NAME)) ?? (await source.read(LEGACY_TIMESTAMP_NAME));
   if (tsr !== undefined) {
     try {
-      const { token } = await verifyTimeStamp(tsr, createHash('sha256').update(manifestBytes).digest());
+      const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
+      const { token, chain, root } = await verifyTimeStamp(tsr, createHash('sha256').update(manifestBytes).digest(), undefined, anchors);
       timestamp = { status: 'valid', genTime: token.genTime };
+      // The qualification is checked again (never just read back) when the
+      // capture has a check file, the token claims to be qualified, or the
+      // chain needed the trusted list. The user's own statement is taken
+      // from the saved check file, as it is only a statement.
+      const checkFile = await source.read(TIMESTAMP_CHECK_NAME);
+      if (lists !== undefined && (checkFile !== undefined || token.qualifiedStatement || root.startsWith('EU trusted list'))) {
+        let userStatement = false;
+        try {
+          userStatement = checkFile !== undefined && (JSON.parse(new TextDecoder().decode(checkFile)) as { userStatement?: unknown }).userStatement === true;
+        } catch {
+          userStatement = false;
+        }
+        const list = await lists.check(chain, token.genTime);
+        timestamp = { ...timestamp, qualified: qualifiedLevel(list, token.qualifiedStatement, userStatement), list };
+      }
     } catch (error) {
       timestamp = { status: 'invalid', problem: (error as Error).message };
     }

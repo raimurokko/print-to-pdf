@@ -41,6 +41,11 @@ export interface CliMessages {
   readonly incompleteFolder: (name: string) => string;
   readonly badTimeServer: string;
   readonly badTsa: string;
+  readonly badTsaAuth: string;
+  readonly secretRead: (ref: string) => string;
+  readonly stampQualified: (level: 'verified-by-trusted-list' | 'stated-by-authority' | 'stated-by-user' | 'no', detail: string) => string;
+  readonly trustedListOff: string;
+  readonly secretProblem: (reason: 'not-found' | 'unsupported' | 'failed' | 'bad-user' | 'bad-cert', ref: string) => string;
   readonly clockSynced: (method: 'nts' | 'ntp', server: string, offsetMs: number) => string;
   readonly clockSystem: (reason: string) => string;
   readonly clockOff: string;
@@ -132,6 +137,14 @@ const de: CliMessages = {
     '  --no-timestamp        keinen Zeitstempel (RFC 3161) für manifest.json holen',
     '  --tsa <Adresse>       eigene Zeitstempelstelle (Standard: DigiCert, dann Sectigo)',
     '  --tsa-qualified       die eigene Stelle ist qualifiziert (eIDAS)',
+    '  --tsa-auth <Art>      Anmeldung bei der eigenen Stelle: basic, bearer oder p12',
+    '                        (nur mit https://)',
+    '  --tsa-secret <Ort>    wo Passwort, Token oder P12-Passwort liegt:',
+    '                        keychain:<Name> (macOS-Schlüsselbund),',
+    '                        secret-service:<Name> (Linux) oder env:<VARIABLE>',
+    '  --tsa-user <Name>     Benutzername für basic (beim Schlüsselbund: aus dem Eintrag)',
+    '  --tsa-cert <Datei>    Zertifikatsdatei (.p12) für p12',
+    '  --no-trusted-list     eigene Stelle nicht mit der EU-Vertrauensliste prüfen',
     '  --no-article          keine Textfassung (Markdown), keine Seitendaten',
     '  --no-mhtml            keine MHTML-Datei',
     '  --no-screenshot       kein Bildschirmfoto der ganzen Seite',
@@ -181,6 +194,27 @@ const de: CliMessages = {
   checkFailed: '      Achtung: Die PDF/A-Prüfung ist fehlgeschlagen. Die Datei ist gespeichert, aber nicht als PDF/A bestätigt.',
   badTimeServer: 'Unbekannte Zeitquelle. Erlaubt: de, at, se, nl oder ein Servername wie ptbtime1.ptb.de.',
   badTsa: 'Die Adresse der Zeitstempelstelle muss mit http:// oder https:// beginnen.',
+  badTsaAuth:
+    'Anmeldung bei der Zeitstempelstelle: --tsa-auth braucht --tsa mit https:// und --tsa-secret ' +
+    '(keychain:<Name>, secret-service:<Name> oder env:<VARIABLE>). basic braucht --tsa-user ' +
+    '(außer beim Schlüsselbund), p12 braucht --tsa-cert. Das Passwort selbst nie auf die Kommandozeile schreiben.',
+  secretRead: (ref) => `Anmeldung für die Zeitstempelstelle gelesen aus ${ref}`,
+  stampQualified: (level, detail) =>
+    ({
+      'verified-by-trusted-list': `      Qualifiziert: bestätigt durch die EU-Vertrauensliste (${detail})`,
+      'stated-by-authority': `      Qualifiziert: nur laut Zeitstempelstelle, nicht durch die EU-Vertrauensliste bestätigt${detail === '' ? '' : ` (${detail})`}`,
+      'stated-by-user': `      Qualifiziert: nur laut deiner Angabe (--tsa-qualified), nicht bestätigt${detail === '' ? '' : ` (${detail})`}`,
+      no: `      Nicht qualifiziert${detail === '' ? '' : ` (${detail})`}`,
+    })[level],
+  trustedListOff: 'EU-Vertrauensliste: aus (die eigene Zeitstempelstelle wird nicht geprüft)',
+  secretProblem: (reason, ref) =>
+    ({
+      'not-found': `Keine Anmeldedaten gefunden unter ${ref}. Bitte den Eintrag anlegen oder den Namen prüfen.`,
+      unsupported: `${ref} gibt es auf diesem System nicht. Bitte env:<VARIABLE> nutzen.`,
+      failed: `Die Anmeldedaten unter ${ref} konnten nicht gelesen werden oder sind ungültig.`,
+      'bad-user': `Für basic fehlt ein gültiger Benutzername (--tsa-user oder Konto im Schlüsselbund-Eintrag ${ref}); ein Doppelpunkt ist nicht erlaubt.`,
+      'bad-cert': `Die Zertifikatsdatei ${ref} ließ sich nicht öffnen: Datei fehlt, ist zu groß oder das Passwort passt nicht.`,
+    })[reason],
   clockSynced: (method, server, ms) =>
     `Zeit: ${server} (${method === 'nts' ? 'NTS, geschützt' : 'NTP, ungeschützt'}), Rechneruhr weicht ${seconds(ms, true)} ab`,
   clockSystem: (reason) => `Zeit: keine Zeitquelle erreicht, es gilt die Rechneruhr (${reason})`,
@@ -246,6 +280,14 @@ const en: CliMessages = {
     '  --no-timestamp        do not get a time-stamp (RFC 3161) for manifest.json',
     '  --tsa <address>       your own time-stamp authority (default: DigiCert, then Sectigo)',
     '  --tsa-qualified       your own authority is qualified (eIDAS)',
+    '  --tsa-auth <kind>     log in to your own authority: basic, bearer or p12',
+    '                        (https:// only)',
+    '  --tsa-secret <place>  where the password, token or P12 password is kept:',
+    '                        keychain:<name> (macOS keychain),',
+    '                        secret-service:<name> (Linux) or env:<VARIABLE>',
+    '  --tsa-user <name>     user name for basic (keychain: taken from the entry)',
+    '  --tsa-cert <file>     certificate file (.p12) for p12',
+    '  --no-trusted-list     do not check your own authority against the EU trusted list',
     '  --no-article          no text version (Markdown), no page facts',
     '  --no-mhtml            no MHTML file',
     '  --no-screenshot       no screenshot of the whole page',
@@ -295,6 +337,27 @@ const en: CliMessages = {
   checkFailed: '      Warning: the PDF/A check failed. The file is saved but not confirmed as PDF/A.',
   badTimeServer: 'Unknown time source. Allowed: de, at, se, nl or a server name like ptbtime1.ptb.de.',
   badTsa: 'The address of the time-stamp authority must start with http:// or https://.',
+  badTsaAuth:
+    'Log-in to the time-stamp authority: --tsa-auth needs --tsa with https:// and --tsa-secret ' +
+    '(keychain:<name>, secret-service:<name> or env:<VARIABLE>). basic needs --tsa-user ' +
+    '(except with the keychain), p12 needs --tsa-cert. Never type the password itself on the command line.',
+  secretRead: (ref) => `Log-in for the time-stamp authority read from ${ref}`,
+  stampQualified: (level, detail) =>
+    ({
+      'verified-by-trusted-list': `      Qualified: confirmed by the EU trusted list (${detail})`,
+      'stated-by-authority': `      Qualified: only according to the authority, not confirmed by the EU trusted list${detail === '' ? '' : ` (${detail})`}`,
+      'stated-by-user': `      Qualified: only according to you (--tsa-qualified), not confirmed${detail === '' ? '' : ` (${detail})`}`,
+      no: `      Not qualified${detail === '' ? '' : ` (${detail})`}`,
+    })[level],
+  trustedListOff: 'EU trusted list: off (your own time-stamp authority is not checked)',
+  secretProblem: (reason, ref) =>
+    ({
+      'not-found': `No log-in data found at ${ref}. Please create the entry or check the name.`,
+      unsupported: `${ref} does not exist on this system. Please use env:<VARIABLE>.`,
+      failed: `The log-in data at ${ref} could not be read or is not valid.`,
+      'bad-user': `basic needs a valid user name (--tsa-user or the account of keychain entry ${ref}); a colon is not allowed.`,
+      'bad-cert': `The certificate file ${ref} could not be opened: it is missing, too large, or the password does not fit.`,
+    })[reason],
   clockSynced: (method, server, ms) =>
     `Time: ${server} (${method === 'nts' ? 'NTS, protected' : 'NTP, not protected'}), computer clock is off by ${seconds(ms, false)}`,
   clockSystem: (reason) => `Time: no time source reached, using the computer clock (${reason})`,

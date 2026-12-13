@@ -57,6 +57,7 @@
           },
           "timestampedAt": { "type": "string", "description": "Time stated by the RFC 3161 time-stamp over manifest.json" },
           "timestampProblem": { "type": "string" },
+          "timestampQualified": { "enum": ["verified-by-trusted-list", "stated-by-authority", "stated-by-user", "no"], "description": "Only for the user's own authority; see timestamp-check-v1.schema.json" },
           "identifiers": { "type": "integer", "minimum": 0, "description": "Number of identifier candidates found" },
           "notes": { "type": "array", "items": { "enum": ["mhtml-failed", "screenshot-failed", "screenshot-cut", "bot-check", "address-redacted"] } },
           "blockedRequests": { "type": "integer", "minimum": 0 }

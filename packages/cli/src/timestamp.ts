@@ -8,12 +8,15 @@
  * Security/quality: Only the SHA-256 of manifest.json is sent, never page
  *   content or names. Authorities are tried in a fixed order; the first good
  *   answer wins. Every answer is checked before it is written. Requests use
- *   a time limit and refuse redirects and oversized answers. No credentials
- *   are sent.
+ *   a time limit and refuse redirects and oversized answers. Log-in data is
+ *   only sent to the authority the user chose, only over HTTPS (checked
+ *   when the options are read), and is scrubbed from every error text.
  */
 import { createHash, randomBytes, verify, X509Certificate } from 'node:crypto';
+import { request as httpsRequest } from 'node:https';
 import { getCACertificates } from 'node:tls';
 import { buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, toHex, type TimeStampToken } from '@print-to-pdf/core';
+import { scrubSecret, type AuthSpec, type Credentials } from './secrets.ts';
 
 /** A time-stamp authority. */
 export interface Authority {
@@ -21,6 +24,10 @@ export interface Authority {
   readonly url: string;
   /** True only if the user said it is a qualified (eIDAS) authority. */
   readonly qualified: boolean;
+  /** How to log in; holds references only, never the secret. */
+  readonly auth?: AuthSpec;
+  /** True for the free authorities built into this tool. */
+  readonly builtIn?: boolean;
 }
 
 /**
@@ -32,8 +39,8 @@ export interface Authority {
  * nothing about the page, and the signed answer is checked either way.
  */
 export const DEFAULT_AUTHORITIES: readonly Authority[] = Object.freeze([
-  { name: 'DigiCert', url: 'http://timestamp.digicert.com', qualified: false },
-  { name: 'Sectigo', url: 'https://timestamp.sectigo.com', qualified: false },
+  { name: 'DigiCert', url: 'http://timestamp.digicert.com', qualified: false, builtIn: true },
+  { name: 'Sectigo', url: 'https://timestamp.sectigo.com', qualified: false, builtIn: true },
 ]);
 
 /** Extended key usage for time-stamping certificates. */
@@ -49,6 +56,12 @@ export interface StampResult {
   readonly serial: string;
   /** Subject of the root certificate the chain ends in. */
   readonly root: string;
+  /** Signing certificate first, then the other certificates of the token. */
+  readonly chain: readonly X509Certificate[];
+  /** The token says it is a qualified time-stamp (ETSI EN 319 422). */
+  readonly qualifiedStatement: boolean;
+  /** Certificate from the EU trusted list the chain was anchored to, if any. */
+  readonly anchor?: X509Certificate;
 }
 
 /**
@@ -133,52 +146,171 @@ function chainRoot(signer: X509Certificate, extra: readonly X509Certificate[], r
  * Why: Shared by fresh requests and by checking saved ".tsr" files.
  * Security/quality: Throws on the first problem, with a short reason.
  */
-export async function verifyTimeStamp(response: Uint8Array, digest: Uint8Array, nonce?: Uint8Array): Promise<{ token: TimeStampToken; root: string }> {
+/**
+ * Extra anchors for qualified time-stamps: certificates the EU trusted lists
+ * name for qualified time-stamp services (see trustedlist.ts).
+ */
+export type AnchorSource = (chain: readonly X509Certificate[]) => Promise<{ certificates: X509Certificate[]; problem?: string }>;
+
+/**
+ * What: Walks from the signing certificate to a certificate named by a
+ *   trusted list.
+ * Why: Qualified authorities in the EU often chain up to roots that no
+ *   operating system ships; for them the trusted list is the anchor.
+ * Security/quality: An anchor counts if it is the very certificate (same
+ *   bytes, or same subject and key) or a CA that issued and signed the
+ *   current one. Every certificate on the way must be valid at the
+ *   stamped time; at most six steps.
+ */
+function anchorRoot(signer: X509Certificate, extra: readonly X509Certificate[], anchors: readonly X509Certificate[], at: Date): { label: string; anchor: X509Certificate } {
+  const same = (a: X509Certificate, b: X509Certificate): boolean =>
+    a.raw.equals(b.raw) || (a.subject === b.subject && a.publicKey.export({ type: 'spki', format: 'der' }).equals(b.publicKey.export({ type: 'spki', format: 'der' })));
+  let current = signer;
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (at < new Date(current.validFrom) || at > new Date(current.validTo)) throw new Error('A certificate of the time-stamp was not valid at the stamped time');
+    const direct = anchors.find((a) => same(a, current));
+    if (direct !== undefined) return { label: `EU trusted list: ${direct.subject.replace(/\n/gu, ', ')}`, anchor: direct };
+    const issuer = anchors.find((a) => a.ca && current.checkIssued(a) && current.verify(a.publicKey));
+    if (issuer !== undefined) {
+      if (at < new Date(issuer.validFrom) || at > new Date(issuer.validTo)) throw new Error('The listed certificate was not valid at the stamped time');
+      return { label: `EU trusted list: ${issuer.subject.replace(/\n/gu, ', ')}`, anchor: issuer };
+    }
+    const next = extra.find((c) => c !== current && c.ca && current.checkIssued(c) && current.verify(c.publicKey));
+    if (next === undefined) break;
+    current = next;
+  }
+  throw new Error('The time-stamp certificate leads neither to a trusted root nor to the EU trusted list');
+}
+
+export async function verifyTimeStamp(
+  response: Uint8Array,
+  digest: Uint8Array,
+  nonce?: Uint8Array,
+  anchors?: AnchorSource,
+): Promise<{ token: TimeStampToken; root: string; chain: X509Certificate[]; anchor?: X509Certificate }> {
   const token = readTimeStampResponse(response);
   await checkTimeStamp(token, digest, nonce);
   const certs = token.certificates.map((der) => new X509Certificate(der));
   const signer = signerCertificate(token, certs);
   if (!signatureOk(token, signer)) throw new Error('The signature of the time-stamp is not valid');
   if (!(signer.keyUsage ?? []).includes(EKU_TIME_STAMPING)) throw new Error('The certificate is not meant for time-stamps');
-  const root = chainRoot(signer, certs, trustedRoots(), token.genTime);
-  return { token, root };
+  const chain = [signer, ...certs.filter((c) => c !== signer)];
+  let root: string;
+  let anchor: X509Certificate | undefined;
+  try {
+    root = chainRoot(signer, certs, trustedRoots(), token.genTime);
+  } catch (error) {
+    if (anchors === undefined) throw new Error(`${(error as Error).message} (the EU trusted lists were not asked)`);
+    const listed = await anchors(chain);
+    try {
+      const found = anchorRoot(signer, certs, listed.certificates, token.genTime);
+      root = found.label;
+      anchor = found.anchor;
+    } catch (second) {
+      throw new Error(listed.problem === undefined ? (second as Error).message : `${(second as Error).message} (${listed.problem})`);
+    }
+  }
+  // Signer first, then the other certificates of the token: the trusted
+  // lists may name the signing unit or a CA above it.
+  return anchor === undefined ? { token, root, chain } : { token, root, chain, anchor };
+}
+
+/** Headers of every time-stamp request. */
+const REQUEST_HEADERS = { 'content-type': 'application/timestamp-query', accept: 'application/timestamp-reply' } as const;
+
+/**
+ * What: Reads an answer body piece by piece up to the size limit.
+ * Why: Shared by both ways of sending a request.
+ * Security/quality: Stops at the limit, so an answer without a length (or
+ *   with a false one) cannot fill the memory.
+ */
+async function readLimited(body: AsyncIterable<Uint8Array>, stop: () => void): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const value of body) {
+    size += value.length;
+    if (size > MAX_RESPONSE_BYTES) {
+      stop();
+      throw new Error('Answer too large');
+    }
+    chunks.push(value);
+  }
+  if (size === 0) throw new Error('Empty answer');
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+/**
+ * What: Checks status, type and announced length of an answer.
+ * Why: Shared by both ways of sending a request.
+ * Security/quality: Anything but 200 with the time-stamp type is refused;
+ *   redirects count as errors.
+ */
+function checkAnswer(status: number, type: string, length: number): void {
+  if (status < 200 || status > 299) throw new Error(`HTTP ${status}`);
+  if (!type.startsWith('application/timestamp-reply')) throw new Error(`Unexpected answer type ${type || '(none)'}`);
+  if (length > MAX_RESPONSE_BYTES) throw new Error('Answer too large');
+}
+
+/**
+ * What: Sends a request with a client certificate (PKCS #12) over HTTPS.
+ * Why: fetch() in Node cannot present a client certificate; node:https can.
+ * Security/quality: Same rules as the plain request: time limit, no
+ *   redirects, size limit. The server certificate is checked against the
+ *   usual roots; `extraCa` exists for tests with a private test root.
+ */
+function postWithCertificate(url: string, body: Uint8Array, timeoutMs: number, credentials: Extract<Credentials, { kind: 'p12' }>, extraCa?: string): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      url,
+      {
+        method: 'POST',
+        headers: { ...REQUEST_HEADERS, 'content-length': String(body.length) },
+        pfx: Buffer.from(credentials.pfx),
+        passphrase: credentials.passphrase,
+        timeout: timeoutMs,
+        ...(extraCa === undefined ? {} : { ca: [...getCACertificates('default'), extraCa] }),
+      },
+      (res) => {
+        try {
+          checkAnswer(res.statusCode ?? 0, String(res.headers['content-type'] ?? ''), Number(res.headers['content-length'] ?? '0'));
+        } catch (error) {
+          res.destroy();
+          reject(error as Error);
+          return;
+        }
+        readLimited(res, () => res.destroy()).then(resolve, reject);
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('Time limit reached')));
+    req.on('error', reject);
+    req.end(Buffer.from(body));
+  });
 }
 
 /**
  * What: Sends one request to one authority and returns the raw answer.
  * Why: Kept apart so tests can replace the network.
- * Security/quality: Time limit, no redirects, size limit, content type check.
+ * Security/quality: Time limit, no redirects, size limit, content type
+ *   check. With log-in data, the "Authorization" header or the client
+ *   certificate is added, and any error text is scrubbed of the secret.
  */
-export async function postRequest(url: string, body: Uint8Array, timeoutMs: number): Promise<Uint8Array> {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/timestamp-query', accept: 'application/timestamp-reply' },
-    body: new Uint8Array(body),
-    redirect: 'error',
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const type = response.headers.get('content-type') ?? '';
-  if (!type.startsWith('application/timestamp-reply')) throw new Error(`Unexpected answer type ${type || '(none)'}`);
-  const length = Number(response.headers.get('content-length') ?? '0');
-  if (length > MAX_RESPONSE_BYTES) throw new Error('Answer too large');
-  // Read piece by piece and stop at the limit: an answer without a length
-  // (or with a false one) must not fill the memory.
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = response.body?.getReader();
-  if (reader === undefined) throw new Error('Empty answer');
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > MAX_RESPONSE_BYTES) {
-      await reader.cancel();
-      throw new Error('Answer too large');
-    }
-    chunks.push(value);
+export async function postRequest(url: string, body: Uint8Array, timeoutMs: number, credentials?: Credentials, extraCa?: string): Promise<Uint8Array> {
+  try {
+    if (credentials?.kind === 'p12') return await postWithCertificate(url, body, timeoutMs, credentials, extraCa);
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: credentials === undefined ? REQUEST_HEADERS : { ...REQUEST_HEADERS, authorization: credentials.header },
+      body: new Uint8Array(body),
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    checkAnswer(response.status, response.headers.get('content-type') ?? '', Number(response.headers.get('content-length') ?? '0'));
+    if (response.body === null) throw new Error('Empty answer');
+    const reader = response.body;
+    return await readLimited(reader, () => void reader.cancel());
+  } catch (error) {
+    throw new Error(scrubSecret(error instanceof Error ? error.message : String(error), credentials));
   }
-  return new Uint8Array(Buffer.concat(chunks));
 }
 
 /**
@@ -190,7 +322,7 @@ export async function postRequest(url: string, body: Uint8Array, timeoutMs: numb
 export async function stampBytes(
   data: Uint8Array,
   authorities: readonly Authority[],
-  options: { readonly timeoutMs?: number; readonly post?: typeof postRequest } = {},
+  options: { readonly timeoutMs?: number; readonly post?: typeof postRequest; readonly credentials?: Credentials; readonly anchors?: AnchorSource } = {},
 ): Promise<{ result?: StampResult; errors: string[] }> {
   const digest = createHash('sha256').update(data).digest();
   const post = options.post ?? postRequest;
@@ -198,11 +330,17 @@ export async function stampBytes(
   for (const authority of authorities) {
     const nonce = randomBytes(8);
     try {
-      const response = await post(authority.url, buildTimeStampRequest(digest, nonce), options.timeoutMs ?? 15_000);
-      const { token, root } = await verifyTimeStamp(response, digest, nonce);
-      return { result: { authority, response, genTime: token.genTime, serial: token.serial, root }, errors };
+      // Log-in data belongs to the authority the user chose and is never
+      // sent to the built-in ones.
+      const credentials = authority.auth === undefined ? undefined : options.credentials;
+      const response = await post(authority.url, buildTimeStampRequest(digest, nonce), options.timeoutMs ?? 15_000, credentials);
+      // Trusted-list anchors only for the user's own authority; the built-in
+      // ones chain to roots every system knows.
+      const { token, root, chain, anchor } = await verifyTimeStamp(response, digest, nonce, authority.builtIn === true ? undefined : options.anchors);
+      const result = { authority, response, genTime: token.genTime, serial: token.serial, root, chain, qualifiedStatement: token.qualifiedStatement };
+      return { result: anchor === undefined ? result : { ...result, anchor }, errors };
     } catch (error) {
-      errors.push(`${authority.name}: ${error instanceof Error ? error.message : String(error)}`);
+      errors.push(`${authority.name}: ${scrubSecret(error instanceof Error ? error.message : String(error), options.credentials)}`);
     }
   }
   return { errors };
