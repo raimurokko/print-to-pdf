@@ -2,7 +2,7 @@
  * What: Live test of reading a secret from the Windows Credential Manager.
  * Why: The unit tests only simulate PowerShell; this proves the real path
  *   on a Windows computer, for a plain name and for a name with spaces and
- *   quotes.
+ *   PowerShell syntax.
  * Security/quality: Runs only on Windows with PTP_WINCRED_LIVE=1. It
  *   creates throw-away entries with random values via cmdkey, reads them
  *   back and deletes them again in every case. On failure it shows the exit
@@ -55,8 +55,12 @@ describe('Windows Credential Manager (live)', { skip: !live }, () => {
     await roundTrip(`print-to-pdf-test-${randomBytes(4).toString('hex')}`);
   });
 
-  it('reads an entry whose name has spaces and quotes', async () => {
-    await roundTrip(`print-to-pdf test "${randomBytes(4).toString('hex')}"`);
+  // cmdkey cannot store double quotes in a name; the name below still holds
+  // what PowerShell would expand or run if it were put into the script
+  // text ($env:, a semicolon, single quotes), so reading it back unchanged
+  // shows the name is passed as data.
+  it('reads an entry whose name has spaces and PowerShell syntax', async () => {
+    await roundTrip(`print-to-pdf test $env:PATH; 'x' ${randomBytes(4).toString('hex')}`);
   });
 
   it('reports a missing entry as not found', async () => {
