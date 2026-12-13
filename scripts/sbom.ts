@@ -241,7 +241,17 @@ if (process.argv.includes('--check')) {
   const stale: string[] = [];
   for (const [file, text] of outputs) {
     const current = await readFile(join(root, file), 'utf8').catch(() => '');
-    if (current !== text) stale.push(file);
+    if (current !== text) {
+      stale.push(file);
+      // Show where the files differ, so a failure in continuous integration
+      // can be understood without rerunning it.
+      const have = current.split('\n');
+      const want = text.split('\n');
+      const at = want.findIndex((line, i) => have[i] !== line);
+      console.error(`${file}: first difference in line ${at + 1}${current.includes('\r') ? ' (file has Windows line ends)' : ''}`);
+      console.error(`  file:     ${JSON.stringify(have[at] ?? '')}`);
+      console.error(`  expected: ${JSON.stringify(want[at] ?? '')}`);
+    }
   }
   if (stale.length > 0) {
     console.error(`Out of date: ${stale.join(', ')}. Run: npm run sbom`);

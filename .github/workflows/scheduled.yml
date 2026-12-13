@@ -1,0 +1,44 @@
+# What: Once a month, checks the built-in reference data live (EU trusted
+#   lists and their keys, Official Journal, veraPDF image, time-stamp
+#   authorities, time servers, filter lists) and runs a long fuzz test of
+#   the XML signature check.
+# Why: Keys, addresses and lists change; a failed run tells the maintainers
+#   before a user meets the problem.
+# Security/quality: Read-only token; actions pinned to commit SHAs; the
+#   reference check runs with --dry-run and changes nothing; the time-stamp
+#   requests carry only the checksum of a fixed text.
+name: Monthly checks
+on:
+  schedule:
+    - cron: '17 5 1 * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  references:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run refs:check -- --dry-run
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+      - name: Long fuzz test of the trusted-list signature check
+        env:
+          FUZZ_RUNS: '20000'
+        run: node --test packages/cli/test/xmlfuzz.test.ts
