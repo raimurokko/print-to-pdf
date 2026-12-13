@@ -317,6 +317,24 @@ Every version is checked before it is published:
 
 Every release comes with a **test report** (`test-report.md`), with checksum in `SHA256SUMS.txt`.
 
+**Continuous checks (from version 0.13):** with every change, all tests, type checking, the build and the bill-of-materials check run automatically on Linux, macOS and Windows (GitHub Actions), plus an end-to-end test with a real browser. Every month the reference data is checked live and the signature check is tested with 20,000 randomly changed lists.
+
+**Origin of release files:** from version 0.13, release files are built in GitHub Actions and carry a signed provenance statement (*build provenance*, Sigstore). To check:
+
+```bash
+gh attestation verify evidence-pdf-chrome-extension-vX.Y.Z.zip --repo raimurokko/print-to-pdf
+```
+
+**Reproducible:** the extension ZIP can be rebuilt from the source byte for byte (fixed order, fixed time from the commit, no compression):
+
+```bash
+git checkout vX.Y.Z && npm ci && npm run build
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" npm run pack -- rebuild.zip
+shasum -a 256 rebuild.zip
+```
+
+The checksum must match the one in `SHA256SUMS.txt`.
+
 ## 11. Standards and rules
 
 | Standard, rule | Relation |

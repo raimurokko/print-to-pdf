@@ -317,6 +317,24 @@ Jede Version wird vor der Veröffentlichung geprüft:
 
 Jedem Release liegt ein **Testbericht** (`test-report.md`) bei, mit Prüfsumme in `SHA256SUMS.txt`.
 
+**Laufende Prüfung (ab Version 0.13):** Bei jeder Änderung laufen alle Tests, die Typprüfung, der Build und die Prüfung der Stückliste automatisch auf Linux, macOS und Windows (GitHub Actions), dazu ein Ende-zu-Ende-Test mit echtem Browser. Monatlich werden die Referenzdaten live geprüft und die Signaturprüfung mit 20 000 zufällig veränderten Listen getestet.
+
+**Herkunft der Release-Dateien:** Release-Dateien werden ab Version 0.13 in GitHub Actions gebaut und mit einem signierten Herkunftsnachweis versehen (*build provenance*, Sigstore). Prüfen:
+
+```bash
+gh attestation verify evidence-pdf-chrome-extension-vX.Y.Z.zip --repo raimurokko/print-to-pdf
+```
+
+**Reproduzierbar:** Das Zip der Erweiterung lässt sich aus dem Quelltext Byte für Byte nachbauen (feste Reihenfolge, feste Zeit aus dem Commit, ohne Kompression):
+
+```bash
+git checkout vX.Y.Z && npm ci && npm run build
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" npm run pack -- nachbau.zip
+shasum -a 256 nachbau.zip
+```
+
+Die Prüfsumme muss mit der in `SHA256SUMS.txt` übereinstimmen.
+
 ## 11. Bezug zu Normen und Regeln
 
 | Norm, Regel | Bezug |

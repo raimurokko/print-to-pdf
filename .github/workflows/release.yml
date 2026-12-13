@@ -1,0 +1,57 @@
+# What: For a version tag (vX.Y.Z), runs all checks, builds the extension
+#   ZIP reproducibly, adds the SBOMs, the test report and SHA256SUMS.txt,
+#   creates signed build-provenance attestations (Sigstore) for them and
+#   puts everything into a draft release.
+# Why: Anyone can then verify where a release file came from
+#   ("gh attestation verify") and rebuild the ZIP to the same checksum.
+#   The maintainer adds the notes and publishes the draft by hand.
+# Security/quality: Only this job may write releases and attestations
+#   (scoped permissions); actions pinned to commit SHAs; the ZIP time comes
+#   from the tagged commit, never from the clock.
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+      - name: Test report (runs tests, type check and SBOM check)
+        run: mkdir -p out && npm run report -- out/test-report.md
+      - run: npm run build
+      - name: Pack, copy SBOMs, checksums
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME}"
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          node scripts/pack-extension.ts "out/evidence-pdf-chrome-extension-${version}.zip"
+          cp sbom/print-to-pdf.cdx.json sbom/print-to-pdf.spdx.json out/
+          cd out && sha256sum evidence-pdf-chrome-extension-*.zip print-to-pdf.cdx.json print-to-pdf.spdx.json test-report.md > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/evidence-pdf-chrome-extension-*.zip
+            out/print-to-pdf.cdx.json
+            out/print-to-pdf.spdx.json
+            out/test-report.md
+            out/SHA256SUMS.txt
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" out/* --draft --verify-tag --title "print-to-pdf ${GITHUB_REF_NAME#v}" --notes "Draft - notes follow."

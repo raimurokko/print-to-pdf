@@ -79,7 +79,7 @@ npm test
 npm run typecheck
 ```
 
-**Verfahren:** Wie ein Beleg entsteht, was er zeigt und was nicht, und wie Dritte ihn ohne dieses Werkzeug prüfen, beschreibt die [Verfahrensdokumentation](docs/verfahren.md) (Entwurf, anwaltliche Durchsicht ausstehend). Jedem Release liegt ein Testbericht bei (`npm run report`).
+**Verfahren:** Wie ein Beleg entsteht, was er zeigt und was nicht, und wie Dritte ihn ohne dieses Werkzeug prüfen, beschreibt die [Verfahrensdokumentation](docs/verfahren.md) (Entwurf, anwaltliche Durchsicht ausstehend). Jedem Release liegt ein Testbericht bei (`npm run report`). Ab Version 0.13 werden Release-Dateien in GitHub Actions gebaut, mit signiertem Herkunftsnachweis (`gh attestation verify`); das Zip der Erweiterung ist reproduzierbar (`npm run pack`).
 
 **Herkunft und Verwahrung:** Jeder Beleg hat eine feste Kennung (`captureId`), unterscheidet Original (Web-Archiv) und Abgeleitetes (PDF, Bildschirmfoto, Text), listet alle Veränderungen durch die Erfassung und enthält einen technischen Bericht (`capture-report.md`) im Aufbau des Berkeley Protocol. Neben dem Ordner beginnt eine **Verwahrkette** (`print-to-pdf custody` für spätere Ereignisse). Angaben zur erfassenden Person stehen nur als Pseudonym im Beleg; Klarname und IP auf Wunsch nur **versiegelt** daneben (`--private-record`).
 
@@ -172,7 +172,7 @@ npm test
 npm run typecheck
 ```
 
-**Method:** how a capture is made, what it shows and what it does not, and how third parties check it without this tool is described in the [method document](docs/method.md) (draft, legal review pending). Every release comes with a test report (`npm run report`).
+**Method:** how a capture is made, what it shows and what it does not, and how third parties check it without this tool is described in the [method document](docs/method.md) (draft, legal review pending). Every release comes with a test report (`npm run report`). From version 0.13, release files are built in GitHub Actions with a signed provenance statement (`gh attestation verify`); the extension ZIP is reproducible (`npm run pack`).
 
 **Origin and custody:** every capture has a fixed identifier (`captureId`), tells original (web archive) from derived (PDF, screenshot, text), lists every change capturing made, and contains a technical report (`capture-report.md`) in the Berkeley Protocol layout. Next to the folder, a **chain of custody** starts (`print-to-pdf custody` for later events). Details of the person capturing are in the capture only as a pseudonym; real name and IP, on request, only **sealed** next to it (`--private-record`).
 

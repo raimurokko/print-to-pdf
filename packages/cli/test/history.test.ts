@@ -47,7 +47,8 @@ describe('capture history (command line)', () => {
       const saved = await save(out);
       assert.ok(saved.custodyPath?.endsWith(`${saved.id}_custody.jsonl`));
       assert.equal(saved.privatePath, join(out, privateRecordName(saved.id)));
-      assert.equal(((await stat(saved.privatePath as string)).mode & 0o777).toString(8), '600');
+      // Windows has no POSIX file modes; access there follows the user profile's folder rights.
+      if (process.platform !== 'win32') assert.equal(((await stat(saved.privatePath as string)).mode & 0o777).toString(8), '600');
       const manifest = JSON.parse(await readFile(join(saved.folder, 'manifest.json'), 'utf8'));
       assert.equal(manifest.captureId, saved.record.captureId);
       assert.match(manifest.privateRecord.sha256, /^[0-9a-f]{64}$/u);

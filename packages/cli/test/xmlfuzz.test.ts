@@ -41,7 +41,7 @@ describe('fuzzing the trusted-list check', () => {
   it('never reads a changed list differently from the original', () => {
     const original = reading(LOTL);
     const next = random(20261213);
-    const runs = 400;
+    const runs = Number(process.env["FUZZ_RUNS"] ?? 400);
     let passed = 0;
     for (let i = 0; i < runs; i += 1) {
       const copy = new Uint8Array(LOTL);
