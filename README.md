@@ -79,6 +79,8 @@ npm test
 npm run typecheck
 ```
 
+**Verfahren:** Wie ein Beleg entsteht, was er zeigt und was nicht, und wie Dritte ihn ohne dieses Werkzeug prüfen, beschreibt die [Verfahrensdokumentation](docs/verfahren.md) (Entwurf, anwaltliche Durchsicht ausstehend). Jedem Release liegt ein Testbericht bei (`npm run report`).
+
 **Erfassungsprotokoll:** Jeder Beleg enthält `capture-log.json` mit allen Schritten der Aufnahme (Zeiten, Ergebnis), Umgebung und Einstellungen – gelistet im Manifest und damit vom Zeitstempel erfasst. So lässt sich das Verfahren später nachvollziehen und wiederholen.
 
 **Medienliste:** [`docs/media.md`](docs/media.md) zeigt rund 120 Quellen aus allen Kontinenten – Behörden, Fachmedien und Nachrichtenseiten – mit Prüfdatum und Ergebnis. Die Daten stehen in [`sites/media.json`](sites/media.json). Neu prüfen mit `npm run sites:check` (nur eine Quelle: `-- --only heise-security`, ein Land: `-- --country FR`). Es werden nur Messwerte gespeichert, keine Artikeltexte.
@@ -167,6 +169,8 @@ npm install
 npm test
 npm run typecheck
 ```
+
+**Method:** how a capture is made, what it shows and what it does not, and how third parties check it without this tool is described in the [method document](docs/method.md) (draft, legal review pending). Every release comes with a test report (`npm run report`).
 
 **Capture log:** every capture contains `capture-log.json` with all steps of the capture (times, result), environment and settings – listed in the manifest and so covered by the time-stamp. The procedure can be followed and repeated later.
 

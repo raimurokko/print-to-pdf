@@ -1,0 +1,279 @@
+[Deutsche Fassung](verfahren.md)
+
+# Method: saving web pages as evidence
+
+- **Applies to:** print-to-pdf from version 0.9.0 (command line and Chrome extension)
+- **As of:** 2026-12-13
+- **Status:** draft. A review by a lawyer is still pending. This document describes the method and its limits. It is not legal advice and no promise that a capture will be accepted in court.
+
+This document is for everyone who wants to **understand, assess or check** captures made with print-to-pdf: analysts, experts, lawyers, courts. How to use the tool is described in the [guide](guide.md).
+
+## Contents
+
+1. [Purpose and scope](#1-purpose-and-scope)
+2. [Terms](#2-terms)
+3. [Principles](#3-principles)
+4. [How a capture is made](#4-how-a-capture-is-made)
+5. [What is created](#5-what-is-created)
+6. [Safeguards](#6-safeguards)
+7. [What a capture shows – and what it does not](#7-what-a-capture-shows--and-what-it-does-not)
+8. [Sources of error and how they show](#8-sources-of-error-and-how-they-show)
+9. [Checking by third parties, step by step](#9-checking-by-third-parties-step-by-step)
+10. [Testing the tool](#10-testing-the-tool)
+11. [Standards and rules](#11-standards-and-rules)
+
+---
+
+## 1. Purpose and scope
+
+print-to-pdf saves a web page so that later it can be shown:
+- **what** the server delivered at a certain time;
+- **when** that was;
+- **from which server** and over which connection;
+- **how** the capture was made;
+- that the files **have not been changed since**.
+
+The method applies to publicly reachable web pages. For pages behind a sign-in, a consent window or a bot check, there is the Chrome extension. It saves the view of the person in front of the screen (section 4.2).
+
+## 2. Terms
+
+| Term | Meaning |
+|---|---|
+| **Capture** | A folder (or a ZIP file) with all files of one capture. Name: date, time, page name, ending `__ptp`. |
+| **Capturing** | The one-time process: load the page, print it, write the files, compute checksums, time-stamp. |
+| **Manifest** | `manifest.json`: list of all files of the capture with SHA-256 checksum. |
+| **Time-stamp** | `manifest.tsr`: confirmation by an independent time-stamp authority (RFC 3161) that the manifest existed at that time. |
+| **Qualified time-stamp** | Time-stamp by a qualified trust service provider under eIDAS. Whether the authority was qualified, the tool checks in the EU trusted lists (`manifest.tsr.json`). |
+| **Capture log** | `capture-log.json`: every step of capturing with times, plus environment and settings. |
+| **Network facts** | Part `network` of the record (JSON): redirects, server IP, response headers, TLS certificate chain, DNS answer. |
+| **Reference data** | Outside data the tool relies on (EU trusted-list keys, time servers, filter lists …), with state and check date in `references.json`. |
+
+## 3. Principles
+
+The method follows the standard **ISO/IEC 27037** (guidelines for identification, collection, acquisition and preservation of digital evidence). The standard names goals; print-to-pdf meets them like this:
+
+| Principle | How |
+|---|---|
+| **Relevance:** only what belongs to the matter | Exactly the given address is saved, no other pages. |
+| **Reliability:** the result is correct and undisturbed | Fresh, empty browser environment per page; no clicks, no consent, no getting around barriers; time from an official source (PTB, protected with NTS). |
+| **Sufficiency:** enough to show the matter | Print view as PDF/A, optionally screen view (MHTML, screenshot), web archive (WACZ), text version, network facts. |
+| **Auditable** | Capture log with every step; this document; open source code. |
+| **Repeatable** | Same settings and same version give the same method. The page itself may change (section 7). |
+| **Justifiable** | Every decision of the method is explained here or in the source code. |
+| **Unchanged** | Checksums of all files in the manifest, time-stamp over the manifest. A captured file is never changed afterwards. |
+
+## 4. How a capture is made
+
+### 4.1 Command line (standard way)
+
+Before the first page of a run:
+1. **Time:** the computer clock is compared with a time server. Default is the German national metrology institute (PTB), protected with NTS (RFC 8915). Measured offset and method are in the record (`retrieval.clock`). All times in the capture are corrected by this offset.
+2. **Ad filter:** ad and tracker lists from a fixed source are loaded (at most weekly). Only blocking and hiding rules are used, never scripts.
+3. **Checker:** if veraPDF is available, it is prepared for the PDF/A check.
+
+For each page (names match the entries in `capture-log.json`):
+
+| Step | What happens |
+|---|---|
+| `open-browser-context` | A new, empty browser context without cookies or history (Chrome in the background, sandbox on). |
+| `ad-filter` | Network requests to ad and tracker services are blocked. The main page is never blocked. |
+| `load-page` | The address is loaded. If the server answers with an error (4xx, 5xx), no capture is made. |
+| `wait-for-quiet-network` | Wait until no requests are running. |
+| `scroll-for-lazy-content` | Slow scrolling to the end so that late-loading images appear; then wait again. |
+| `hide-ad-boxes` | Remaining ad spaces are hidden by a style sheet. The page content (DOM) is not changed. |
+| `print-and-read-page` | Print as PDF with Chrome's own print function: the page's print view, without backgrounds, A4, header and footer with title, address, time and page number. Text and page facts are read from a copy of the page; the page itself does not see this. |
+| `record-web-archive` | All answers of loading are taken over for the web archive. |
+| `network-facts` | Redirects, server IP, headers, TLS chain and a DNS query are put together; personal data is blacked out (section 6). |
+| `check-pdfa` | The PDF is completed as PDF/A-2 and, if available, checked with veraPDF. |
+| `build-web-archive` | The web archive (WACZ) is built. |
+| `write-record` | The record (JSON) is written (with the checksums of PDF, text version and extra files). |
+| `build-pdfa3-copy` | A PDF/A-3 copy with the record and the text version embedded. |
+
+Afterwards, no longer in the log:
+- The **manifest** lists all files with checksum, including the capture log.
+- A **time-stamp** is obtained over the manifest. Only its SHA-256 checksum is sent, never content. Every answer is checked right away: checksum, random value (nonce), signature, certificate meant for time-stamps, chain to a trusted root.
+- **With your own time-stamp authority**, the tool checks whether it was listed as a "granted" qualified time-stamp service in the EU trusted list at the time of the stamp (`manifest.tsr.json`).
+- A line in `index.jsonl` makes the capture easy to find.
+
+### 4.2 Chrome extension
+
+The extension saves the page **as it is currently loaded in the person's browser**. This makes pages after sign-in or consent possible. Differences to the command line:
+- There is no fresh browser context. The page shows what this person sees. Ads depend on the browser's settings (`adBlocking.mode` = `browser`).
+- The time comes from the computer clock (`clock.method` = `system`).
+- Screen view and web archive contain the person's own view. They are therefore only possible after a double confirmation and are marked in the record (`privateViewCapture`). For the web archive the page is loaded again (`reloadedForArchive`). Sign-in headers and sent form data are never stored.
+- The time-stamp can be switched on and is off by default. The certificate chain is checked by `print-to-pdf validate`.
+- Network facts are not available there yet.
+
+## 5. What is created
+
+| File | Role in the capture |
+|---|---|
+| `…_pdfa2u.pdf` (or `2a`/`2b`) | **The evidence**: print view as PDF/A-2 with header and footer. |
+| `….json` | **Record**: addresses, times, clock, files with checksums, marking (TLP), page facts, network facts. |
+| `….md` | Text version of the article; **derived**, a working aid, not evidence. |
+| `….mhtml`, `….png`, `….wacz` | Screen view, screenshot and web archive; additional. |
+| `…_pdfa3u.pdf` | PDF/A-3 copy with the record and the text version embedded. |
+| `capture-log.json` | Capture log (section 4). |
+| `manifest.json` | Checksums of all files above. |
+| `manifest.tsr` | Time-stamp over `manifest.json`. |
+| `manifest.tsr.json` | Only with your own authority: result of the qualification check. |
+
+The exact fields are described by the JSON schemas in the folder [`schema/`](../schema).
+
+## 6. Safeguards
+
+**Unchanged files**
+- **SHA-256** for every file in the manifest. The manifest is protected by the **RFC 3161 time-stamp**, so any later change of even one character shows.
+- **No overwriting:** every file is created with "must not exist".
+
+**Time**
+- Retrieval time from an official time source (PTB), protected with NTS. If it is not reachable, the record says so.
+- Cross-check: if retrieval time and time-stamp time differ by more than 10 minutes, the tool warns.
+
+**Qualified time-stamp**
+- Check against the signed **EU trusted lists**. The trust anchors are the keys published in the **Official Journal of the EU**; key changes are followed through the Commission's transition lists.
+- What counts is the status **at the time of the stamp**.
+- An out-of-date list never counts as a confirmation.
+
+**Origin**
+- Network facts from Chrome's own connection: server IP, redirects, TLS version and certificate chain with checksums.
+- A DNS query as a cross-check.
+
+**No influence on the page**
+- Nothing is clicked, nothing is agreed to, and no barrier is got around (consent window, paywall, CAPTCHA, bot check).
+- Recognised bot check pages are reported and marked in the record.
+- The ad filter blocks requests and hides spaces; it does not change text and adds no code.
+
+**Privacy**
+- The user's own IP address does not appear in the capture; if it is in an address, it is replaced.
+- In the network facts, cookie values, echoed client addresses and private server addresses are blacked out.
+- The capture log holds no user or computer names and no paths.
+
+**Isolation**
+- The command line uses a fresh context per page.
+- Chrome's sandbox is never switched off.
+- Text is read in a sealed-off copy of the page.
+
+**Traceable supply chain**
+- Open source code with a bill of materials (SBOM) and licence list per release.
+- Pinned checking tools (veraPDF image by digest).
+- `references.json` with state and check date of all outside data.
+
+## 7. What a capture shows – and what it does not
+
+**A capture shows:**
+- that the named server delivered this content **to this tool** at the stated time;
+- that the files are **unchanged since the time-stamp**, if checksums and time-stamp are valid;
+- with which method, version and settings this was done.
+
+**A capture does not show:**
+- **that the content is true.** It shows what was published, not whether it is correct.
+- **what other people saw.** Pages can look different by country, language, device, sign-in, cookie choice or chance (A/B tests). The command line sees a page without sign-in and without cookies.
+- **that the page looked the same before or after.** A capture is about exactly one point in time.
+- **the screen view** in the PDF. The PDF is the **print view** the page provides for printing; screen view and screenshot are additional.
+- **ads.** Blocked ads and trackers are missing on purpose. What was blocked is stated in the record (`adBlocking`).
+- **content behind barriers.** If the page shows a consent window, a paywall or a bot check, the capture shows exactly that.
+- **for sure the server behind a service such as a CDN.** The server IP is the other end of the connection; with content networks or proxies that is not the origin server. Through a proxy in your own network, it reads `REDACTED-PRIVATE`.
+- **which address the browser got from DNS.** The DNS query is a separate query afterwards; Chrome may use another DNS service.
+- **a legal assessment.** With the default authorities (DigiCert, Sectigo) the time-stamp is not qualified. Only a qualified time-stamp has, in the EU, the legal presumption of correct time and integrity (eIDAS Art. 41(2)). In a dispute, the court decides on the value as evidence.
+- **what happened to the capture afterwards.** Copies and hand-overs outside the tool are not recorded.
+- **whether an address carries opaque identifiers.** Bot check pages sometimes add coded values; recognised IP addresses are blacked out, other identifiers are not.
+
+The **text version** (`.md`), page facts and identifiers are derived by machine and serve the work. A date read only from the page text is marked as less reliable (`confidence: low`).
+
+## 8. Sources of error and how they show
+
+| Source of error | How it shows |
+|---|---|
+| Wrong computer clock | Comparison with PTB (`retrieval.clock`); warning if retrieval time and time-stamp are far apart. |
+| Time server not reachable | `clock.method` = `ntp` or `system`, with the reason. |
+| Page not fully loaded | Waiting and scrolling in the log; on very long pages, images at the bottom may be missing. |
+| Bot check, consent window, paywall | Warning while saving, note in the record (`notes`); the media list shows known cases. |
+| Ad filter blocks too much | Number of blocked requests in the record; compare with `--no-adblock`. |
+| PDF is not valid PDF/A | Result of the veraPDF check in the record; "not checked" if no checker was available. |
+| Time-stamp authority not reachable | Warning; the capture is complete, only `manifest.tsr` is missing. |
+| Trusted list not reachable or out of date | `trustedList.outcome` = `unavailable` or `list-expired`; the level falls back. |
+| File changed, deleted or added later | `print-to-pdf validate`, or the check in section 9. |
+| Outdated reference data in the tool | `print-to-pdf --version` shows the state; warning if a check is long overdue. |
+| Error in the tool itself | Tests, checks and test report per release (section 10); open source code. |
+
+## 9. Checking by third parties, step by step
+
+All steps work **without print-to-pdf**, with freely available tools. Run the commands in the capture folder. (`jq` reads JSON; on Linux, `shasum -a 256` is also called `sha256sum`.)
+
+**1. Are all files unchanged?**
+
+```bash
+jq -r '.files[] | "\(.sha256)  \(.path)"' manifest.json | shasum -a 256 -c
+```
+
+Every line must show `OK`.
+
+**2. Did the manifest exist at the stated time?**
+
+```bash
+openssl ts -verify -data manifest.json -in manifest.tsr -CAfile /etc/ssl/cert.pem
+openssl ts -reply -in manifest.tsr -text | grep -i "time stamp"
+```
+
+`Verification: OK` confirms the time-stamp; the second line shows the time. On Linux the file with root certificates is usually `/etc/ssl/certs/ca-certificates.crt`. For qualified authorities with an EU root, use the certificate from the trusted list:
+
+```bash
+jq -r .timestamp.anchorCertificate manifest.tsr.json > anchor.pem
+openssl ts -verify -data manifest.json -in manifest.tsr -CAfile anchor.pem -partial_chain
+```
+
+**3. Was the time-stamp authority qualified?** `manifest.tsr.json` names country, list, provider and service. This can be looked up in the European Commission's eIDAS dashboard (<https://eidas.ec.europa.eu/efda/>), or with `print-to-pdf validate`, which checks the signed lists again.
+
+**4. Is the PDF valid PDF/A?** With veraPDF, the reference checker of the PDF Association:
+
+```bash
+docker run --rm --network none -v "$PWD":/data:ro verapdf/cli@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733 --flavour 2u /data/<file>_pdfa2u.pdf
+```
+
+The level (`2u`, `2a`, `2b`) is in the file name. The image is the one the tool uses (veraPDF 1.30.4, pinned by digest). The output must contain `isCompliant="true"`.
+
+**5. Is the web archive fine?** With py-wacz (`pip install wacz`):
+
+```bash
+wacz validate -f <file>.wacz
+```
+
+It can be replayed with ReplayWeb.page (<https://replayweb.page>), also without an internet connection.
+
+**6. Which certificate did the server have?**
+
+```bash
+jq -r '.network.tls.certificates[0].pem' <file>.json > server.pem
+openssl x509 -in server.pem -noout -subject -issuer -dates -fingerprint -sha256
+```
+
+With the SHA-256 fingerprint the certificate can be looked up in public Certificate Transparency logs, for example at <https://crt.sh>.
+
+**7. How was it captured?** `capture-log.json` shows every step with time and result, the tool version, browser, operating system and settings. With the same version and settings the method can be repeated. The result may differ if the page has changed.
+
+## 10. Testing the tool
+
+Every version is checked before it is published:
+- automatic tests (several hundred) for all parts, including forgery and random tests of the signature check;
+- type checking;
+- bill of materials (SBOM) and licence list;
+- check of the reference data (`npm run refs:check`, at most 7 days before the release);
+- a public **media list** with more than 100 sources from all continents and their check result ([`media.md`](media.md)).
+
+Every release comes with a **test report** (`test-report.md`), with checksum in `SHA256SUMS.txt`.
+
+## 11. Standards and rules
+
+| Standard, rule | Relation |
+|---|---|
+| ISO/IEC 27037 | Guidelines for digital evidence; principles in section 3. No certification. |
+| ISO 19005 (PDF/A) | Archive format of the evidence (PDF/A-2, copy PDF/A-3). |
+| ISO 28500 (WARC), WACZ | Format of the web archive. |
+| RFC 3161, RFC 5816 | Time-stamp over the manifest. |
+| RFC 8915 (NTS) | Protected time query. |
+| eIDAS (Regulation (EU) No 910/2014), Art. 41 | Legal effect of qualified electronic time-stamps. |
+| ETSI EN 319 422, ETSI TS 119 612 | "Qualified" statement in the time-stamp; structure of the trusted lists. |
+| TLP 2.0 (FIRST) | Marking for sharing. |
+
+print-to-pdf makes **no** claim of certification under these standards. It uses them as a yardstick.

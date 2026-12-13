@@ -1,6 +1,6 @@
 {
   "name": "print-to-pdf",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Save web pages as evidence PDFs with header, footer and a machine-readable sidecar record.",
   "private": true,
   "license": "MIT",
@@ -18,7 +18,8 @@
     "sbom": "node scripts/sbom.ts",
     "sbom:check": "node scripts/sbom.ts --check",
     "sites:check": "node scripts/sites-check.ts",
-    "refs:check": "node scripts/refs-check.ts"
+    "refs:check": "node scripts/refs-check.ts",
+    "report": "node scripts/test-report.ts"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

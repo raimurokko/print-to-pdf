@@ -1,0 +1,279 @@
+[English version](method.md)
+
+# Verfahrensdokumentation: Webseiten als Beleg sichern
+
+- **Gilt für:** print-to-pdf ab Version 0.9.0 (Kommandozeile und Chrome-Erweiterung)
+- **Stand:** 2026-12-13
+- **Status:** Entwurf. Eine anwaltliche Durchsicht steht noch aus. Dieses Dokument beschreibt das Verfahren und seine Grenzen. Es ist keine Rechtsberatung und keine Zusage, dass ein Beleg vor Gericht anerkannt wird.
+
+Diese Dokumentation richtet sich an alle, die Belege von print-to-pdf **verstehen, bewerten oder selbst prüfen** wollen: Analystinnen, Gutachter, Anwältinnen, Gerichte. Wie man das Werkzeug bedient, steht in der [Anleitung](anleitung.md).
+
+## Inhalt
+
+1. [Zweck und Geltung](#1-zweck-und-geltung)
+2. [Begriffe](#2-begriffe)
+3. [Grundsätze](#3-grundsätze)
+4. [Ablauf einer Erfassung](#4-ablauf-einer-erfassung)
+5. [Was entsteht](#5-was-entsteht)
+6. [Schutzmaßnahmen](#6-schutzmaßnahmen)
+7. [Was ein Beleg zeigt – und was nicht](#7-was-ein-beleg-zeigt--und-was-nicht)
+8. [Fehlerquellen und wie sie sichtbar werden](#8-fehlerquellen-und-wie-sie-sichtbar-werden)
+9. [Prüfung durch Dritte, Schritt für Schritt](#9-prüfung-durch-dritte-schritt-für-schritt)
+10. [Prüfung des Werkzeugs](#10-prüfung-des-werkzeugs)
+11. [Bezug zu Normen und Regeln](#11-bezug-zu-normen-und-regeln)
+
+---
+
+## 1. Zweck und Geltung
+
+print-to-pdf sichert eine Webseite so, dass später nachvollziehbar ist:
+- **was** der Server zu einem bestimmten Zeitpunkt geliefert hat;
+- **wann** das war;
+- **von welchem Server** und über welche Verbindung;
+- **wie** die Sicherung entstand;
+- dass die Dateien **seither nicht verändert** wurden.
+
+Das Verfahren gilt für öffentlich erreichbare Webseiten. Für Seiten hinter einer Anmeldung, einem Zustimmungsfenster oder einer Bot-Abwehr gibt es die Chrome-Erweiterung. Sie sichert die Ansicht der Person, die gerade vor dem Bildschirm sitzt (Abschnitt 4.2).
+
+## 2. Begriffe
+
+| Begriff | Bedeutung |
+|---|---|
+| **Beleg** | Ein Ordner (oder eine ZIP-Datei) mit allen Dateien einer Erfassung. Name: Datum, Uhrzeit, Seitenname, Endung `__ptp`. |
+| **Erfassung** | Der einmalige Vorgang: Seite laden, drucken, Dateien schreiben, Prüfsummen bilden, stempeln. |
+| **Manifest** | `manifest.json`: Liste aller Dateien des Belegs mit SHA-256-Prüfsumme. |
+| **Zeitstempel** | `manifest.tsr`: Bestätigung einer unabhängigen Zeitstempelstelle nach RFC 3161, dass es das Manifest zu diesem Zeitpunkt gab. |
+| **Qualifizierter Zeitstempel** | Zeitstempel eines qualifizierten Vertrauensdiensteanbieters nach eIDAS. Ob die Stelle qualifiziert war, prüft das Werkzeug in den EU-Vertrauenslisten (`manifest.tsr.json`). |
+| **Erfassungsprotokoll** | `capture-log.json`: jeder Schritt der Erfassung mit Zeiten, dazu Umgebung und Einstellungen. |
+| **Netzbelege** | Teil `network` im Beleg-JSON: Weiterleitungen, Server-IP, Antwort-Kopfzeilen, TLS-Zertifikatskette, DNS-Antwort. |
+| **Referenzdaten** | Von außen übernommene Daten, auf die das Werkzeug baut (Schlüssel der EU-Vertrauensliste, Zeitserver, Filterlisten …), mit Stand und Prüfdatum in `references.json`. |
+
+## 3. Grundsätze
+
+Das Verfahren orientiert sich an der Norm **ISO/IEC 27037** (Leitlinien zum Identifizieren, Sammeln, Erfassen und Sichern digitaler Beweise). Diese Norm nennt Ziele; print-to-pdf setzt sie so um:
+
+| Grundsatz | Umsetzung |
+|---|---|
+| **Relevanz:** nur, was zur Sache gehört | Es wird genau die angegebene Adresse gesichert, keine weiteren Seiten. |
+| **Zuverlässigkeit:** das Ergebnis ist richtig und ungestört | Frische, leere Browser-Umgebung je Seite; keine Klicks, keine Zustimmung, kein Umgehen von Schranken; Zeit von einer amtlichen Quelle (PTB, geschützt mit NTS). |
+| **Hinlänglichkeit:** genug, um die Sache zu belegen | Druckansicht als PDF/A, auf Wunsch Bildschirmansicht (MHTML, Bildschirmfoto), Web-Archiv (WACZ), Textfassung, Netzbelege. |
+| **Nachvollziehbar** | Erfassungsprotokoll mit jedem Schritt; diese Verfahrensdokumentation; offener Quelltext. |
+| **Wiederholbar** | Gleiche Einstellungen und gleiche Version ergeben das gleiche Verfahren. Die Seite selbst kann sich aber ändern (Abschnitt 7). |
+| **Begründbar** | Jede Entscheidung des Verfahrens ist hier oder im Quelltext begründet. |
+| **Unverändert** | Prüfsummen aller Dateien im Manifest, Zeitstempel über das Manifest. Die erfasste Datei wird nie nachträglich verändert. |
+
+## 4. Ablauf einer Erfassung
+
+### 4.1 Kommandozeile (Standardweg)
+
+Vor der ersten Seite eines Laufs:
+1. **Zeit:** Die Uhr des Rechners wird mit einem Zeitserver abgeglichen. Standard ist die Physikalisch-Technische Bundesanstalt (PTB), geschützt mit NTS (RFC 8915). Gemessene Abweichung und Verfahren stehen im Beleg (`retrieval.clock`). Alle Zeiten im Beleg sind um diese Abweichung berichtigt.
+2. **Werbefilter:** Werbe- und Trackerlisten aus fester Quelle werden geladen (höchstens wöchentlich). Es werden nur Sperr- und Ausblenderegeln genutzt, nie Skripte.
+3. **Prüfer:** Ist veraPDF verfügbar, wird es für die PDF/A-Prüfung vorbereitet.
+
+Für jede Seite (die Namen entsprechen den Einträgen in `capture-log.json`):
+
+| Schritt | Was geschieht |
+|---|---|
+| `open-browser-context` | Ein neuer, leerer Browser-Kontext ohne Cookies und ohne Verlauf (Chrome im Hintergrund, Sandbox an). |
+| `ad-filter` | Netzanfragen zu Werbe- und Trackerdiensten werden gesperrt. Die Hauptseite wird nie gesperrt. |
+| `load-page` | Die Adresse wird geladen. Antwortet der Server mit einem Fehler (4xx, 5xx), entsteht kein Beleg. |
+| `wait-for-quiet-network` | Warten, bis keine Anfragen mehr laufen. |
+| `scroll-for-lazy-content` | Langsames Scrollen bis zum Ende, damit nachgeladene Bilder erscheinen; danach wieder warten. |
+| `hide-ad-boxes` | Verbliebene Werbeflächen werden per Stylesheet ausgeblendet. Der Seiteninhalt (DOM) wird nicht verändert. |
+| `print-and-read-page` | Druck als PDF über Chromes eigene Druckfunktion: Druckansicht der Seite, ohne Hintergründe, A4, Kopf- und Fußzeile mit Titel, Adresse, Zeit und Seitenzahl. Dabei werden Text und Seitendaten aus einer Kopie der Seite gelesen; die Seite selbst sieht davon nichts. |
+| `record-web-archive` | Alle Antworten des Ladens werden für das Web-Archiv übernommen. |
+| `network-facts` | Weiterleitungen, Server-IP, Kopfzeilen, TLS-Kette und eine DNS-Abfrage werden zusammengestellt; persönliche Daten werden geschwärzt (Abschnitt 6). |
+| `check-pdfa` | Das PDF wird zu PDF/A-2 ergänzt und, falls verfügbar, mit veraPDF geprüft. |
+| `build-web-archive` | Das Web-Archiv (WACZ) wird gebaut. |
+| `write-record` | Das Beleg-JSON wird geschrieben (mit den Prüfsummen von PDF, Textfassung und Zusatzdateien). |
+| `build-pdfa3-copy` | Eine PDF/A-3-Kopie, in die Beleg-JSON und Textfassung eingebettet sind. |
+
+Danach, nicht mehr im Protokoll:
+- Das **Manifest** listet alle Dateien mit Prüfsumme, auch das Erfassungsprotokoll.
+- Ein **Zeitstempel** wird über das Manifest geholt. Gesendet wird nur dessen SHA-256-Prüfsumme, nie Inhalt. Jede Antwort wird sofort geprüft: Prüfsumme, Zufallswert (Nonce), Signatur, Zertifikat für Zeitstempel, Kette bis zu einer vertrauenswürdigen Wurzel.
+- **Bei einer eigenen Zeitstempelstelle** wird geprüft, ob sie zum Zeitpunkt des Stempels in der EU-Vertrauensliste als qualifizierter Zeitstempeldienst „granted“ war (`manifest.tsr.json`).
+- Eine Zeile in `index.jsonl` macht den Beleg auffindbar.
+
+### 4.2 Chrome-Erweiterung
+
+Die Erweiterung sichert die Seite **so, wie sie im Browser der Person gerade geladen ist**. Damit sind auch Seiten nach Anmeldung oder Zustimmung möglich. Unterschiede zur Kommandozeile:
+- Es gibt keinen frischen Browser-Kontext. Die Seite zeigt, was diese Person sieht. Werbung hängt von den Einstellungen des Browsers ab (`adBlocking.mode` = `browser`).
+- Die Zeit kommt von der Uhr des Rechners (`clock.method` = `system`).
+- Bildschirmansicht und Web-Archiv enthalten die eigene Ansicht. Sie sind deshalb nur nach doppelter Bestätigung möglich und im Beleg vermerkt (`privateViewCapture`). Für das Web-Archiv wird die Seite neu geladen (`reloadedForArchive`). Anmelde-Kopfzeilen und gesendete Formulardaten werden dabei nie gespeichert.
+- Der Zeitstempel ist abschaltbar und standardmäßig aus. Die Zertifikatskette prüft erst `print-to-pdf validate`.
+- Netzbelege gibt es dort noch nicht.
+
+## 5. Was entsteht
+
+| Datei | Rolle im Beleg |
+|---|---|
+| `…_pdfa2u.pdf` (bzw. `2a`/`2b`) | **Maßgebliche Sicherung**: Druckansicht als PDF/A-2 mit Kopf- und Fußzeile. |
+| `….json` | **Beleg-Daten**: Adressen, Zeiten, Uhr, Dateien mit Prüfsummen, Kennzeichnung (TLP), Seitendaten, Netzbelege. |
+| `….md` | Textfassung des Artikels; **abgeleitet**, eine Arbeitshilfe, keine Sicherung. |
+| `….mhtml`, `….png`, `….wacz` | Bildschirmansicht, Bildschirmfoto und Web-Archiv; ergänzend. |
+| `…_pdfa3u.pdf` | PDF/A-3-Kopie mit eingebettetem Beleg-JSON und Textfassung. |
+| `capture-log.json` | Erfassungsprotokoll (Abschnitt 4). |
+| `manifest.json` | Prüfsummen aller oben genannten Dateien. |
+| `manifest.tsr` | Zeitstempel über `manifest.json`. |
+| `manifest.tsr.json` | Nur bei eigener Zeitstempelstelle: Ergebnis der Qualifikationsprüfung. |
+
+Die genauen Felder beschreiben die JSON-Schemas im Ordner [`schema/`](../schema).
+
+## 6. Schutzmaßnahmen
+
+**Unverändertheit**
+- **SHA-256** für jede Datei im Manifest. Das Manifest ist durch den **RFC-3161-Zeitstempel** gesichert; damit zeigt jede spätere Änderung auch nur eines Zeichens.
+- **Kein Überschreiben:** Jede Datei wird mit „darf nicht existieren“ angelegt.
+
+**Zeit**
+- Abrufzeit von einer amtlichen Zeitquelle (PTB), geschützt mit NTS. Fällt sie aus, wird das im Beleg vermerkt.
+- Abgleich: Weichen Abrufzeit und Zeit des Zeitstempels um mehr als 10 Minuten ab, warnt das Werkzeug.
+
+**Qualifizierter Zeitstempel**
+- Prüfung gegen die signierten **EU-Vertrauenslisten**. Vertrauensanker sind die im **Amtsblatt der EU** veröffentlichten Schlüssel; Schlüsselwechsel werden über die Übergangslisten der Kommission nachvollzogen.
+- Maßgeblich ist der Status **zum Zeitpunkt des Stempels**.
+- Eine abgelaufene Liste zählt nie als Bestätigung.
+
+**Herkunft**
+- Netzbelege aus Chromes eigener Verbindung: Server-IP, Weiterleitungen, TLS-Version und Zertifikatskette mit Prüfsummen.
+- DNS-Abfrage zum Abgleich.
+
+**Keine Beeinflussung der Seite**
+- Es wird nichts angeklickt, nichts zugestimmt und keine Schranke umgangen (Zustimmungsfenster, Bezahlschranke, CAPTCHA, Bot-Abwehr).
+- Erkannte Bot-Abwehrseiten werden gemeldet und im Beleg vermerkt.
+- Der Werbefilter sperrt Anfragen und blendet Flächen aus; er verändert keinen Text und fügt keinen Code ein.
+
+**Datenschutz**
+- Die eigene IP-Adresse erscheint nicht im Beleg; steht sie in einer Adresse, wird sie ersetzt.
+- In den Netzbelegen werden Cookie-Werte, gespiegelte Client-Adressen und private Server-Adressen geschwärzt.
+- Das Erfassungsprotokoll enthält keine Benutzer- oder Rechnernamen und keine Pfade.
+
+**Isolation**
+- Die Kommandozeile nutzt je Seite einen frischen Kontext.
+- Chromes Sandbox wird nie abgeschaltet.
+- Text wird in einer abgeschotteten Kopie der Seite gelesen.
+
+**Nachvollziehbare Lieferkette**
+- Offener Quelltext mit Stückliste (SBOM) und Lizenzliste je Release.
+- Fest vorgegebene Prüfwerkzeuge (veraPDF-Image per Digest).
+- `references.json` mit Stand und Prüfdatum aller übernommenen Daten.
+
+## 7. Was ein Beleg zeigt – und was nicht
+
+**Ein Beleg zeigt:**
+- dass der genannte Server diese Inhalte **an dieses Werkzeug** zur angegebenen Zeit geliefert hat;
+- dass die Dateien **seit dem Zeitstempel unverändert** sind, sofern Prüfsummen und Zeitstempel stimmen;
+- mit welchem Verfahren, welcher Version und welchen Einstellungen das geschah.
+
+**Ein Beleg zeigt nicht:**
+- **dass der Inhalt wahr ist.** Gesichert ist, was veröffentlicht war, nicht ob es stimmt.
+- **was andere Menschen gesehen haben.** Seiten können je nach Land, Sprache, Gerät, Anmeldung, Cookie-Wahl oder Zufall (A/B-Tests) anders aussehen. Die Kommandozeile sieht eine Seite ohne Anmeldung und ohne Cookies.
+- **dass die Seite vorher oder nachher genauso aussah.** Ein Beleg betrifft genau einen Zeitpunkt.
+- **die Bildschirmansicht** im PDF. Das PDF ist die **Druckansicht**, die die Seite für den Druck vorsieht; Bildschirmansicht und Bildschirmfoto sind ergänzend.
+- **Werbung.** Gesperrte Werbung und Tracker fehlen absichtlich. Was gesperrt wurde, steht im Beleg (`adBlocking`).
+- **Inhalte hinter Schranken.** Zeigt die Seite ein Zustimmungsfenster, eine Bezahlschranke oder eine Bot-Abwehr, zeigt der Beleg genau das.
+- **sicher den Server hinter einem Dienst wie einem CDN.** Die Server-IP ist die Gegenstelle der Verbindung; bei Inhaltsnetzen oder Proxys ist das nicht der Ursprungsserver. Über einen Proxy im eigenen Netz steht dort `REDACTED-PRIVATE`.
+- **welche Adresse der Browser per DNS bekam.** Die DNS-Abfrage ist eine eigene, nachträgliche Abfrage; Chrome kann einen anderen DNS-Dienst nutzen.
+- **eine rechtliche Bewertung.** Mit den Standardstellen (DigiCert, Sectigo) ist der Zeitstempel nicht qualifiziert. Nur ein qualifizierter Zeitstempel hat in der EU die gesetzliche Vermutung der Richtigkeit von Zeit und Unversehrtheit (eIDAS Art. 41 Abs. 2). Über die Beweiskraft entscheidet im Streitfall das Gericht.
+- **was nach der Erfassung mit dem Beleg geschah.** Kopien und Weitergaben außerhalb des Werkzeugs sind nicht erfasst.
+- **ob eine Adresse undurchsichtige Kennungen trägt.** Bot-Abwehrseiten hängen manchmal kodierte Werte an; erkannte IP-Adressen werden geschwärzt, andere Kennungen nicht.
+
+Die **Textfassung** (`.md`), Seitendaten und Kennungen sind maschinell abgeleitet und dienen der Arbeit. Ein Datum, das nur aus dem Seitentext gelesen wurde, ist als weniger verlässlich gekennzeichnet (`confidence: low`).
+
+## 8. Fehlerquellen und wie sie sichtbar werden
+
+| Fehlerquelle | Wie sie sichtbar wird |
+|---|---|
+| Falsche Rechneruhr | Abgleich mit PTB (`retrieval.clock`); Warnung, wenn Abrufzeit und Zeitstempel weit auseinanderliegen. |
+| Zeitserver nicht erreichbar | `clock.method` = `ntp` oder `system`, mit Grund. |
+| Seite noch nicht fertig geladen | Warten und Scrollen im Protokoll; bei sehr langen Seiten können unten Bilder fehlen. |
+| Bot-Abwehr, Zustimmungsfenster, Bezahlschranke | Warnung beim Speichern, Vermerk im Beleg (`notes`); die Medienliste zeigt bekannte Fälle. |
+| Werbefilter sperrt zu viel | Zahl gesperrter Anfragen im Beleg; Vergleich mit `--no-adblock` möglich. |
+| PDF ist kein gültiges PDF/A | Ergebnis der veraPDF-Prüfung im Beleg; „nicht geprüft“, wenn kein Prüfer da war. |
+| Zeitstempelstelle nicht erreichbar | Warnung; der Beleg ist vollständig, nur `manifest.tsr` fehlt. |
+| Vertrauensliste nicht erreichbar oder abgelaufen | `trustedList.outcome` = `unavailable` bzw. `list-expired`; die Stufe fällt zurück. |
+| Datei nachträglich verändert, gelöscht oder hinzugefügt | `print-to-pdf validate` bzw. Prüfung nach Abschnitt 9. |
+| Veraltete Referenzdaten im Werkzeug | `print-to-pdf --version` zeigt den Stand; Warnung bei lange überfälliger Prüfung. |
+| Fehler im Werkzeug selbst | Tests, Prüfungen und Testbericht je Release (Abschnitt 10); offener Quelltext. |
+
+## 9. Prüfung durch Dritte, Schritt für Schritt
+
+Alle Schritte gehen **ohne print-to-pdf**, mit frei verfügbaren Werkzeugen. Die Befehle laufen im Beleg-Ordner. (`jq` liest JSON; `shasum -a 256` heißt unter Linux auch `sha256sum`.)
+
+**1. Sind alle Dateien unverändert?**
+
+```bash
+jq -r '.files[] | "\(.sha256)  \(.path)"' manifest.json | shasum -a 256 -c
+```
+
+Jede Zeile muss `OK` zeigen.
+
+**2. Gab es das Manifest zum genannten Zeitpunkt?**
+
+```bash
+openssl ts -verify -data manifest.json -in manifest.tsr -CAfile /etc/ssl/cert.pem
+openssl ts -reply -in manifest.tsr -text | grep -i "time stamp"
+```
+
+`Verification: OK` bestätigt den Zeitstempel; die zweite Zeile zeigt die Zeit. Unter Linux ist die Datei mit den Wurzelzertifikaten meist `/etc/ssl/certs/ca-certificates.crt`. Bei qualifizierten Stellen mit EU-Wurzel nimmt man das Zertifikat aus der Vertrauensliste:
+
+```bash
+jq -r .timestamp.anchorCertificate manifest.tsr.json > anker.pem
+openssl ts -verify -data manifest.json -in manifest.tsr -CAfile anker.pem -partial_chain
+```
+
+**3. War die Zeitstempelstelle qualifiziert?** In `manifest.tsr.json` stehen Land, Liste, Anbieter und Dienst. Das lässt sich im eIDAS-Dashboard der EU-Kommission (<https://eidas.ec.europa.eu/efda/>) nachsehen, oder mit `print-to-pdf validate`, das die signierten Listen erneut prüft.
+
+**4. Ist das PDF ein gültiges PDF/A?** Mit veraPDF, dem Referenzprüfer der PDF Association:
+
+```bash
+docker run --rm --network none -v "$PWD":/data:ro verapdf/cli@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733 --flavour 2u /data/<datei>_pdfa2u.pdf
+```
+
+Die Stufe (`2u`, `2a`, `2b`) steht im Dateinamen. Das Image ist dasselbe, das das Werkzeug nutzt (veraPDF 1.30.4, festgelegt per Digest). In der Ausgabe muss `isCompliant="true"` stehen.
+
+**5. Ist das Web-Archiv in Ordnung?** Mit py-wacz (`pip install wacz`):
+
+```bash
+wacz validate -f <datei>.wacz
+```
+
+Abspielen geht mit ReplayWeb.page (<https://replayweb.page>), auch ohne Internetverbindung.
+
+**6. Welches Zertifikat hatte der Server?**
+
+```bash
+jq -r '.network.tls.certificates[0].pem' <datei>.json > server.pem
+openssl x509 -in server.pem -noout -subject -issuer -dates -fingerprint -sha256
+```
+
+Mit dem SHA-256-Fingerabdruck lässt sich das Zertifikat in öffentlichen Certificate-Transparency-Protokollen suchen, z. B. bei <https://crt.sh>.
+
+**7. Wie wurde erfasst?** `capture-log.json` zeigt jeden Schritt mit Zeit und Ergebnis, die Version des Werkzeugs, Browser, Betriebssystem und Einstellungen. Mit derselben Version und denselben Einstellungen lässt sich das Verfahren wiederholen. Das Ergebnis kann abweichen, wenn sich die Seite geändert hat.
+
+## 10. Prüfung des Werkzeugs
+
+Jede Version wird vor der Veröffentlichung geprüft:
+- automatische Tests (mehrere hundert) für alle Teile, darunter Fälschungs- und Zufallstests der Signaturprüfung;
+- Typprüfung;
+- Stückliste (SBOM) und Lizenzliste;
+- Prüfung der Referenzdaten (`npm run refs:check`, höchstens 7 Tage vor dem Release);
+- eine öffentliche **Medienliste** mit über 100 Quellen aus allen Kontinenten und ihrem Prüfergebnis ([`media.md`](media.md)).
+
+Jedem Release liegt ein **Testbericht** (`test-report.md`) bei, mit Prüfsumme in `SHA256SUMS.txt`.
+
+## 11. Bezug zu Normen und Regeln
+
+| Norm, Regel | Bezug |
+|---|---|
+| ISO/IEC 27037 | Leitlinien für digitale Beweise; Grundsätze in Abschnitt 3. Keine Zertifizierung. |
+| ISO 19005 (PDF/A) | Archivformat der Sicherung (PDF/A-2, Kopie PDF/A-3). |
+| ISO 28500 (WARC), WACZ | Format des Web-Archivs. |
+| RFC 3161, RFC 5816 | Zeitstempel über das Manifest. |
+| RFC 8915 (NTS) | Geschützte Zeitabfrage. |
+| eIDAS (VO (EU) Nr. 910/2014), Art. 41 | Rechtswirkung qualifizierter elektronischer Zeitstempel. |
+| ETSI EN 319 422, ETSI TS 119 612 | Erklärung „qualifiziert“ im Zeitstempel; Aufbau der Vertrauenslisten. |
+| TLP 2.0 (FIRST) | Kennzeichnung für die Weitergabe. |
+
+print-to-pdf erhebt **keinen** Anspruch auf eine Zertifizierung nach diesen Normen. Es nutzt sie als Maßstab.
