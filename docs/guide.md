@@ -371,6 +371,26 @@ print-to-pdf case verify-proof proof.json 2026-…__ptp            # at the rece
 
 The proof shows that this capture was part of the case at the time of the event (with that event's time-stamp), without naming the other captures. With `--event <n>` it applies to an earlier event. Format: `schema/case-proof-v1.schema.json`; the method is openly described and can be recomputed with other tools.
 
+#### Encrypted case files
+
+A case file can be encrypted, so nothing readable comes out if it is lost or seized: no titles, addresses, folder names, notes or people.
+
+```bash
+print-to-pdf case keygen ~/key.txt                  # own key (post-quantum); then move it into your keychain
+print-to-pdf case encrypt ~/Cases/Harbour /Volumes/Stick/Harbour --recipient recipient.txt
+print-to-pdf case check /Volumes/Stick/Harbour      # check WITHOUT a key
+print-to-pdf case open /Volumes/Stick/Harbour ~/Work/Harbour --identity keychain:Harbour-key
+```
+
+- **Checkable without a key:** a public file `seal.jsonl` holds only random identifiers, the number of captures, the root and checksums. The case's time-stamps lie openly next to it. So `case check` confirms without a key that the encrypted case is complete and unchanged, and when its events happened.
+- **Readable without our tool:** every file is encrypted in the **age** format, only with post-quantum keys (`age1pq1…`, for hardware tokens `age1tagpq1…`) or a long passphrase (at least 20 characters). With the `age` program and your own key they can be opened without print-to-pdf.
+- **Several ways, your choice:** personal keys (`--recipient`, several times), a passphrase (`--passphrase keychain:…`), a hardware token (opened through the installed `age` with its plugin: `--age-identity <file>`).
+- **k of n:** with `--shares 3 --holder <recipient> …` a shared key is split into parts, one per holder, each encrypted to the holder's own key. To open, k holders decrypt their part (for example `age -d -i their-key.txt shares/….age > part.json`) and release it: `--share part1.json --share part2.json …`. The key is put together only in memory.
+  - **Variant A** (`--variant A`, default): in addition to personal keys – for emergencies, unsealing and deletion.
+  - **Variant B** (`--variant B`): opens **only** with parts – nobody can open the case alone.
+- Encrypting leaves the plain case unchanged; delete it yourself when it is no longer needed. Plain text cannot be deleted reliably on SSDs – so use your operating system's encryption (FileVault, BitLocker, LUKS) as the base layer.
+- Today you encrypt a case by hand with `case encrypt`. Having the protection levels do it automatically while capturing comes next.
+
 ## 4. What is saved
 
 Each page gets **its own folder**. Its name starts with the date and time of retrieval and ends with `__ptp`, so you can tell this tool's folders apart from any others:

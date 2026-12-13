@@ -74,6 +74,11 @@ export interface CliMessages {
   readonly badWaczKey: string;
   readonly badProfile: string;
   readonly badCase: string;
+  readonly caseEncrypted: (target: string, members: number, files: number, shares: string | undefined) => string;
+  readonly caseOpenedPlain: (target: string, members: number) => string;
+  readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
+  readonly caseKeyWritten: (file: string, recipient: string) => string;
+  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program', detail: string) => string;
   readonly caseDone: (action: string, seq: number, members: number, root: string) => string;
   readonly caseOpened: (dir: string, caseId: string) => string;
   readonly caseStamped: (seq: number, time: string) => string;
@@ -162,6 +167,11 @@ const de: CliMessages = {
     '        print-to-pdf case check <Akte>                       (Akte vollständig prüfen)',
     '        print-to-pdf case prove <Akte> <Beleg> [--event <n>] > beweis.json',
     '        print-to-pdf case verify-proof <beweis.json> [<Beleg-Ordner>]',
+    '        print-to-pdf case keygen <Datei>                     (neuer Post-Quanten-Schlüssel)',
+    '        print-to-pdf case encrypt <Akte> <Ziel> --recipient <Empfänger|Datei> [--passphrase <Verweis>]',
+    '                        [--shares <k> --holder <Empfänger> … --variant A|B]',
+    '        print-to-pdf case open <verschl. Akte> <Ziel> --identity <Verweis> | --passphrase <Verweis>',
+    '                        | --share <Datei> … | --age-identity <Datei>',
     '',
     'Speichert jede Adresse der Liste in einem eigenen Beleg-Ordner',
     '(Datum_Uhrzeit_Name__ptp) mit PDF/A-2, JSON-Datei, PDF/A-3 und manifest.json.',
@@ -350,6 +360,24 @@ const de: CliMessages = {
       ? `Der Zielordner wird von ${service} abgeglichen (${where}). Belege würden auf fremde Server kopiert. Diese Schutzstufe speichert dort nicht. Bitte einen anderen Ordner wählen, oder bewusst --allow-synced-folder angeben.`
       : `Hinweis: Der Zielordner wird von ${service} abgeglichen (${where}). Alle Belege werden damit auch auf dessen Server kopiert.`,
   spotlightAdvice: 'Hinweis: Spotlight nimmt die Belege in seinen Suchindex auf. Ein Zielordner, dessen Name auf „.noindex“ endet (z. B. Belege.noindex), wird nicht erfasst.',
+  caseEncrypted: (target, members, files, shares) =>
+    `Verschlüsselte Akte in ${target}: ${members} Beleg(e), ${files} verschlüsselte Datei(en)${shares === undefined ? '' : `, Teilschlüssel ${shares}`}. Die Akte im Klartext bleibt unverändert; löschen Sie sie selbst, wenn sie nicht mehr gebraucht wird.`,
+  caseOpenedPlain: (target, members) => `Akte geöffnet nach ${target}: ${members} Beleg(e), vollständig und unverändert. Dieser Ordner ist Klartext – bitte nur in einem geschützten Bereich nutzen.`,
+  sealOk: (members, events, root, stamped) => `OK      Verschlüsselte Akte vollständig und unverändert (ohne Schlüssel geprüft): ${members} Beleg(e), ${events} Ereignis(se), ${stamped} mit Zeitstempel. Wurzel ${root}`,
+  caseKeyWritten: (file, recipient) =>
+    [`Neuer Schlüssel (Post-Quanten) gespeichert in ${file} (nur für Sie lesbar).`, 'Bitte in den Schlüsselbund oder einen Passwort-Speicher übernehmen und die Datei danach löschen.', `Empfänger zum Weitergeben (für --recipient):`, recipient].join('\n'),
+  cryptProblem: (reason, detail) =>
+    ({
+      'bad-recipient': `Dieser Empfänger wird nicht angenommen (nur Post-Quanten-Schlüssel age1pq1… oder age1tagpq1…): ${detail}…`,
+      'weak-passphrase': `Die Passphrase ist zu kurz (mindestens ${detail} Zeichen, z. B. sechs zufällige Wörter).`,
+      'no-key': `Es fehlt ein Schlüssel – oder in Variante B sind persönliche Schlüssel nicht erlaubt: ${detail}`,
+      'wrong-key': `Mit diesem Schlüssel lässt sich die Akte nicht öffnen: ${detail}`,
+      'bad-share': `Die Teilschlüssel passen nicht (zu wenige, doppelt, von einer anderen Akte oder verändert): ${detail}`,
+      'not-encrypted': `Das ist keine verschlüsselte Akte: ${detail}`,
+      exists: `Der Zielordner ist nicht leer: ${detail}`,
+      broken: `Die Akte ist nicht unversehrt: ${detail}`,
+      'age-program': `Das Programm age (mit Plugin) konnte nicht entschlüsseln: ${detail}`,
+    })[reason],
   badCase: 'Für case: init, add, remove, note, check, prove oder verify-proof, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
@@ -386,7 +414,7 @@ const de: CliMessages = {
   profileInfo: (level, planned) => {
     const name = { standard: 'Standard', elevated: 'Erhöht', 'high-risk': 'Hochrisiko' }[level];
     const what: Record<PlannedProtection, string> = {
-      'encrypted-case': 'verschlüsselte Akte',
+      'encrypted-case': 'automatische Verschlüsselung der Akte (heute von Hand: case encrypt)',
       'capture-into-case': 'Erfassung direkt in die verschlüsselte Akte',
       'neutral-names': 'neutrale Ordner- und Dateinamen',
       'refuse-synced-folders': 'Ablehnung von Cloud-Ordnern',
@@ -459,6 +487,11 @@ const en: CliMessages = {
     '       print-to-pdf case check <case>                          (check the whole case)',
     '       print-to-pdf case prove <case> <capture> [--event <n>] > proof.json',
     '       print-to-pdf case verify-proof <proof.json> [<capture folder>]',
+    '       print-to-pdf case keygen <file>                         (new post-quantum key)',
+    '       print-to-pdf case encrypt <case> <target> --recipient <recipient|file> [--passphrase <ref>]',
+    '                        [--shares <k> --holder <recipient> … --variant A|B]',
+    '       print-to-pdf case open <encrypted case> <target> --identity <ref> | --passphrase <ref>',
+    '                        | --share <file> … | --age-identity <file>',
     '',
     'Saves every address in the list in its own evidence folder',
     '(date_time_name__ptp) with PDF/A-2, JSON file, PDF/A-3 and manifest.json.',
@@ -646,6 +679,24 @@ const en: CliMessages = {
       ? `The output folder is kept in step by ${service} (${where}). Captures would be copied to outside servers. This protection level does not save there. Please choose another folder, or knowingly add --allow-synced-folder.`
       : `Note: the output folder is kept in step by ${service} (${where}). Every capture is copied to its servers too.`,
   spotlightAdvice: 'Note: Spotlight adds the captures to its search index. An output folder whose name ends in ".noindex" (for example Evidence.noindex) is left out.',
+  caseEncrypted: (target, members, files, shares) =>
+    `Encrypted case in ${target}: ${members} capture(s), ${files} encrypted file(s)${shares === undefined ? '' : `, key shares ${shares}`}. The plain case is left unchanged; delete it yourself when it is no longer needed.`,
+  caseOpenedPlain: (target, members) => `Case opened into ${target}: ${members} capture(s), complete and unchanged. This folder is plain text – please use it only in a protected place.`,
+  sealOk: (members, events, root, stamped) => `OK      Encrypted case complete and unchanged (checked without a key): ${members} capture(s), ${events} event(s), ${stamped} time-stamped. Root ${root}`,
+  caseKeyWritten: (file, recipient) =>
+    [`New key (post-quantum) saved in ${file} (only you can read it).`, 'Please move it into your keychain or a password store, then delete the file.', 'Recipient to share (for --recipient):', recipient].join('\n'),
+  cryptProblem: (reason, detail) =>
+    ({
+      'bad-recipient': `This recipient is not accepted (only post-quantum keys age1pq1… or age1tagpq1…): ${detail}…`,
+      'weak-passphrase': `The passphrase is too short (at least ${detail} characters, for example six random words).`,
+      'no-key': `A key is missing – or variant B allows no personal keys: ${detail}`,
+      'wrong-key': `This key does not open the case: ${detail}`,
+      'bad-share': `The key shares do not fit (too few, repeated, from another case or changed): ${detail}`,
+      'not-encrypted': `This is not an encrypted case: ${detail}`,
+      exists: `The target folder is not empty: ${detail}`,
+      broken: `The case is not intact: ${detail}`,
+      'age-program': `The age program (with plugin) could not decrypt: ${detail}`,
+    })[reason],
   badCase: 'For case: init, add, remove, note, check, prove or verify-proof, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
@@ -682,7 +733,7 @@ const en: CliMessages = {
   profileInfo: (level, planned) => {
     const name = { standard: 'standard', elevated: 'elevated', 'high-risk': 'high-risk' }[level];
     const what: Record<PlannedProtection, string> = {
-      'encrypted-case': 'encrypted case file',
+      'encrypted-case': 'automatic encryption of the case file (today by hand: case encrypt)',
       'capture-into-case': 'capture straight into the encrypted case file',
       'neutral-names': 'neutral folder and file names',
       'refuse-synced-folders': 'refusing cloud folders',

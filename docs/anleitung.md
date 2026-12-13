@@ -373,6 +373,26 @@ print-to-pdf case verify-proof beweis.json 2026-…__ptp        # beim Empfänge
 
 Der Beweis zeigt, dass dieser Beleg zum Zeitpunkt des Ereignisses Teil der Akte war (mit dessen Zeitstempel), ohne die anderen Belege zu nennen. Mit `--event <n>` gilt er für ein früheres Ereignis. Aufbau: `schema/case-proof-v1.schema.json`; das Verfahren ist offen beschrieben und lässt sich auch mit anderen Werkzeugen nachrechnen.
 
+#### Verschlüsselte Akten
+
+Eine Akte lässt sich verschlüsseln, damit bei Verlust oder Beschlagnahme nichts Lesbares herauskommt: keine Titel, Adressen, Ordnernamen, Notizen oder Personen.
+
+```bash
+print-to-pdf case keygen ~/schluessel.txt          # eigener Schlüssel (Post-Quanten); danach in den Schlüsselbund
+print-to-pdf case encrypt ~/Akten/Hafen /Volumes/Stick/Hafen --recipient empfaenger.txt
+print-to-pdf case check /Volumes/Stick/Hafen        # prüfen OHNE Schlüssel
+print-to-pdf case open /Volumes/Stick/Hafen ~/Arbeit/Hafen --identity keychain:Hafen-Schluessel
+```
+
+- **Ohne Schlüssel prüfbar:** Eine öffentliche Datei `seal.jsonl` enthält nur Zufallskennungen, die Zahl der Belege, die Wurzel und Prüfsummen. Die Zeitstempel der Akte liegen offen daneben. `case check` bestätigt so ohne Schlüssel, dass die verschlüsselte Akte vollständig und unverändert ist und wann ihre Ereignisse waren.
+- **Ohne unser Werkzeug lesbar:** Alle Dateien sind im Format von **age** verschlüsselt, nur mit Post-Quanten-Schlüsseln (`age1pq1…`, für Hardware-Token `age1tagpq1…`) oder einer langen Passphrase (mindestens 20 Zeichen). Mit dem Programm `age` und dem eigenen Schlüssel lassen sie sich auch ohne print-to-pdf öffnen.
+- **Mehrere Wege, die Sie wählen:** persönliche Schlüssel (`--recipient`, mehrfach), eine Passphrase (`--passphrase keychain:…`), ein Hardware-Token (Öffnen über das installierte `age` mit Plugin: `--age-identity <Datei>`).
+- **k von n:** Mit `--shares 3 --holder <Empfänger> …` wird ein gemeinsamer Schlüssel in Teile zerlegt, je Halterin einer, verschlüsselt an ihren eigenen Schlüssel. Zum Öffnen entschlüsseln k Halterinnen ihren Teil (z. B. `age -d -i ihr-schluessel.txt shares/….age > teil.json`) und geben ihn frei: `--share teil1.json --share teil2.json …`. Der Schlüssel wird nur im Speicher zusammengesetzt.
+  - **Variante A** (`--variant A`, Standard): zusätzlich zu persönlichen Schlüsseln – für Notfall, Entsiegeln und Löschen.
+  - **Variante B** (`--variant B`): **nur** mit Teilen zu öffnen – niemand kann die Akte allein öffnen.
+- Die Akte im Klartext bleibt beim Verschlüsseln unverändert; löschen Sie sie selbst, wenn sie nicht mehr gebraucht wird. Auf SSDs lässt sich Klartext nicht zuverlässig löschen – nutzen Sie deshalb die Verschlüsselung Ihres Betriebssystems (FileVault, BitLocker, LUKS) als Grundschicht.
+- Heute verschlüsseln Sie eine Akte von Hand mit `case encrypt`. Dass die Schutzstufen das beim Erfassen automatisch tun, folgt.
+
 ## 4. Was gespeichert wird
 
 Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und Uhrzeit des Abrufs und endet mit `__ptp`. Daran erkennen Sie die Ordner dieses Werkzeugs auch zwischen anderen Ordnern:

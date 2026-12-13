@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-key-share-v1.schema.json",
+  "title": "print-to-pdf key share of an encrypted case, version 1",
+  "description": "One Shamir share of the shared case key, as its holder sees it after decrypting shares/<…>.age with their own age key. Bound to the case, k, n and the SHA-256 of the shared recipient, so shares of other keys are refused. Keep it as secret as a key.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schemaVersion",
+    "caseId",
+    "variant",
+    "k",
+    "n",
+    "index",
+    "sharedRecipientSha256",
+    "share"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "print-to-pdf/case-key-share"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "caseId": {
+      "type": "string"
+    },
+    "variant": {
+      "enum": [
+        "A",
+        "B"
+      ]
+    },
+    "k": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "n": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "index": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sharedRecipientSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "share": {
+      "type": "string",
+      "description": "Base64 share bytes"
+    }
+  }
+}

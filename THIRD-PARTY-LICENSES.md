@@ -8,12 +8,12 @@ Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (Cy
 
 | Licence | Components |
 |---|---|
-| MIT | 18 |
+| MIT | 25 |
 | MPL-2.0 | 10 |
-| Apache-2.0 | 5 |
+| Apache-2.0 | 6 |
 | ISC | 4 |
+| BSD-3-Clause | 2 |
 | (BSD-2-Clause AND MIT) | 1 |
-| BSD-3-Clause | 1 |
 
 ## Components · Bausteine
 
@@ -25,6 +25,12 @@ Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (Cy
 | @ghostery/url-parser | 1.3.1 | MPL-2.0 | cli | https://www.npmjs.com/package/@ghostery/url-parser |
 | @mixmark-io/domino | 2.3.0 | (BSD-2-Clause AND MIT) | cli | https://www.npmjs.com/package/@mixmark-io/domino |
 | @mozilla/readability | 0.6.0 | Apache-2.0 | cli, extension | https://github.com/mozilla/readability |
+| @noble/ciphers | 2.5.0 | MIT | cli | https://paulmillr.com/noble/ |
+| @noble/curves | 2.0.1 | MIT | cli | https://paulmillr.com/noble/ |
+| @noble/curves | 2.5.0 | MIT | cli | https://paulmillr.com/noble/ |
+| @noble/hashes | 2.0.1 | MIT | cli | https://paulmillr.com/noble/ |
+| @noble/hashes | 2.5.0 | MIT | cli | https://paulmillr.com/noble/ |
+| @noble/post-quantum | 0.5.4 | MIT | cli | https://paulmillr.com/noble/ |
 | @puppeteer/browsers | 3.3.2 | Apache-2.0 | cli | https://www.npmjs.com/package/@puppeteer/browsers |
 | @remusao/guess-url-type | 2.1.0 | MPL-2.0 | cli | https://github.com/remusao/mono#readme |
 | @remusao/small | 2.1.0 | MPL-2.0 | cli | https://github.com/remusao/mono#readme |
@@ -32,6 +38,8 @@ Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (Cy
 | @remusao/smaz-decompress | 2.2.0 | MPL-2.0 | cli | https://github.com/remusao/mono#readme |
 | @remusao/smaz | 2.2.0 | MPL-2.0 | cli | https://github.com/remusao/mono#readme |
 | @remusao/trie | 2.1.0 | MPL-2.0 | cli | https://github.com/remusao/mono#readme |
+| @scure/base | 2.5.1 | MIT | cli | https://paulmillr.com/noble/#scure |
+| age-encryption | 0.3.1 | BSD-3-Clause | cli | https://www.npmjs.com/package/age-encryption |
 | ansi-regex | 6.6.0 | MIT | cli | https://www.npmjs.com/package/ansi-regex |
 | ansi-styles | 6.2.3 | MIT | cli | https://www.npmjs.com/package/ansi-styles |
 | chromium-bidi | 157.0.8090-0 | Apache-2.0 | cli | https://www.npmjs.com/package/chromium-bidi |
@@ -44,6 +52,7 @@ Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (Cy
 | mitt | 3.0.1 | MIT | cli | https://github.com/developit/mitt |
 | modern-tar | 0.8.7 | MIT | cli | https://github.com/ayuhito/modern-tar |
 | puppeteer-core | 26.1.0 | Apache-2.0 | cli | https://www.npmjs.com/package/puppeteer-core |
+| shamir-secret-sharing | 0.0.4 | Apache-2.0 | cli | https://www.npmjs.com/package/shamir-secret-sharing |
 | string-width | 7.2.0 | MIT | cli | https://www.npmjs.com/package/string-width |
 | string-width | 8.3.0 | MIT | cli | https://www.npmjs.com/package/string-width |
 | strip-ansi | 7.2.0 | MIT | cli | https://www.npmjs.com/package/strip-ansi |
