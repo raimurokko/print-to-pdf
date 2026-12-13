@@ -33,7 +33,7 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt das Werkzeug zusätzlich `index.jsonl` (eine Zeile je Beleg, neu aufbauen mit `print-to-pdf index <Ordner>`). Nachprüfen mit `print-to-pdf validate <Ordner>`. Nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--tlp <Stufe>`, `--topic <Schema:Code>`, `--tag <Wort>`, `--rating <Wert>`, `--pdfa-check <Weg>`, `--time-server <Wahl>`, `--no-time-sync`, `--no-timestamp`, `--tsa <Adresse>`, `--tsa-auth`/`--tsa-secret` (Anmeldung, Zugangsdaten aus Schlüsselbund oder Variable), `--no-trusted-list`, `--no-article`, `--no-mhtml`, `--no-screenshot`, `--no-wacz`, `--no-network-evidence`, `--json`, `--bundle zip`, `--chrome <Pfad>`, `--help`.
+Die Beleg-Ordner landen in `~/Downloads` oder im gewählten Ordner; dort führt das Werkzeug zusätzlich `index.jsonl` (eine Zeile je Beleg, neu aufbauen mit `print-to-pdf index <Ordner>`). Nachprüfen mit `print-to-pdf validate <Ordner>`. Nichts wird überschrieben. Am Ende steht eine Liste der Fehler. Optionen: `--out <Ordner>` (oder Variable `PRINT_TO_PDF_OUT`; Standard `~/Downloads`), `--timeout <Sekunden>`, `--lang de|en`, `--no-adblock`, `--tlp <Stufe>`, `--topic <Schema:Code>`, `--tag <Wort>`, `--collector <Pseudonym>`, `--persona <Text>`, `--private-record`, `--rating <Wert>`, `--pdfa-check <Weg>`, `--time-server <Wahl>`, `--no-time-sync`, `--no-timestamp`, `--tsa <Adresse>`, `--tsa-auth`/`--tsa-secret` (Anmeldung, Zugangsdaten aus Schlüsselbund oder Variable), `--no-trusted-list`, `--no-article`, `--no-mhtml`, `--no-screenshot`, `--no-wacz`, `--no-network-evidence`, `--json`, `--bundle zip`, `--chrome <Pfad>`, `--help`.
 
 **Werbefilter:** Standardmäßig werden Werbung und Tracker mit öffentlichen Filterlisten (EasyList, EasyPrivacy, uBlock-Origin-Listen) blockiert und Werbeflächen ausgeblendet. Die Listen werden höchstens einmal pro Woche geladen; der Filter fügt keine Skripte in die Seite ein und stimmt nichts zu. Die JSON-Datei vermerkt unter `adBlocking`, ob gefiltert wurde. `--no-adblock` speichert die Seite wie geliefert.
 
@@ -81,6 +81,8 @@ npm run typecheck
 
 **Verfahren:** Wie ein Beleg entsteht, was er zeigt und was nicht, und wie Dritte ihn ohne dieses Werkzeug prüfen, beschreibt die [Verfahrensdokumentation](docs/verfahren.md) (Entwurf, anwaltliche Durchsicht ausstehend). Jedem Release liegt ein Testbericht bei (`npm run report`).
 
+**Herkunft und Verwahrung:** Jeder Beleg hat eine feste Kennung (`captureId`), unterscheidet Original (Web-Archiv) und Abgeleitetes (PDF, Bildschirmfoto, Text), listet alle Veränderungen durch die Erfassung und enthält einen technischen Bericht (`capture-report.md`) im Aufbau des Berkeley Protocol. Neben dem Ordner beginnt eine **Verwahrkette** (`print-to-pdf custody` für spätere Ereignisse). Angaben zur erfassenden Person stehen nur als Pseudonym im Beleg; Klarname und IP auf Wunsch nur **versiegelt** daneben (`--private-record`).
+
 **Erfassungsprotokoll:** Jeder Beleg enthält `capture-log.json` mit allen Schritten der Aufnahme (Zeiten, Ergebnis), Umgebung und Einstellungen – gelistet im Manifest und damit vom Zeitstempel erfasst. So lässt sich das Verfahren später nachvollziehen und wiederholen.
 
 **Medienliste:** [`docs/media.md`](docs/media.md) zeigt rund 120 Quellen aus allen Kontinenten – Behörden, Fachmedien und Nachrichtenseiten – mit Prüfdatum und Ergebnis. Die Daten stehen in [`sites/media.json`](sites/media.json). Neu prüfen mit `npm run sites:check` (nur eine Quelle: `-- --only heise-security`, ein Land: `-- --country FR`). Es werden nur Messwerte gespeichert, keine Artikeltexte.
@@ -124,7 +126,7 @@ npm install
 node packages/cli/src/main.ts links.txt
 ```
 
-The capture folders go to `~/Downloads` or the chosen folder; there the tool also keeps `index.jsonl` (one line per capture; rebuild with `print-to-pdf index <folder>`). Check again with `print-to-pdf validate <folder>`. Nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--tlp <level>`, `--topic <scheme:code>`, `--tag <word>`, `--rating <value>`, `--pdfa-check <how>`, `--time-server <which>`, `--no-time-sync`, `--no-timestamp`, `--tsa <address>`, `--tsa-auth`/`--tsa-secret` (log-in, credentials from keychain or variable), `--no-trusted-list`, `--no-article`, `--no-mhtml`, `--no-screenshot`, `--no-wacz`, `--no-network-evidence`, `--json`, `--bundle zip`, `--chrome <path>`, `--help`.
+The capture folders go to `~/Downloads` or the chosen folder; there the tool also keeps `index.jsonl` (one line per capture; rebuild with `print-to-pdf index <folder>`). Check again with `print-to-pdf validate <folder>`. Nothing is overwritten. At the end you get a list of errors. Options: `--out <folder>` (or the variable `PRINT_TO_PDF_OUT`; default `~/Downloads`), `--timeout <seconds>`, `--lang de|en`, `--no-adblock`, `--tlp <level>`, `--topic <scheme:code>`, `--tag <word>`, `--collector <pseudonym>`, `--persona <text>`, `--private-record`, `--rating <value>`, `--pdfa-check <how>`, `--time-server <which>`, `--no-time-sync`, `--no-timestamp`, `--tsa <address>`, `--tsa-auth`/`--tsa-secret` (log-in, credentials from keychain or variable), `--no-trusted-list`, `--no-article`, `--no-mhtml`, `--no-screenshot`, `--no-wacz`, `--no-network-evidence`, `--json`, `--bundle zip`, `--chrome <path>`, `--help`.
 
 **Ad filter:** By default, adverts and trackers are blocked with public filter lists (EasyList, EasyPrivacy, uBlock Origin lists) and ad boxes are hidden. The lists are downloaded at most once a week; the filter adds no scripts to the page and accepts nothing. The JSON file notes under `adBlocking` whether the page was filtered. `--no-adblock` saves the page as delivered.
 
@@ -171,6 +173,8 @@ npm run typecheck
 ```
 
 **Method:** how a capture is made, what it shows and what it does not, and how third parties check it without this tool is described in the [method document](docs/method.md) (draft, legal review pending). Every release comes with a test report (`npm run report`).
+
+**Origin and custody:** every capture has a fixed identifier (`captureId`), tells original (web archive) from derived (PDF, screenshot, text), lists every change capturing made, and contains a technical report (`capture-report.md`) in the Berkeley Protocol layout. Next to the folder, a **chain of custody** starts (`print-to-pdf custody` for later events). Details of the person capturing are in the capture only as a pseudonym; real name and IP, on request, only **sealed** next to it (`--private-record`).
 
 **Capture log:** every capture contains `capture-log.json` with all steps of the capture (times, result), environment and settings – listed in the manifest and so covered by the time-stamp. The procedure can be followed and repeated later.
 

@@ -44,7 +44,11 @@ export interface CaptureLog {
   readonly schema: typeof CAPTURE_LOG_SCHEMA;
   readonly schemaVersion: typeof CAPTURE_LOG_SCHEMA_VERSION;
   readonly id: string;
+  /** Fixed identifier of the capture (UUID), as in the record. */
+  readonly captureId?: string;
   readonly tool: { readonly name: string; readonly version: string; readonly source: 'cli' | 'extension' };
+  /** Start of the first step and end of the last one. */
+  readonly collection?: { readonly startedAt: string; readonly endedAt: string };
   readonly environment: LogEnvironment;
   /** Settings that shaped the result (switches, limits, chosen services). */
   readonly settings: Readonly<Record<string, string | number | boolean>>;
@@ -125,6 +129,7 @@ export class StepLog {
  */
 export function buildCaptureLog(input: {
   readonly id: string;
+  readonly captureId?: string;
   readonly source: 'cli' | 'extension';
   readonly environment: LogEnvironment;
   readonly settings: Readonly<Record<string, string | number | boolean>>;
@@ -137,7 +142,11 @@ export function buildCaptureLog(input: {
     schema: CAPTURE_LOG_SCHEMA,
     schemaVersion: CAPTURE_LOG_SCHEMA_VERSION,
     id: input.id,
+    ...(input.captureId === undefined ? {} : { captureId: input.captureId }),
     tool: { name: TOOL_NAME, version: TOOL_VERSION, source: input.source },
+    ...(input.steps.length === 0
+      ? {}
+      : { collection: { startedAt: (input.steps[0] as LogStep).startedAt, endedAt: (input.steps[input.steps.length - 1] as LogStep).endedAt } }),
     environment: { ...input.environment },
     settings: { ...input.settings },
     ...(input.filterLists === undefined ? {} : { filterLists: input.filterLists }),

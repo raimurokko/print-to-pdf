@@ -10,6 +10,14 @@
     "schema": { "const": "print-to-pdf/bundle" },
     "schemaVersion": { "const": 1 },
     "id": { "type": "string", "description": "Folder name, ends with __ptp" },
+    "captureId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Fixed identifier of the capture (UUID), as in the record (from 0.11)" },
+    "privateRecord": {
+      "type": "object",
+      "required": ["sha256"],
+      "additionalProperties": false,
+      "description": "Salted SHA-256 of the private record (<id>_private.json) kept next to the folder, not in it: proves it existed unchanged at the time of the time-stamp without showing its content",
+      "properties": { "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+    },
     "createdAt": { "type": "string" },
     "tlp": { "enum": ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RED"] },
     "privateViewCapture": { "const": true, "description": "Extension only: MHTML or screenshot of the user's own view were saved (double opt-in); absent otherwise" },

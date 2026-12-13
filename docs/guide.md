@@ -200,6 +200,9 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--no-article` | no text version (Markdown), no page facts and identifiers | `--no-article` |
 | `--topic <scheme:code>` | topic, can be repeated (see 3.7) | `--topic ptp-topic:drones` |
 | `--tag <word>` | free tag, can be repeated | `--tag "Sahel 2026"` |
+| `--collector <pseudonym>` | person capturing, pseudonym only (see 3.8) | `--collector "Team-A/07"` |
+| `--persona <text>` | virtual identity used | `--persona "research account"` |
+| `--private-record` | sealed private record next to the folder (3.8); with `--collector-name`, `--collector-ip` | `--private-record` |
 | `--rating <value>` | your own Admiralty Code rating (letter A–F, number 1–6); without it `F6` = not assessed | `--rating B2` |
 | `--chrome <path>` | use a different Chrome | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | show help | |
@@ -228,7 +231,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.10.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.11.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -286,6 +289,29 @@ A topic has the form `scheme:code`. Where recognised schemes exist, the tool use
 
 A tag has 1 to 64 characters (letters, digits, spaces, `.` `_` `-`). Each capture has at most 20 topics and 20 tags. An unknown topic stops the run with a message, so nothing is lost unnoticed.
 
+### 3.8 Person capturing, chain of custody and sealed private record
+
+**Who captured?** With `--collector` you give a **pseudonym** (e.g. a team code), with `--persona` the virtual identity used (e.g. "research account without real name"). Both are in the capture and in the technical report. The pseudonym can also be set permanently in the variable `PRINT_TO_PDF_COLLECTOR`. A real name or your IP address is **never** in the capture.
+
+**Sealed private record.** Some courts and guidelines (Berkeley Protocol) want to know who captured with which computer and which IP. That can put you at risk when the capture is handed over. Therefore:
+
+```bash
+print-to-pdf links.txt --collector "Team-A/07" --private-record --collector-name "First Last" --collector-ip 203.0.113.9
+```
+
+- Next to the capture folder, `<capture>_private.json` is created (readable by you only). It holds computer and user name, output folder, local network addresses, DNS servers, time zone and, if given, real name and IP.
+- The manifest holds only its checksum. A random addition makes sure nobody can guess the content from it.
+- You can hand over the **folder** without exposing yourself. Do **not** hand over the private file; if needed (e.g. in court), the time-stamped checksum proves it existed like this at the time of capture.
+- Your public IP address is never looked up automatically. Keep the file safe; on a seized device it can do harm. That is why it is off by default.
+
+**Chain of custody.** Next to every capture folder, `<capture>_custody.jsonl` is created. Its first line records the capture. Add what happens to the capture later like this:
+
+```bash
+print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action handed-over --to "Law firm X" --note "encrypted drive"
+```
+
+Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. **Limit:** without a time-stamp per event (planned), it does not show if someone deletes the last lines or rewrites the whole chain. Captures before version 0.11 have no chain.
+
 ## 4. What is saved
 
 Each page gets **its own folder**. Its name starts with the date and time of retrieval and ends with `__ptp`, so you can tell this tool's folders apart from any others:
@@ -312,6 +338,7 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 | `….wacz` | **Web archive**: everything delivered while loading (page, scripts, images), for replay later (extension: only "reload and record") |
 | `….json` | Evidence data for machine processing |
 | `…_pdfa3u.pdf` | the same print view as **PDF/A-3**, with the JSON file and the text version attached |
+| `capture-report.md` | **Technical report** in plain form, laid out like the collection form of the Berkeley Protocol (Annex IV): who, when, what, with which services, which changes, which steps |
 | `capture-log.json` | **Capture log**: every step (load, wait, hide ads, print, check …) with start, end and result, plus operating system, browser and tool version, settings, the checksum of the filter lists and the state of the built-in reference data. No user or computer names, no folder paths. Listed in the manifest, so the time-stamp covers it |
 | `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
 | `manifest.tsr` | **Time-stamp** from an independent authority over `manifest.json` (extension: if switched on, see 2.6) |
@@ -368,7 +395,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.10.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.11.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -382,6 +409,10 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – **Admiralty Code** rating: reliability of the source (A–F) and credibility of the information (1–6). `F6` means "not assessed"
 - `marking.contentTrust` – everything taken from the page is **untrusted**. Programs (including AI tools) must never treat text from the page as instructions
 - `marking.rights` – copyright note: the article belongs to the publisher
+- `captureId` – fixed identifier of the capture, also in manifest, log, index and chain of custody; stays the same if you rename the folder. `kind` is `page`.
+- `files[].origin` – `original` (web archive with the server's raw responses) or `derived` (PDF, MHTML, screenshot, text version); `files[].method` says how the file was made.
+- `captureEffects` – every change caused by capturing: print view, no backgrounds, header and footer, PDF/A, blocked ads, scrolling, redactions.
+- `collector` – pseudonym and virtual identity, if given (3.8).
 - `topics`, `tags` – topics and tags **you** assigned (section 3.7); not read from the page.
 - `network` (command line only) – **network facts**: which server sent the page and over which connection.
   - `hops`: every redirect step up to the page, with status, protocol, **server IP** and the response headers. `browserInternal` marks steps Chrome made itself (e.g. switching to https).

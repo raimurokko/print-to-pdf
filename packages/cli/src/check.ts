@@ -12,8 +12,8 @@
  */
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
-import { isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME } from '@print-to-pdf/core';
+import { basename, dirname, join } from 'node:path';
+import { checkCustody, custodyFileName, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME } from '@print-to-pdf/core';
 import { qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { ListCheck, TrustedLists } from './trustedlist.ts';
@@ -93,6 +93,10 @@ export interface FolderCheck {
   readonly pdfa: ReadonlyArray<{ readonly path: string; readonly target: string; readonly result: 'pass' | 'fail' | 'error' }>;
   /** Set if the manifest itself could not be read. */
   readonly problem?: string;
+  /** Chain of custody next to the folder: checked, broken, or none. */
+  readonly custody?: { readonly status: 'valid' | 'invalid'; readonly events: number; readonly problem?: string };
+  /** Private record next to the folder against the manifest's commitment. */
+  readonly privateRecord?: 'matches' | 'differs' | 'not-present';
 }
 
 /** Manifest entries as read from disk (untrusted). */
@@ -141,13 +145,17 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
   const empty = { folder, id, checkedFiles: 0, missing: [], changed: [], unlisted: [], pdfa: [] };
   let manifestBytes: Uint8Array;
   let files: ManifestFile[];
+  let captureId: string | undefined;
+  let commitment: string | undefined;
   try {
     const read = await source.read(MANIFEST_NAME);
     if (read === undefined) throw new Error('missing');
     manifestBytes = read;
-    const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as { schema?: unknown; files?: unknown };
+    const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as { schema?: unknown; files?: unknown; captureId?: unknown; privateRecord?: { sha256?: unknown } };
     if (manifest.schema !== MANIFEST_SCHEMA || !Array.isArray(manifest.files)) throw new Error('not a manifest of this tool');
     files = manifest.files as ManifestFile[];
+    captureId = typeof manifest.captureId === 'string' ? manifest.captureId : undefined;
+    commitment = typeof manifest.privateRecord?.sha256 === 'string' ? manifest.privateRecord.sha256 : undefined;
   } catch (error) {
     return { ...empty, ok: false, timestamp: { status: 'none' }, problem: `manifest.json: ${(error as Error).message}` };
   }
@@ -205,6 +213,36 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
       timestamp = { status: 'invalid', problem: (error as Error).message };
     }
   }
-  const ok = missing.length === 0 && changed.length === 0 && timestamp.status !== 'invalid' && pdfa.every((p) => p.result !== 'fail');
-  return { folder, id, ok, checkedFiles: files.length - missing.length - changed.length, missing, changed, unlisted, timestamp, pdfa };
+  // Chain of custody and private record live next to the folder; both are
+  // optional, but if present they must fit this capture.
+  const side = dirname(folder);
+  let custody: FolderCheck['custody'];
+  const chain = await readFile(join(side, custodyFileName(id)), 'utf8').catch(() => undefined);
+  if (chain !== undefined) {
+    const result = await checkCustody(chain, {
+      ...(captureId === undefined ? {} : { captureId }),
+      manifestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
+    });
+    custody = { status: result.ok ? 'valid' : 'invalid', events: result.events.length, ...(result.problem === undefined ? {} : { problem: result.problem }) };
+  }
+  let privateRecord: FolderCheck['privateRecord'];
+  if (commitment !== undefined) {
+    const bytes = await readFile(join(side, `${id}_private.json`)).catch(() => undefined);
+    privateRecord = bytes === undefined ? 'not-present' : createHash('sha256').update(bytes).digest('hex') === commitment ? 'matches' : 'differs';
+  }
+  const ok =
+    missing.length === 0 && changed.length === 0 && timestamp.status !== 'invalid' && pdfa.every((p) => p.result !== 'fail') && custody?.status !== 'invalid' && privateRecord !== 'differs';
+  return {
+    folder,
+    id,
+    ok,
+    checkedFiles: files.length - missing.length - changed.length,
+    missing,
+    changed,
+    unlisted,
+    timestamp,
+    pdfa,
+    ...(custody === undefined ? {} : { custody }),
+    ...(privateRecord === undefined ? {} : { privateRecord }),
+  };
 }

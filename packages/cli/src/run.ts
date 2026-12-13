@@ -8,10 +8,10 @@
  *   Errors are collected per address and listed at the end; the exit code
  *   tells scripts whether everything worked.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { arch, release, type } from 'node:os';
-import { articleFileFor, buildCaptureLog, buildNetworkEvidence, evidenceForCapture, StepLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
+import { articleFileFor, buildCaptureLog, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
@@ -26,6 +26,8 @@ import { DEFAULT_AUTHORITIES, stampBytes } from './timestamp.ts';
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { loadReferences, overdue } from './references.ts';
+import { buildPrivateRecord } from './privaterecord.ts';
+import { addCustodyEvent, CustodyError } from './custody.ts';
 import { cliMessages } from './messages.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
 import { packBundle, rebuildIndex, saveBundle } from './writer.ts';
@@ -139,6 +141,8 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'bundle': return m.badBundle;
     case 'topic': return m.badTopic;
     case 'tag': return m.badTag;
+    case 'collector': return m.badCollector;
+    case 'action': return m.badAction;
   }
 }
 
@@ -201,6 +205,20 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       return EXIT.usage;
     }
   }
+  if (options.command === 'custody') {
+    const target = resolveOutDir(options.input ?? '', process.cwd());
+    try {
+      const added = await addCustodyEvent(target, options.custody as NonNullable<typeof options.custody>);
+      io.out(m.custodyAdded(added.event.seq, added.event.action, added.file));
+      emit('custody', { file: added.file, seq: added.event.seq, action: added.event.action, sha256: added.event.sha256 });
+      return EXIT.ok;
+    } catch (error) {
+      const text = error instanceof CustodyError ? m.custodyProblem(error.reason, error.message) : m.cannotRead(target, reason(error, ''));
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    }
+  }
   if (options.command === 'validate') {
     const target = resolveOutDir(options.input ?? options.outDir, process.cwd());
     let folders: string[];
@@ -234,12 +252,15 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         for (const name of r.missing) io.err(m.folderDetail('missing', name));
         for (const name of r.changed) io.err(m.folderDetail('changed', name));
         if (r.timestamp.status === 'invalid') io.err(m.folderDetail('stamp', r.timestamp.problem ?? ''));
+        if (r.custody?.status === 'invalid') io.err(m.folderDetail('custody', r.custody.problem ?? ''));
         for (const p of r.pdfa) if (p.result === 'fail') io.err(m.folderDetail('pdfa', `${p.path} (${p.target})`));
       }
       for (const p of r.pdfa) {
         if (p.result === 'error') io.err(m.folderDetail('pdfa-error', `${p.path} (${p.target})`));
       }
       for (const name of r.unlisted) io.err(m.folderDetail('unlisted', name));
+      if (r.custody?.status === 'valid') io.out(m.custodyInfo(r.custody.events));
+      if (r.privateRecord !== undefined) (r.privateRecord === 'differs' ? io.err : io.out)(m.privateInfo(r.privateRecord));
       emit('validated', {
         id: r.id,
         folder: r.folder,
@@ -256,6 +277,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           ...(r.timestamp.list === undefined ? {} : { trustedList: r.timestamp.list.outcome }),
         },
         pdfa: r.pdfa,
+        ...(r.custody === undefined ? {} : { custody: r.custody }),
+        ...(r.privateRecord === undefined ? {} : { privateRecord: r.privateRecord }),
         ...(r.problem === undefined ? {} : { problem: r.problem }),
       });
     }
@@ -428,6 +451,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       io.out(m.saving(index + 1, list.urls.length, url));
       try {
         const log = new StepLog(now);
+        // One fixed identifier per capture, shared by record, manifest, log,
+        // index and chain of custody.
+        const captureId = randomUUID();
+        let captureLog: CaptureLog | undefined;
         const result = await withTimeout(
           capturePageAt(browser, url, {
             log,
@@ -495,6 +522,17 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
               id,
               files,
               source: 'cli',
+              captureId,
+              captureEffects: captureEffectsFor({
+                source: 'cli',
+                adBlocking,
+                ...(capture.finalUrlRedacted === true ? { finalUrlRedacted: true } : {}),
+                ...(network === undefined ? {} : { networkRedactions: network.redactions }),
+                scrolled: true,
+              }),
+              ...(options.collector === undefined && options.persona === undefined
+                ? {}
+                : { collector: { ...(options.collector === undefined ? {} : { pseudonym: options.collector }), ...(options.persona === undefined ? {} : { persona: options.persona }) } }),
               adBlocking,
               clock,
               ...(result.exchanges === undefined
@@ -506,10 +544,22 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
               ...(options.tags.length === 0 ? {} : { tags: options.tags }),
             });
           },
-          makeLog: (id) =>
-            new TextEncoder().encode(
-              `${JSON.stringify(buildCaptureLog({ id, source: 'cli', environment, settings, ...(filterLists === undefined ? {} : { filterLists }), references, steps: log.steps }), null, 2)}\n`,
-            ),
+          makeLog: (id, cid) => {
+            captureLog = buildCaptureLog({ id, captureId: cid, source: 'cli', environment, settings, ...(filterLists === undefined ? {} : { filterLists }), references, steps: log.steps });
+            return new TextEncoder().encode(`${JSON.stringify(captureLog, null, 2)}\n`);
+          },
+          makeReport: (record, files, sealed) => new TextEncoder().encode(captureReport(record, captureLog, files, options.locale, sealed)),
+          ...(options.privateRecord
+            ? {
+                makePrivateRecord: (id: string, cid: string) =>
+                  buildPrivateRecord(id, cid, {
+                    outDir: folder,
+                    ...(options.collectorName === undefined ? {} : { collectorName: options.collectorName }),
+                    ...(options.collectorIp === undefined ? {} : { collectorIp: options.collectorIp }),
+                  }, now()),
+              }
+            : {}),
+          custody: { now, ...(options.collector === undefined ? {} : { actor: options.collector }) },
           makePdfA3: async (json) => {
             const copy = await log.run('build-pdfa3-copy', () => buildPdfA3(capture, main.level, json, validator, article), (c) => `${c.status.target}: ${c.status.result ?? 'not checked'}`);
             copyStatus = copy.status.result === 'pass' ? copy.status.target : '–';

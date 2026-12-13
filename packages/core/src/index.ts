@@ -65,3 +65,10 @@ export {
 export {
   MAX_TAGS, MAX_TOPICS, parseTag, parseTopic, TOPIC_SCHEMES, topicText, uniqueTags, uniqueTopics, type Topic,
 } from './classification.ts';
+export { CAPTURE_ID, captureEffectsFor, FILE_ORIGINS, type CaptureEffect, type Collector } from './evidence.ts';
+export { INDEX_SCHEMA, INDEX_SCHEMA_VERSION } from './bundle.ts';
+export {
+  checkCustody, CUSTODY_ACTIONS, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, nextCustodyLine,
+  type CustodyAction, type CustodyCheck, type CustodyEvent, type CustodyInput,
+} from './custody.ts';
+export { CAPTURE_REPORT_NAME, captureReport } from './report.ts';

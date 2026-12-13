@@ -69,10 +69,16 @@ export interface CliMessages {
   readonly badBundle: string;
   readonly badTopic: string;
   readonly badTag: string;
+  readonly badCollector: string;
+  readonly badAction: string;
+  readonly custodyAdded: (seq: number, action: string, file: string) => string;
+  readonly custodyProblem: (reason: 'no-chain' | 'broken' | 'no-manifest', detail: string) => string;
+  readonly custodyInfo: (events: number) => string;
+  readonly privateInfo: (state: 'matches' | 'differs' | 'not-present') => string;
   readonly validating: (folders: number, pdfa: boolean) => string;
   readonly folderOk: (id: string, files: number, stampedAt: string | undefined) => string;
   readonly folderBad: (id: string) => string;
-  readonly folderDetail: (kind: 'missing' | 'changed' | 'unlisted' | 'stamp' | 'pdfa' | 'pdfa-error' | 'manifest', detail: string) => string;
+  readonly folderDetail: (kind: 'missing' | 'changed' | 'unlisted' | 'stamp' | 'pdfa' | 'pdfa-error' | 'manifest' | 'custody', detail: string) => string;
   readonly checkAborted: string;
   readonly validateSummary: (ok: number, bad: number) => string;
   readonly noFolders: (path: string) => string;
@@ -120,6 +126,8 @@ const de: CliMessages = {
     '        print-to-pdf [Optionen] -        (Liste von der Standardeingabe)',
     '        print-to-pdf index [Ordner]      (index.jsonl neu aufbauen)',
     '        print-to-pdf validate <Ordner>   (Beleg-Ordner nachprüfen)',
+    '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name>] [--note <Text>]',
+    '                                         (Ereignis an die Verwahrkette anhängen)',
     '',
     'Speichert jede Adresse der Liste in einem eigenen Beleg-Ordner',
     '(Datum_Uhrzeit_Name__ptp) mit PDF/A-2, JSON-Datei, PDF/A-3 und manifest.json.',
@@ -156,6 +164,11 @@ const de: CliMessages = {
     '  --tsa-user <Name>     Benutzername für basic (beim Schlüsselbund: aus dem Eintrag)',
     '  --tsa-cert <Datei>    Zertifikatsdatei (.p12) für p12',
     '  --no-trusted-list     eigene Stelle nicht mit der EU-Vertrauensliste prüfen',
+    '  --collector <Pseudonym> erfassende Person (nur Pseudonym; auch PRINT_TO_PDF_COLLECTOR)',
+    '  --persona <Text>      genutzte virtuelle Identität, z. B. "Recherche-Konto"',
+    '  --private-record      versiegelte interne Aufzeichnung neben dem Ordner',
+    '                        (Rechner, Benutzer, Netz; im Manifest nur ein Hash)',
+    '  --collector-name, --collector-ip  Klarname und eigene IP, nur mit --private-record',
     '  --no-network-evidence keine Netzbelege (Server-IP, Weiterleitungen, Header,',
     '                        TLS-Zertifikate, DNS-Abfrage)',
     '  --no-article          keine Textfassung (Markdown), keine Seitendaten',
@@ -273,10 +286,27 @@ const de: CliMessages = {
     'ptp-topic (z. B. drones, hybrid-warfare, fraud, disinformation, ransomware), mitre-attack (z. B. T1566), disarm (z. B. T0085) ' +
     'oder eine eigene Liste x-<name>:<code>. Alle Codes: Anleitung, Abschnitt „Themen und Schlagworte“.',
   badTag: 'Ein Schlagwort hat 1 bis 64 Zeichen: Buchstaben, Ziffern, Leerzeichen und . _ -',
+  badCollector:
+    'Angaben zur erfassenden Person: --collector und --persona höchstens 100 Zeichen ohne Steuerzeichen. --collector-name und --collector-ip (gültige IP) nur zusammen mit --private-record.',
+  badAction: 'Für custody: --action mit einer dieser Arten: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. Freie Angaben höchstens 200 Zeichen.',
+  custodyAdded: (seq, action, file) => `Verwahrkette: Ereignis ${seq} (${action}) angehängt an ${file}`,
+  custodyProblem: (reason, detail) =>
+    ({
+      'no-chain': `Keine Verwahrkette gefunden (${detail}). Belege vor Version 0.11 haben keine; eine nachträgliche „captured“-Zeile wäre unwahr.`,
+      broken: `Die Verwahrkette ist beschädigt (${detail}). Es wird nichts angehängt.`,
+      'no-manifest': 'Im Beleg fehlt manifest.json.',
+    })[reason],
+  custodyInfo: (events) => `        Verwahrkette: ${events} Ereignis(se), unversehrt`,
+  privateInfo: (state) =>
+    ({
+      matches: '        Interne Aufzeichnung: passt zum Hash im Manifest',
+      differs: '        Interne Aufzeichnung: passt NICHT zum Hash im Manifest',
+      'not-present': '        Interne Aufzeichnung: im Manifest versiegelt, Datei liegt nicht vor (kein Fehler)',
+    })[state],
   validating: (n, pdfa) => `Prüfe ${n} Beleg-Ordner${pdfa ? ' (mit PDF/A-Prüfung, das dauert je PDF etwa 15 Sekunden)' : ''} …`,
   folderOk: (id, n, at) => `OK      ${id} – ${n} Dateien unverändert${at === undefined ? ', kein Zeitstempel (nur gegen das Manifest geprüft)' : `, Zeitstempel gültig (${at})`}`,
   folderBad: (id) => `FEHLER  ${id}`,
-  folderDetail: (kind, detail) => `        ${{ missing: 'fehlt', changed: 'verändert', unlisted: 'nicht im Manifest', stamp: 'Zeitstempel ungültig', pdfa: 'PDF/A nicht bestätigt', 'pdfa-error': 'PDF/A-Prüfung abgebrochen (kein Urteil über die Datei)', manifest: 'Manifest unlesbar' }[kind]}: ${detail}`,
+  folderDetail: (kind, detail) => `        ${{ missing: 'fehlt', changed: 'verändert', unlisted: 'nicht im Manifest', stamp: 'Zeitstempel ungültig', pdfa: 'PDF/A nicht bestätigt', 'pdfa-error': 'PDF/A-Prüfung abgebrochen (kein Urteil über die Datei)', manifest: 'Manifest unlesbar', custody: 'Verwahrkette beschädigt' }[kind]}: ${detail}`,
   validateSummary: (ok, bad) => `Fertig: ${ok} in Ordnung, ${bad} mit Fehlern.`,
   noFolders: (path) => `Keine Beleg-Ordner (…__ptp) gefunden in: ${path}`,
   waczSkipped: (n) => `      Hinweis: ${n} Antworten nicht im Web-Archiv (zu groß oder ohne Inhalt)`,
@@ -289,6 +319,8 @@ const en: CliMessages = {
     '       print-to-pdf [options] -          (read the list from standard input)',
     '       print-to-pdf index [folder]       (rebuild index.jsonl)',
     '       print-to-pdf validate <folder>    (check capture folders again)',
+    '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name>] [--note <text>]',
+    '                                         (add an event to the chain of custody)',
     '',
     'Saves every address in the list in its own evidence folder',
     '(date_time_name__ptp) with PDF/A-2, JSON file, PDF/A-3 and manifest.json.',
@@ -325,6 +357,11 @@ const en: CliMessages = {
     '  --tsa-user <name>     user name for basic (keychain: taken from the entry)',
     '  --tsa-cert <file>     certificate file (.p12) for p12',
     '  --no-trusted-list     do not check your own authority against the EU trusted list',
+    '  --collector <pseudonym> person capturing (pseudonym only; also PRINT_TO_PDF_COLLECTOR)',
+    '  --persona <text>      virtual identity used, e.g. "research account"',
+    '  --private-record      sealed private record next to the folder',
+    '                        (computer, user, network; only a hash in the manifest)',
+    '  --collector-name, --collector-ip  real name and own IP, only with --private-record',
     '  --no-network-evidence no network facts (server IP, redirects, headers,',
     '                        TLS certificates, DNS query)',
     '  --no-article          no text version (Markdown), no page facts',
@@ -441,10 +478,27 @@ const en: CliMessages = {
     'ptp-topic (e.g. drones, hybrid-warfare, fraud, disinformation, ransomware), mitre-attack (e.g. T1566), disarm (e.g. T0085) ' +
     'or an own list x-<name>:<code>. All codes: guide, section "Topics and tags".',
   badTag: 'A tag has 1 to 64 characters: letters, digits, spaces and . _ -',
+  badCollector:
+    'Collector details: --collector and --persona at most 100 characters without control characters. --collector-name and --collector-ip (a valid IP) only together with --private-record.',
+  badAction: 'For custody: --action with one of these kinds: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. Free values at most 200 characters.',
+  custodyAdded: (seq, action, file) => `Chain of custody: event ${seq} (${action}) added to ${file}`,
+  custodyProblem: (reason, detail) =>
+    ({
+      'no-chain': `No chain of custody found (${detail}). Captures before version 0.11 have none; adding a "captured" line now would be untrue.`,
+      broken: `The chain of custody is damaged (${detail}). Nothing is added.`,
+      'no-manifest': 'manifest.json is missing in the capture.',
+    })[reason],
+  custodyInfo: (events) => `        Chain of custody: ${events} event(s), intact`,
+  privateInfo: (state) =>
+    ({
+      matches: '        Private record: matches the hash in the manifest',
+      differs: '        Private record: does NOT match the hash in the manifest',
+      'not-present': '        Private record: sealed in the manifest, file not present (not an error)',
+    })[state],
   validating: (n, pdfa) => `Checking ${n} capture folders${pdfa ? ' (with PDF/A check, about 15 seconds per PDF)' : ''} …`,
   folderOk: (id, n, at) => `OK      ${id} – ${n} files unchanged${at === undefined ? ', no time-stamp (checked against the manifest only)' : `, time-stamp valid (${at})`}`,
   folderBad: (id) => `ERROR   ${id}`,
-  folderDetail: (kind, detail) => `        ${{ missing: 'missing', changed: 'changed', unlisted: 'not in manifest', stamp: 'time-stamp not valid', pdfa: 'PDF/A not confirmed', 'pdfa-error': 'PDF/A check stopped (no verdict on the file)', manifest: 'manifest unreadable' }[kind]}: ${detail}`,
+  folderDetail: (kind, detail) => `        ${{ missing: 'missing', changed: 'changed', unlisted: 'not in manifest', stamp: 'time-stamp not valid', pdfa: 'PDF/A not confirmed', 'pdfa-error': 'PDF/A check stopped (no verdict on the file)', manifest: 'manifest unreadable', custody: 'chain of custody damaged' }[kind]}: ${detail}`,
   validateSummary: (ok, bad) => `Done: ${ok} fine, ${bad} with errors.`,
   noFolders: (path) => `No capture folders (…__ptp) found in: ${path}`,
   waczSkipped: (n) => `      Note: ${n} answers not in the web archive (too large or without content)`,

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/index-entry-v1.schema.json",
+  "title": "print-to-pdf index entry, version 1",
+  "description": "One line of index.jsonl in the output folder (from 0.11; older lines have no schema field). Rebuild with \"print-to-pdf index <folder>\".",
+  "type": "object",
+  "required": ["schema", "schemaVersion", "id", "retrievedAt", "url", "title", "tlp"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "print-to-pdf/index-entry" },
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "description": "Folder name of the capture" },
+    "captureId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "retrievedAt": { "type": "string" },
+    "url": { "type": "string" },
+    "title": { "type": "string" },
+    "tlp": { "enum": ["TLP:CLEAR", "TLP:GREEN", "TLP:AMBER", "TLP:AMBER+STRICT", "TLP:RED"] },
+    "timestampedAt": { "type": "string" },
+    "timestampQualified": { "enum": ["verified-by-trusted-list", "stated-by-authority", "stated-by-user", "no"] },
+    "topics": { "type": "array", "items": { "type": "string" } },
+    "tags": { "type": "array", "items": { "type": "string" } }
+  }
+}

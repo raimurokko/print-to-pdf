@@ -18,7 +18,7 @@ import { verifyTimeStamp, type AnchorSource } from './timestamp.ts';
 import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
-  buildManifest, bundleFileName, CAPTURE_LOG_NAME, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
+  buildManifest, bundleFileName, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, custodyFileName, nextCustodyLine, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
   mediaTypeOf, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
@@ -81,7 +81,19 @@ export interface BundleContent {
    * Builds the capture log once every file but the manifest exists; it is
    * listed in the manifest, so the time-stamp covers it.
    */
-  readonly makeLog?: (id: string) => Uint8Array;
+  readonly makeLog?: (id: string, captureId: string) => Uint8Array;
+  /**
+   * Builds the readable technical report (capture-report.md) from the record
+   * and the files written so far; listed in the manifest.
+   */
+  readonly makeReport?: (record: EvidenceRecord, files: readonly BundleFile[], privateRecord: boolean) => Uint8Array;
+  /**
+   * Builds the private record (kept next to the folder, never inside it);
+   * only its salted SHA-256 goes into the manifest.
+   */
+  readonly makePrivateRecord?: (id: string, captureId: string) => Uint8Array;
+  /** Writes the first line of the chain of custody next to the folder. */
+  readonly custody?: { readonly actor?: string; readonly now: () => Date };
 }
 
 /** A checked time-stamp, and its qualification check if one was made. */
@@ -106,6 +118,10 @@ export interface SavedBundle {
   readonly timestampQualified?: string;
   /** Files as listed in the manifest. */
   readonly files: readonly BundleFile[];
+  /** Chain of custody file next to the folder, if one was started. */
+  readonly custodyPath?: string;
+  /** Private record next to the folder, if one was written. */
+  readonly privatePath?: string;
 }
 
 /**
@@ -145,14 +161,49 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
     const copy = await content.makePdfA3(jsonBytes);
     files.push(await addFile(path, bundleFileName(capture.baseName, 'evidence-pdfa3', copy.pdfa.target), 'evidence-pdfa3', copy.bytes, copy.pdfa));
   }
-  if (content.makeLog !== undefined) files.push(await addFile(path, CAPTURE_LOG_NAME, 'capture-log', content.makeLog(id)));
+  if (content.makeLog !== undefined) files.push(await addFile(path, CAPTURE_LOG_NAME, 'capture-log', content.makeLog(id, record.captureId)));
+  // The private record stays outside the folder, so the folder can be
+  // handed over safely; the manifest only commits to it by a salted hash.
+  let privatePath: string | undefined;
+  let privateSha: string | undefined;
+  if (content.makePrivateRecord !== undefined) {
+    const bytes = content.makePrivateRecord(id, record.captureId);
+    privatePath = join(outDir, privateRecordName(id));
+    await writeFile(privatePath, bytes, { flag: 'wx', mode: 0o600 });
+    privateSha = await sha256Hex(bytes);
+  }
+  if (content.makeReport !== undefined) files.push(await addFile(path, CAPTURE_REPORT_NAME, 'capture-report', content.makeReport(record, files, privatePath !== undefined)));
   const tlp = content.tlp;
-  const manifest = buildManifest({ id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp, files });
+  const manifest = buildManifest({
+    id,
+    captureId: record.captureId,
+    createdAt: capture.retrievedAt,
+    offsetMinutes: capture.offsetMinutes,
+    tlp,
+    files,
+    ...(privateSha === undefined ? {} : { privateRecordSha256: privateSha }),
+  });
   const manifestBytes = new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`);
   await writeFile(join(path, MANIFEST_NAME), manifestBytes, { flag: 'wx', mode: 0o644 });
   const stamp = content.stampManifest === undefined ? undefined : await content.stampManifest(manifestBytes);
   if (stamp !== undefined) await writeFile(join(path, TIMESTAMP_NAME), stamp.response, { flag: 'wx', mode: 0o644 });
   if (stamp?.check !== undefined) await writeFile(join(path, TIMESTAMP_CHECK_NAME), stamp.check, { flag: 'wx', mode: 0o644 });
+  // First link of the chain of custody: names the manifest (and its
+  // time-stamp), so the chain is anchored in the time-stamped capture.
+  let custodyPath: string | undefined;
+  if (content.custody !== undefined) {
+    const at = content.custody.now();
+    const line = await nextCustodyLine(undefined, {
+      at: formatIsoWithOffset(at, localOffsetMinutes(at)),
+      captureId: record.captureId,
+      action: 'captured',
+      ...(content.custody.actor === undefined ? {} : { actor: content.custody.actor }),
+      manifestSha256: await sha256Hex(manifestBytes),
+      ...(stamp === undefined ? {} : { timestampSha256: await sha256Hex(stamp.response) }),
+    });
+    custodyPath = join(outDir, custodyFileName(id));
+    await writeFile(custodyPath, `${line}\n`, { flag: 'wx', mode: 0o644 });
+  }
   await appendFile(join(outDir, INDEX_NAME), indexLine(indexEntryFor(record, stamp?.genTime, stamp?.qualified)), { mode: 0o644 });
   return {
     id,
@@ -162,7 +213,14 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
     files: manifest.files,
     ...(stamp === undefined ? {} : { timestampedAt: stamp.genTime }),
     ...(stamp?.qualified === undefined ? {} : { timestampQualified: stamp.qualified }),
+    ...(custodyPath === undefined ? {} : { custodyPath }),
+    ...(privatePath === undefined ? {} : { privatePath }),
   };
+}
+
+/** File name of the private record next to a capture folder. */
+export function privateRecordName(id: string): string {
+  return `${id}_private.json`;
 }
 
 /**
@@ -174,6 +232,7 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
 function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date, qualified?: string): IndexEntry {
   return {
     id: record.id,
+    ...(typeof record.captureId === 'string' ? { captureId: record.captureId } : {}),
     retrievedAt: record.retrieval.retrievedAt,
     url: record.finalUrl,
     title: record.title,

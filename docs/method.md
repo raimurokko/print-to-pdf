@@ -2,7 +2,7 @@
 
 # Method: saving web pages as evidence
 
-- **Applies to:** print-to-pdf from version 0.10.0 (command line and Chrome extension)
+- **Applies to:** print-to-pdf from version 0.11.0 (command line and Chrome extension)
 - **As of:** 2026-12-13
 - **Status:** draft. A review by a lawyer is still pending. This document describes the method and its limits. It is not legal advice and no promise that a capture will be accepted in court.
 
@@ -93,7 +93,12 @@ Afterwards, no longer in the log:
 - The **manifest** lists all files with checksum, including the capture log.
 - A **time-stamp** is obtained over the manifest. Only its SHA-256 checksum is sent, never content. Every answer is checked right away: checksum, random value (nonce), signature, certificate meant for time-stamps, chain to a trusted root.
 - **With your own time-stamp authority**, the tool checks whether it was listed as a "granted" qualified time-stamp service in the EU trusted list at the time of the stamp (`manifest.tsr.json`).
+- The first entry of the **chain of custody** (`<capture>_custody.jsonl` next to the folder) records the capture, with the checksums of manifest and time-stamp.
 - A line in `index.jsonl` makes the capture easy to find.
+
+Before the manifest, these are also made:
+- **`capture-report.md`**: a readable technical report laid out like the collection form in Annex IV of the Berkeley Protocol (collection, target, package, services, changes, steps);
+- on request, the **sealed private record** (section 6).
 
 ### 4.2 Chrome extension
 
@@ -114,6 +119,11 @@ The extension saves the page **as it is currently loaded in the person's browser
 | `….mhtml`, `….png`, `….wacz` | Screen view, screenshot and web archive; additional. |
 | `…_pdfa3u.pdf` | PDF/A-3 copy with the record and the text version embedded. |
 | `capture-log.json` | Capture log (section 4). |
+| `capture-report.md` | Technical report (Annex IV layout). |
+| *next to the folder:* `…_custody.jsonl` | Chain of custody: the capture and all later events. |
+| *next to the folder, only on request:* `…_private.json` | Sealed private record (section 6). Not for handing over. |
+
+In the record, every file has **`origin`**: `original` for the web archive with the server's raw responses, `derived` for everything made from it (PDF, MHTML, screenshot, text version), plus `method`, how it was made. **`captureEffects`** lists every change capturing made (print view, no backgrounds, header and footer, PDF/A, blocked ads, scrolling, redactions). **`captureId`** is a fixed identifier, also in manifest, log, index and chain of custody, that stays the same when the folder is renamed.
 | `manifest.json` | Checksums of all files above. |
 | `manifest.tsr` | Time-stamp over `manifest.json`. |
 | `manifest.tsr.json` | Only with your own authority: result of the qualification check. |
@@ -125,6 +135,16 @@ The exact fields are described by the JSON schemas in the folder [`schema/`](../
 **Unchanged files**
 - **SHA-256** for every file in the manifest. The manifest is protected by the **RFC 3161 time-stamp**, so any later change of even one character shows.
 - **No overwriting:** every file is created with "must not exist".
+
+**Chain of custody**
+- Every later event is added with `print-to-pdf custody`: checked, exported, handed over, received, copied, redacted copy, deleted, note. With whom and by whom only if you say so.
+- Every line holds the SHA-256 of the line before and its own. A changed, inserted or reordered line shows in `validate`; nothing is added to a damaged chain.
+- **Limit:** without a time-stamp per event, it cannot be detected whether the last lines were removed or the whole chain was recomputed. Time-stamps per event are planned.
+
+**Protection of the person capturing**
+- The capture holds at most a **pseudonym** (`--collector`) and a description of the virtual identity used (`--persona`), never a real name, never your own IP address.
+- If you must keep these details for a court, use the **sealed private record** (`--private-record`). It lies *next to* the folder (file permissions for you only) and holds computer and user name, output folder, local network addresses, DNS servers, time zone and, if you want, real name and own IP (`--collector-name`, `--collector-ip`).
+- Only its **SHA-256** goes into the manifest. A random addition (salt) prevents guessing the content by trial. The folder can therefore be handed over without exposing the person. If the file is shown later, the time-stamped hash proves it existed like this at the time of capture. Your own public IP is never looked up automatically.
 
 **Time**
 - Retrieval time from an official time source (PTB), protected with NTS. If it is not reachable, the record says so.
@@ -176,7 +196,7 @@ The exact fields are described by the JSON schemas in the folder [`schema/`](../
 - **for sure the server behind a service such as a CDN.** The server IP is the other end of the connection; with content networks or proxies that is not the origin server. Through a proxy in your own network, it reads `REDACTED-PRIVATE`.
 - **which address the browser got from DNS.** The DNS query is a separate query afterwards; Chrome may use another DNS service.
 - **a legal assessment.** With the default authorities (DigiCert, Sectigo) the time-stamp is not qualified. Only a qualified time-stamp has, in the EU, the legal presumption of correct time and integrity (eIDAS Art. 41(2)). In a dispute, the court decides on the value as evidence.
-- **what happened to the capture afterwards.** Copies and hand-overs outside the tool are not recorded.
+- **what happened to the capture afterwards**, except what is in the chain of custody. Copies and hand-overs without `print-to-pdf custody` are not recorded. Without a time-stamp per event, the chain itself is not protected against cutting off or complete rewriting.
 - **whether an address carries opaque identifiers.** Bot check pages sometimes add coded values; recognised IP addresses are blacked out, other identifiers are not.
 
 The **text version** (`.md`), page facts and identifiers are derived by machine and serve the work. A date read only from the page text is marked as less reliable (`confidence: low`).
@@ -252,6 +272,31 @@ With the SHA-256 fingerprint the certificate can be looked up in public Certific
 
 **7. How was it captured?** `capture-log.json` shows every step with time and result, the tool version, browser, operating system and settings. With the same version and settings the method can be repeated. The result may differ if the page has changed.
 
+**8. Is the chain of custody intact?** Easiest with `print-to-pdf validate`. By hand: every line of `…_custody.jsonl` is JSON; `sha256` is the SHA-256 of the line without that field (same field order, no spaces), `prev` the SHA-256 of the previous line exactly as written. The first line names the SHA-256 of `manifest.json`:
+
+```bash
+shasum -a 256 manifest.json
+head -1 ../<capture>_custody.jsonl | jq -r .manifestSha256
+```
+
+Own hash of a line (here line 2) and link to the previous one:
+
+```bash
+sed -n 2p ../<capture>_custody.jsonl | jq -cj 'del(.sha256)' | shasum -a 256
+sed -n 2p ../<capture>_custody.jsonl | jq -r .sha256
+sed -n 1p ../<capture>_custody.jsonl | tr -d '\n' | shasum -a 256
+sed -n 2p ../<capture>_custody.jsonl | jq -r .prev
+```
+
+**9. Does a private record that is shown belong to the capture?**
+
+```bash
+shasum -a 256 ../<capture>_private.json
+jq -r .privateRecord.sha256 manifest.json
+```
+
+Both values must be equal.
+
 ## 10. Testing the tool
 
 Every version is checked before it is published:
@@ -287,12 +332,12 @@ The **Berkeley Protocol on Digital Open Source Investigations** (Office of the U
 |---|---|
 | Online inquiry | none; finding the sources is up to you. |
 | Preliminary assessment | Topics and tags (`--topic`, `--tag`) and the marking (TLP, Admiralty Code) record the first assessment. |
-| **Collection** | The core of the tool: save the page with address, time, server, connection and method; capture log. |
+| **Collection** | The core of the tool: save the page with address, time, server, connection and method; capture log and technical report in the Annex IV layout; pseudonym and virtual identity; real name and own IP only sealed. |
 | **Preservation** | Checksums, manifest, time-stamp (qualified if wanted), PDF/A, web archive; capture folders that are never changed. |
 | Verification | Aids, no decision: network facts (server, certificate, DNS), page facts (date, authors, publisher), screen view. Checking whether the content is genuine remains your task. |
 | Investigative analysis | Text version and machine-readable data for your own analysis; no analysis by the tool. |
 
-The protocol also asks for complete documentation of how evidence is handled (chain of custody). For the capture, the capture log, manifest and time-stamp provide this. For later actions, a chain of custody of its own is planned (see section 7: what happened to the capture afterwards).
+The protocol also asks for complete documentation of how evidence is handled (chain of custody). For the capture, the capture log, manifest and time-stamp provide this. For later actions there is the chain of custody `…_custody.jsonl` (section 6, with its limit).
 
 On the **digital security of investigators**: the command line loads pages without sign-in and without cookies. It does not, however, hide your own IP address from the target site; that needs separate network paths.
 

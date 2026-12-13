@@ -74,6 +74,47 @@ export interface EvidenceFile {
   readonly pdfa?: PdfAStatus;
 }
 
+/**
+ * Whether a file holds the original (what the server sent) or something
+ * derived from it (a rendering or an extraction), and how it was made.
+ * The Berkeley Protocol asks to keep originals and to document every change
+ * that capturing causes.
+ */
+export const FILE_ORIGINS: Readonly<Record<EvidenceFile['role'], { readonly origin: 'original' | 'derived'; readonly method: string }>> = Object.freeze({
+  wacz: { origin: 'original', method: 'Network responses as received by the browser (WARC records in a WACZ package)' },
+  'evidence-pdf': { origin: 'derived', method: "Browser print rendering (the page's print style, no backgrounds, header and footer added), completed as PDF/A" },
+  mhtml: { origin: 'derived', method: 'Browser serialisation of the loaded page (MHTML)' },
+  screenshot: { origin: 'derived', method: 'Browser rendering of the whole page as an image' },
+  'article-markdown': { origin: 'derived', method: 'Text extraction from a copy of the page (Readability, Markdown, cleaning rules)' },
+  'capture-log': { origin: 'derived', method: 'Log written by the tool' },
+  'capture-report': { origin: 'derived', method: 'Report written by the tool from the record and the log' },
+});
+
+/** A change to what is shown or saved, caused by capturing itself. */
+export interface CaptureEffect {
+  readonly effect:
+    | 'print-style'
+    | 'no-backgrounds'
+    | 'header-footer-added'
+    | 'pdfa-metadata-added'
+    | 'ad-requests-blocked'
+    | 'ad-boxes-hidden'
+    | 'scrolled-for-lazy-content'
+    | 'address-redacted'
+    | 'network-values-redacted'
+    | 'user-view'
+    | 'reloaded-for-archive';
+  readonly detail?: string;
+}
+
+/** What the person capturing chose to state about themselves (no real names). */
+export interface Collector {
+  /** Pseudonym or team code of the person capturing. */
+  readonly pseudonym?: string;
+  /** Description of a virtual identity used, e.g. "research account without real name". */
+  readonly persona?: string;
+}
+
 /** PDF/A claim of a file and the validation result. */
 export interface PdfAStatus {
   readonly target: '2a' | '2u' | '2b' | '3a' | '3u' | '3b';
@@ -127,6 +168,12 @@ export interface EvidenceInput {
   readonly topics?: readonly Topic[];
   /** Free tags of the user or team. */
   readonly tags?: readonly string[];
+  /** Fixed identifier of this capture (UUID); stays when the folder is renamed. */
+  readonly captureId?: string;
+  /** Changes caused by capturing (see CaptureEffect). */
+  readonly captureEffects?: readonly CaptureEffect[];
+  /** Pseudonym and persona of the person capturing, if given. */
+  readonly collector?: Collector;
 }
 
 /** Facts about a recorded web archive (WACZ). */
@@ -153,6 +200,10 @@ export interface EvidenceRecord {
   readonly schema: typeof EVIDENCE_SCHEMA;
   readonly schemaVersion: typeof EVIDENCE_SCHEMA_VERSION;
   readonly id: string;
+  /** Fixed identifier of the capture (UUID), also in manifest, log, index and custody chain. */
+  readonly captureId: string;
+  /** What was captured: a web page (posts and media come later). */
+  readonly kind: 'page';
   readonly url: string;
   readonly finalUrl: string;
   readonly redirected: boolean;
@@ -162,7 +213,7 @@ export interface EvidenceRecord {
     readonly clock: ClockInfo;
   };
   readonly page?: PageRecord;
-  readonly files: readonly (EvidenceFile & { readonly mediaType: string })[];
+  readonly files: readonly (EvidenceFile & { readonly mediaType: string; readonly origin: 'original' | 'derived'; readonly method: string })[];
   readonly print: {
     readonly media: 'print';
     readonly printBackground: false;
@@ -187,6 +238,60 @@ export interface EvidenceRecord {
   readonly network?: NetworkEvidence;
   readonly topics?: readonly Topic[];
   readonly tags?: readonly string[];
+  readonly captureEffects?: readonly CaptureEffect[];
+  readonly collector?: Collector;
+}
+
+/**
+ * What: Lists the changes capturing made, from what is known after a
+ *   capture.
+ * Why: The Berkeley Protocol asks to document every change the collection
+ *   causes; readers must know that the PDF is a print rendering, that ads
+ *   were blocked, and what was blacked out.
+ * Security/quality: Pure; only facts the tool itself knows.
+ */
+export function captureEffectsFor(facts: {
+  readonly source: CaptureSource;
+  readonly adBlocking?: AdBlocking;
+  readonly finalUrlRedacted?: boolean;
+  readonly networkRedactions?: number;
+  readonly scrolled?: boolean;
+  readonly reloadedForArchive?: boolean;
+}): CaptureEffect[] {
+  const out: CaptureEffect[] = [
+    { effect: 'print-style', detail: "The PDF shows the page's print view (print style sheet), not the screen view." },
+    { effect: 'no-backgrounds', detail: 'Background colours and images are not printed.' },
+    { effect: 'header-footer-added', detail: 'Title, address, time and page numbers are added by the tool in header and footer.' },
+    { effect: 'pdfa-metadata-added', detail: 'The PDF is completed as PDF/A (metadata, colour profile); the page content is not changed.' },
+  ];
+  const ads = facts.adBlocking;
+  if (ads?.mode === 'filter-lists') {
+    out.push({ effect: 'ad-requests-blocked', detail: `${ads.blockedRequests} requests to ad and tracker services were blocked.` });
+    if (ads.hiddenElements === true) out.push({ effect: 'ad-boxes-hidden', detail: 'Remaining ad spaces were hidden by a style sheet.' });
+  }
+  if (facts.scrolled === true) out.push({ effect: 'scrolled-for-lazy-content', detail: 'The page was scrolled to the end so that late-loading content appears.' });
+  if (facts.source === 'extension') out.push({ effect: 'user-view', detail: "The page is saved as loaded in the user's own browser (sign-in, consent and ad settings of that browser)." });
+  if (facts.reloadedForArchive === true) out.push({ effect: 'reloaded-for-archive', detail: 'The page was loaded again to record the web archive.' });
+  if (facts.finalUrlRedacted === true) out.push({ effect: 'address-redacted', detail: "The user's IP address in the page address was replaced by REDACTED-IP." });
+  if ((facts.networkRedactions ?? 0) > 0) out.push({ effect: 'network-values-redacted', detail: `${facts.networkRedactions} values in the network facts were blacked out (cookies, client addresses, private server addresses).` });
+  return out;
+}
+
+/** A capture identifier: a UUID in its usual text form. */
+export const CAPTURE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+/**
+ * What: Checks pseudonym and persona and returns the record part.
+ * Why: Both are free text from the user; they go into shared files.
+ * Security/quality: Cleaned of control and bidi characters, at most 100
+ *   characters; empty values are left out.
+ */
+function collectorOf(collector: Collector | undefined): { collector: Collector } | undefined {
+  if (collector === undefined) return undefined;
+  const pseudonym = collector.pseudonym === undefined ? '' : cleanText(collector.pseudonym).slice(0, 100);
+  const persona = collector.persona === undefined ? '' : cleanText(collector.persona).slice(0, 100);
+  if (pseudonym === '' && persona === '') return undefined;
+  return { collector: Object.freeze({ ...(pseudonym === '' ? {} : { pseudonym }), ...(persona === '' ? {} : { persona }) }) };
 }
 
 /** Values for the PDF document information dictionary. */
@@ -288,14 +393,20 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
       sizeBytes: checked.sizeBytes,
       mediaType: checked.mediaType,
       ...(file.derived === undefined ? {} : { derived: file.derived }),
+      origin: FILE_ORIGINS[file.role].origin,
+      method: FILE_ORIGINS[file.role].method,
       ...(file.pdfa === undefined ? {} : { pdfa: freezePdfA(file.pdfa) }),
     });
   });
+  const captureId = input.captureId ?? globalThis.crypto.randomUUID();
+  if (!CAPTURE_ID.test(captureId)) throw new TypeError('captureId must be a UUID');
   if (!files.some((file) => file.role === 'evidence-pdf')) throw new TypeError('The record needs the evidence PDF');
   const record: EvidenceRecord = {
     schema: EVIDENCE_SCHEMA,
     schemaVersion: EVIDENCE_SCHEMA_VERSION,
     id: input.id,
+    captureId,
+    kind: 'page',
     url,
     finalUrl,
     redirected: url !== finalUrl,
@@ -322,6 +433,8 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
     // page states; duplicates are dropped and the number is capped.
     ...(input.topics === undefined || input.topics.length === 0 ? {} : { topics: uniqueTopics(input.topics) }),
     ...(input.tags === undefined || input.tags.length === 0 ? {} : { tags: uniqueTags(input.tags) }),
+    ...(input.captureEffects === undefined || input.captureEffects.length === 0 ? {} : { captureEffects: Object.freeze([...input.captureEffects]) }),
+    ...(collectorOf(input.collector) ?? {}),
   };
   return Object.freeze(record);
 }

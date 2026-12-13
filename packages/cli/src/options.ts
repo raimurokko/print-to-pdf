@@ -5,10 +5,11 @@
  * Security/quality: Uses Node's strict option parser: unknown options are an
  *   error instead of being ignored. The time limit is range-checked.
  */
+import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { localeFromTag, parseRating, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic } from '@print-to-pdf/core';
+import { CUSTODY_ACTIONS, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
 import { parseSecretRef, type AuthKind, type AuthSpec } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
@@ -31,6 +32,15 @@ export interface CliOptions {
   readonly topics: readonly Topic[];
   /** Free tags for all captures of the run. */
   readonly tags: readonly string[];
+  /** Pseudonym of the person capturing (goes into the capture). */
+  readonly collector?: string;
+  /** Virtual identity used (goes into the capture). */
+  readonly persona?: string;
+  /** Write the sealed private record next to each capture folder. */
+  readonly privateRecord: boolean;
+  /** Real name and IP address, only for the private record. */
+  readonly collectorName?: string;
+  readonly collectorIp?: string;
   /** How to reach the PDF/A validator (default "auto"). */
   readonly pdfaCheck: PdfaCheck;
   /** Time source code or host name; undefined means "computer clock only". */
@@ -59,7 +69,9 @@ export interface CliOptions {
    * "index": rebuild index.jsonl of the output folder; "validate": check
    * saved capture folders again; "save" (default): save pages.
    */
-  readonly command: 'save' | 'index' | 'validate';
+  readonly command: 'save' | 'index' | 'validate' | 'custody';
+  /** For "custody": the event to add. */
+  readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly note?: string };
   readonly help: boolean;
   readonly version: boolean;
 }
@@ -69,7 +81,46 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action';
+
+/** Environment variable for the collector's pseudonym. */
+export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
+
+/**
+ * What: Reads the collector options.
+ * Why: Pseudonym and persona go into the shared capture; real name and IP
+ *   only into the private record, so they need --private-record.
+ * Security/quality: Free text limited to 100 characters without control
+ *   characters; an IP must parse as an IP; real name or IP without
+ *   --private-record is refused, so they are never silently dropped or
+ *   written somewhere unexpected.
+ */
+function collectorOptions(
+  values: { readonly collector?: string; readonly persona?: string; readonly 'private-record'?: boolean; readonly 'collector-name'?: string; readonly 'collector-ip'?: string },
+  env: NodeJS.ProcessEnv,
+): Pick<CliOptions, 'collector' | 'persona' | 'privateRecord' | 'collectorName' | 'collectorIp'> {
+  const text = (value: string | undefined): string | undefined => {
+    if (value === undefined) return undefined;
+    const t = value.trim();
+    if (t === '' ) return undefined;
+    if (t.length > 100 || /\p{Cc}/u.test(t)) throw new OptionError('collector');
+    return t;
+  };
+  const privateRecord = values['private-record'] === true;
+  const collectorName = text(values['collector-name']);
+  const ip = values['collector-ip']?.trim();
+  if (ip !== undefined && isIP(ip) === 0) throw new OptionError('collector');
+  if (!privateRecord && (collectorName !== undefined || ip !== undefined)) throw new OptionError('collector');
+  const collector = text(values.collector ?? env[COLLECTOR_ENV]);
+  const persona = text(values.persona);
+  return {
+    privateRecord,
+    ...(collector === undefined ? {} : { collector }),
+    ...(persona === undefined ? {} : { persona }),
+    ...(collectorName === undefined ? {} : { collectorName }),
+    ...(ip === undefined ? {} : { collectorIp: ip }),
+  };
+}
 export class OptionError extends Error {
   readonly option: OptionName;
   constructor(option: OptionName) {
@@ -194,6 +245,15 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-trusted-list': { type: 'boolean', default: false },
       'no-network-evidence': { type: 'boolean', default: false },
       topic: { type: 'string', multiple: true },
+      collector: { type: 'string' },
+      persona: { type: 'string' },
+      'private-record': { type: 'boolean', default: false },
+      'collector-name': { type: 'string' },
+      'collector-ip': { type: 'string' },
+      action: { type: 'string' },
+      to: { type: 'string' },
+      actor: { type: 'string' },
+      note: { type: 'string' },
       tag: { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
@@ -241,7 +301,22 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   }
   const bundle = (values.bundle ?? 'folder').toLowerCase() as 'folder' | 'zip';
   if (bundle !== 'folder' && bundle !== 'zip') throw new OptionError('bundle');
-  const command = positionals[0] === 'index' ? 'index' : positionals[0] === 'validate' ? 'validate' : 'save';
+  const command =
+    positionals[0] === 'index' ? 'index' : positionals[0] === 'validate' ? 'validate' : positionals[0] === 'custody' ? 'custody' : 'save';
+  let custody: CliOptions['custody'];
+  if (command === 'custody') {
+    const action = values.action as CustodyAction | undefined;
+    if (action === undefined || !CUSTODY_ACTIONS.includes(action) || action === 'captured') throw new OptionError('action');
+    const free = (v: string | undefined): string | undefined => {
+      if (v === undefined || v.trim() === '') return undefined;
+      if (v.length > 200 || /\p{Cc}/u.test(v)) throw new OptionError('action');
+      return v.trim();
+    };
+    const target = free(values.to);
+    const actor = free(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
+    const note = free(values.note);
+    custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(note === undefined ? {} : { note }) };
+  }
   const input = command === 'save' ? positionals[0] : positionals[1];
   const outValue = values.out ?? env[OUT_DIR_ENV];
   const outDir = outValue === undefined || outValue.trim() === '' ? join(homedir(), 'Downloads') : resolveOutDir(outValue.trim(), cwd);
@@ -262,9 +337,11 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     bundle,
     ...(tsa === undefined ? {} : { tsa }),
     ...(rating === undefined ? {} : { rating }),
+    ...collectorOptions(values, env),
     topics: uniqueTopics(topics),
     tags: uniqueTags(tags),
     command,
+    ...(custody === undefined ? {} : { custody }),
     ...(input === undefined ? {} : { input }),
     ...(values.chrome === undefined ? {} : { chromePath: values.chrome }),
     timeoutSeconds,

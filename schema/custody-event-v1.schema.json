@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/custody-event-v1.schema.json",
+  "title": "print-to-pdf chain of custody event, version 1",
+  "description": "One line of <id>_custody.jsonl next to a capture folder or ZIP. Lines are linked: prev is the SHA-256 of the previous line exactly as written (null for the first, which must be \"captured\"); sha256 is the SHA-256 of this line's JSON without the sha256 field, keys in the order shown here. The first line names the SHA-256 of manifest.json, which the time-stamp covers. Detects changed and inserted lines; without per-event time-stamps it cannot detect that the last lines were removed or the whole chain rewritten.",
+  "type": "object",
+  "required": ["schema", "schemaVersion", "seq", "at", "captureId", "action", "manifestSha256", "prev", "sha256"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "print-to-pdf/custody-event" },
+    "schemaVersion": { "const": 1 },
+    "seq": { "type": "integer", "minimum": 1 },
+    "at": { "type": "string", "description": "Time of the event (computer clock; for \"captured\" the corrected capture clock)" },
+    "captureId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "action": { "enum": ["captured", "validated", "exported", "handed-over", "received", "copied", "redacted-copy", "deleted", "note"] },
+    "actor": { "type": "string", "description": "Pseudonym or free name, only if given; never added automatically" },
+    "target": { "type": "string", "description": "Recipient, place or system" },
+    "note": { "type": "string" },
+    "manifestSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "timestampSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "result": { "type": "string" },
+    "prev": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

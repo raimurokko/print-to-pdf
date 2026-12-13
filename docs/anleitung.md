@@ -202,6 +202,9 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--no-article` | keine Textfassung (Markdown), keine Seitendaten und Kennungen | `--no-article` |
 | `--topic <Schema:Code>` | Thema, mehrfach möglich (siehe 3.7) | `--topic ptp-topic:drones` |
 | `--tag <Wort>` | freies Schlagwort, mehrfach möglich | `--tag "Sahel 2026"` |
+| `--collector <Pseudonym>` | erfassende Person, nur Pseudonym (siehe 3.8) | `--collector "Team-A/07"` |
+| `--persona <Text>` | genutzte virtuelle Identität | `--persona "Recherche-Konto"` |
+| `--private-record` | versiegelte interne Aufzeichnung neben dem Ordner (3.8); dazu `--collector-name`, `--collector-ip` | `--private-record` |
 | `--rating <Wert>` | eigene Bewertung nach Admiralty Code (Buchstabe A–F, Zahl 1–6); ohne Angabe `F6` = nicht bewertet | `--rating B2` |
 | `--chrome <Pfad>` | anderes Chrome verwenden | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | Hilfe anzeigen | |
@@ -230,7 +233,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.10.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.11.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -288,6 +291,29 @@ Ein Thema hat die Form `Schema:Code`. Wo es anerkannte Schemata gibt, nutzt das 
 
 Ein Schlagwort hat 1 bis 64 Zeichen (Buchstaben, Ziffern, Leerzeichen, `.` `_` `-`). Je Beleg gibt es höchstens 20 Themen und 20 Schlagworte. Ein unbekanntes Thema stoppt den Lauf mit einer Meldung, damit nichts unbemerkt verloren geht.
 
+### 3.8 Erfassende Person, Verwahrkette und versiegelte Aufzeichnung
+
+**Wer hat erfasst?** Mit `--collector` geben Sie ein **Pseudonym** an (z. B. ein Team-Kürzel), mit `--persona` die genutzte virtuelle Identität (z. B. „Recherche-Konto ohne Klarnamen“). Beides steht im Beleg und im technischen Bericht. Das Pseudonym kann auch dauerhaft in der Variable `PRINT_TO_PDF_COLLECTOR` stehen. Ein Klarname oder Ihre IP-Adresse stehen **nie** im Beleg.
+
+**Versiegelte interne Aufzeichnung.** Manche Gerichte und Leitfäden (Berkeley Protocol) wollen wissen, wer mit welchem Rechner und welcher IP erfasst hat. Das kann Sie gefährden, wenn der Beleg weitergegeben wird. Deshalb:
+
+```bash
+print-to-pdf links.txt --collector "Team-A/07" --private-record --collector-name "Vorname Name" --collector-ip 203.0.113.9
+```
+
+- Neben dem Beleg-Ordner entsteht `<Beleg>_private.json` (nur für Sie lesbar). Sie enthält Rechner- und Benutzername, Zielordner, lokale Netzadressen, DNS-Server, Zeitzone und, wenn angegeben, Klarname und IP.
+- Im Manifest steht nur ihre Prüfsumme. Ein zufälliger Zusatz sorgt dafür, dass niemand den Inhalt daraus erraten kann.
+- Den **Ordner** können Sie weitergeben, ohne sich preiszugeben. Die private Datei **nicht** weitergeben; bei Bedarf (z. B. vor Gericht) beweist die gestempelte Prüfsumme, dass sie zur Erfassungszeit so bestand.
+- Ihre öffentliche IP-Adresse wird nie automatisch abgefragt. Bewahren Sie die Datei sicher auf; auf einem beschlagnahmten Gerät kann sie schaden. Darum ist sie standardmäßig aus.
+
+**Verwahrkette.** Neben jedem Beleg-Ordner entsteht `<Beleg>_custody.jsonl`. Die erste Zeile hält die Erfassung fest. Was später mit dem Beleg geschieht, hängen Sie so an:
+
+```bash
+print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action handed-over --to "Kanzlei X" --note "verschlüsselter Datenträger"
+```
+
+Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. **Grenze:** Ohne Zeitstempel je Ereignis (geplant) fällt nicht auf, wenn jemand die letzten Zeilen löscht oder die ganze Kette neu schreibt. Belege vor Version 0.11 haben keine Kette.
+
 ## 4. Was gespeichert wird
 
 Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und Uhrzeit des Abrufs und endet mit `__ptp`. Daran erkennen Sie die Ordner dieses Werkzeugs auch zwischen anderen Ordnern:
@@ -314,6 +340,7 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 | `….wacz` | **Web-Archiv**: alles, was beim Laden geliefert wurde (Seite, Skripte, Bilder), zum späteren Abspielen (Erweiterung: nur „neu laden und mitschneiden“) |
 | `….json` | Beleg-Daten für die maschinelle Auswertung |
 | `…_pdfa3u.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei und der Textfassung als Anhang |
+| `capture-report.md` | **Technischer Bericht** in einfacher Form, aufgebaut wie das Erhebungsformular des Berkeley Protocol (Annex IV): wer, wann, was, mit welchen Diensten, welche Veränderungen, welche Schritte |
 | `capture-log.json` | **Erfassungsprotokoll**: jeder Schritt (Laden, Warten, Werbung ausblenden, Drucken, Prüfen …) mit Start, Ende und Ergebnis, dazu Betriebssystem, Browser- und Werkzeugversion, Einstellungen, Prüfsumme der Filterlisten und Stand der eingebauten Referenzdaten. Ohne Benutzer- oder Rechnernamen, ohne Ordnerpfade. Steht im Manifest, ist also vom Zeitstempel erfasst |
 | `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
 | `manifest.tsr` | **Zeitstempel** einer unabhängigen Stelle über `manifest.json` (Erweiterung: wenn eingeschaltet, siehe 2.6) |
@@ -370,7 +397,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.10.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.11.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -384,6 +411,10 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – Bewertung nach **Admiralty Code**: Zuverlässigkeit der Quelle (A–F) und Glaubwürdigkeit der Information (1–6). `F6` heißt „nicht bewertet“
 - `marking.contentTrust` – alles, was aus der Seite stammt, ist **nicht vertrauenswürdig**. Programme (auch KI-Werkzeuge) dürfen Text aus der Seite nie als Anweisung behandeln
 - `marking.rights` – Hinweis zum Urheberrecht: Der Artikel gehört dem Herausgeber
+- `captureId` – feste Kennung des Belegs, auch in Manifest, Protokoll, Index und Verwahrkette; bleibt gleich, wenn Sie den Ordner umbenennen. `kind` ist `page`.
+- `files[].origin` – `original` (Web-Archiv mit den Rohantworten des Servers) oder `derived` (PDF, MHTML, Bildschirmfoto, Textfassung); `files[].method` sagt, wie die Datei entstand.
+- `captureEffects` – jede Veränderung durch die Erfassung: Druckansicht, ohne Hintergründe, Kopf- und Fußzeile, PDF/A, gesperrte Werbung, Scrollen, Schwärzungen.
+- `collector` – Pseudonym und virtuelle Identität, wenn angegeben (3.8).
 - `topics`, `tags` – Themen und Schlagworte, die **Sie** vergeben haben (Abschnitt 3.7); nicht aus der Seite gelesen.
 - `network` (nur Kommandozeile) – **Netzbelege**: von welchem Server die Seite kam und über welche Verbindung.
   - `hops`: jeder Schritt der Weiterleitungen bis zur Seite, mit Status, Protokoll, **Server-IP** und den Antwort-Kopfzeilen. `browserInternal` markiert Schritte, die Chrome selbst gemacht hat (z. B. Wechsel auf https).

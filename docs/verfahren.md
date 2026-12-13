@@ -2,7 +2,7 @@
 
 # Verfahrensdokumentation: Webseiten als Beleg sichern
 
-- **Gilt für:** print-to-pdf ab Version 0.10.0 (Kommandozeile und Chrome-Erweiterung)
+- **Gilt für:** print-to-pdf ab Version 0.11.0 (Kommandozeile und Chrome-Erweiterung)
 - **Stand:** 2026-12-13
 - **Status:** Entwurf. Eine anwaltliche Durchsicht steht noch aus. Dieses Dokument beschreibt das Verfahren und seine Grenzen. Es ist keine Rechtsberatung und keine Zusage, dass ein Beleg vor Gericht anerkannt wird.
 
@@ -93,7 +93,12 @@ Danach, nicht mehr im Protokoll:
 - Das **Manifest** listet alle Dateien mit Prüfsumme, auch das Erfassungsprotokoll.
 - Ein **Zeitstempel** wird über das Manifest geholt. Gesendet wird nur dessen SHA-256-Prüfsumme, nie Inhalt. Jede Antwort wird sofort geprüft: Prüfsumme, Zufallswert (Nonce), Signatur, Zertifikat für Zeitstempel, Kette bis zu einer vertrauenswürdigen Wurzel.
 - **Bei einer eigenen Zeitstempelstelle** wird geprüft, ob sie zum Zeitpunkt des Stempels in der EU-Vertrauensliste als qualifizierter Zeitstempeldienst „granted“ war (`manifest.tsr.json`).
+- Der erste Eintrag der **Verwahrkette** (`<Beleg>_custody.jsonl` neben dem Ordner) hält die Erfassung fest, mit der Prüfsumme des Manifests und des Zeitstempels.
 - Eine Zeile in `index.jsonl` macht den Beleg auffindbar.
+
+Vor dem Manifest entstehen außerdem:
+- **`capture-report.md`**: ein lesbarer technischer Bericht, aufgebaut wie das Erhebungsformular in Annex IV des Berkeley Protocol (Erfassung, Ziel, Paket, Dienste, Veränderungen, Schritte);
+- auf Wunsch die **versiegelte interne Aufzeichnung** (Abschnitt 6).
 
 ### 4.2 Chrome-Erweiterung
 
@@ -114,6 +119,11 @@ Die Erweiterung sichert die Seite **so, wie sie im Browser der Person gerade gel
 | `….mhtml`, `….png`, `….wacz` | Bildschirmansicht, Bildschirmfoto und Web-Archiv; ergänzend. |
 | `…_pdfa3u.pdf` | PDF/A-3-Kopie mit eingebettetem Beleg-JSON und Textfassung. |
 | `capture-log.json` | Erfassungsprotokoll (Abschnitt 4). |
+| `capture-report.md` | Technischer Bericht (Annex-IV-Aufbau). |
+| *neben dem Ordner:* `…_custody.jsonl` | Verwahrkette: Erfassung und alle späteren Ereignisse. |
+| *neben dem Ordner, nur auf Wunsch:* `…_private.json` | Versiegelte interne Aufzeichnung (Abschnitt 6). Nicht zur Weitergabe. |
+
+Im Beleg-JSON hat jede Datei die Angabe **`origin`**: `original` für das Web-Archiv mit den Rohantworten des Servers, `derived` für alles, was daraus gemacht wurde (PDF, MHTML, Bildschirmfoto, Textfassung). Dazu kommt `method`, das Verfahren. **`captureEffects`** listet jede Veränderung, die die Erfassung bewirkt hat (Druckansicht, ohne Hintergründe, Kopf- und Fußzeile, PDF/A, gesperrte Werbung, Scrollen, Schwärzungen). **`captureId`** ist eine feste Kennung, die auch in Manifest, Protokoll, Index und Verwahrkette steht und gleich bleibt, wenn der Ordner umbenannt wird.
 | `manifest.json` | Prüfsummen aller oben genannten Dateien. |
 | `manifest.tsr` | Zeitstempel über `manifest.json`. |
 | `manifest.tsr.json` | Nur bei eigener Zeitstempelstelle: Ergebnis der Qualifikationsprüfung. |
@@ -125,6 +135,16 @@ Die genauen Felder beschreiben die JSON-Schemas im Ordner [`schema/`](../schema)
 **Unverändertheit**
 - **SHA-256** für jede Datei im Manifest. Das Manifest ist durch den **RFC-3161-Zeitstempel** gesichert; damit zeigt jede spätere Änderung auch nur eines Zeichens.
 - **Kein Überschreiben:** Jede Datei wird mit „darf nicht existieren“ angelegt.
+
+**Verwahrkette (Chain of Custody)**
+- Jedes spätere Ereignis wird mit `print-to-pdf custody` angehängt: geprüft, exportiert, weitergegeben, erhalten, kopiert, geschwärzte Kopie, gelöscht, Notiz. Mit wem und von wem nur, wenn Sie es angeben.
+- Jede Zeile enthält die SHA-256 der vorigen Zeile und ihre eigene. Eine geänderte, eingefügte oder umgestellte Zeile fällt bei `validate` auf; an eine beschädigte Kette wird nichts angehängt.
+- **Grenze:** Ohne Zeitstempel je Ereignis lässt sich nicht erkennen, ob die letzten Zeilen entfernt oder die Kette insgesamt neu berechnet wurde. Zeitstempel je Ereignis sind geplant.
+
+**Schutz der erfassenden Person**
+- Im Beleg steht höchstens ein **Pseudonym** (`--collector`) und eine Beschreibung der genutzten virtuellen Identität (`--persona`), nie ein Klarname, nie die eigene IP-Adresse.
+- Wer diese Angaben für ein Gericht festhalten muss, nutzt die **versiegelte interne Aufzeichnung** (`--private-record`). Sie liegt *neben* dem Ordner (Dateirechte nur für Sie) und enthält Rechner- und Benutzername, Zielordner, lokale Netzadressen, DNS-Server, Zeitzone und auf Wunsch Klarname und eigene IP (`--collector-name`, `--collector-ip`).
+- Ins Manifest kommt nur ihr **SHA-256**. Ein zufälliger Zusatz (Salz) verhindert, dass man den Inhalt durch Ausprobieren errät. Der Ordner kann also weitergegeben werden, ohne die Person bloßzustellen. Legt man die Datei später vor, beweist der gestempelte Hash, dass sie zur Erfassungszeit so bestand. Die eigene öffentliche IP wird nie automatisch ermittelt.
 
 **Zeit**
 - Abrufzeit von einer amtlichen Zeitquelle (PTB), geschützt mit NTS. Fällt sie aus, wird das im Beleg vermerkt.
@@ -176,7 +196,7 @@ Die genauen Felder beschreiben die JSON-Schemas im Ordner [`schema/`](../schema)
 - **sicher den Server hinter einem Dienst wie einem CDN.** Die Server-IP ist die Gegenstelle der Verbindung; bei Inhaltsnetzen oder Proxys ist das nicht der Ursprungsserver. Über einen Proxy im eigenen Netz steht dort `REDACTED-PRIVATE`.
 - **welche Adresse der Browser per DNS bekam.** Die DNS-Abfrage ist eine eigene, nachträgliche Abfrage; Chrome kann einen anderen DNS-Dienst nutzen.
 - **eine rechtliche Bewertung.** Mit den Standardstellen (DigiCert, Sectigo) ist der Zeitstempel nicht qualifiziert. Nur ein qualifizierter Zeitstempel hat in der EU die gesetzliche Vermutung der Richtigkeit von Zeit und Unversehrtheit (eIDAS Art. 41 Abs. 2). Über die Beweiskraft entscheidet im Streitfall das Gericht.
-- **was nach der Erfassung mit dem Beleg geschah.** Kopien und Weitergaben außerhalb des Werkzeugs sind nicht erfasst.
+- **was nach der Erfassung mit dem Beleg geschah**, außer dem, was in der Verwahrkette steht. Kopien und Weitergaben ohne `print-to-pdf custody` sind nicht erfasst. Die Kette selbst ist ohne Zeitstempel je Ereignis nicht gegen Abschneiden oder vollständiges Neuschreiben gesichert.
 - **ob eine Adresse undurchsichtige Kennungen trägt.** Bot-Abwehrseiten hängen manchmal kodierte Werte an; erkannte IP-Adressen werden geschwärzt, andere Kennungen nicht.
 
 Die **Textfassung** (`.md`), Seitendaten und Kennungen sind maschinell abgeleitet und dienen der Arbeit. Ein Datum, das nur aus dem Seitentext gelesen wurde, ist als weniger verlässlich gekennzeichnet (`confidence: low`).
@@ -252,6 +272,31 @@ Mit dem SHA-256-Fingerabdruck lässt sich das Zertifikat in öffentlichen Certif
 
 **7. Wie wurde erfasst?** `capture-log.json` zeigt jeden Schritt mit Zeit und Ergebnis, die Version des Werkzeugs, Browser, Betriebssystem und Einstellungen. Mit derselben Version und denselben Einstellungen lässt sich das Verfahren wiederholen. Das Ergebnis kann abweichen, wenn sich die Seite geändert hat.
 
+**8. Ist die Verwahrkette unversehrt?** Am einfachsten mit `print-to-pdf validate`. Von Hand: Jede Zeile von `…_custody.jsonl` ist JSON; `sha256` ist die SHA-256 der Zeile ohne dieses Feld (gleiche Reihenfolge der Felder, ohne Leerzeichen), `prev` die SHA-256 der vorigen Zeile genau wie geschrieben. Die erste Zeile nennt die SHA-256 von `manifest.json`:
+
+```bash
+shasum -a 256 manifest.json
+head -1 ../<Beleg>_custody.jsonl | jq -r .manifestSha256
+```
+
+Eigener Hash einer Zeile (hier Zeile 2) und Verweis auf die vorige:
+
+```bash
+sed -n 2p ../<Beleg>_custody.jsonl | jq -cj 'del(.sha256)' | shasum -a 256
+sed -n 2p ../<Beleg>_custody.jsonl | jq -r .sha256
+sed -n 1p ../<Beleg>_custody.jsonl | tr -d '\n' | shasum -a 256
+sed -n 2p ../<Beleg>_custody.jsonl | jq -r .prev
+```
+
+**9. Gehört eine vorgelegte interne Aufzeichnung zum Beleg?**
+
+```bash
+shasum -a 256 ../<Beleg>_private.json
+jq -r .privateRecord.sha256 manifest.json
+```
+
+Beide Werte müssen gleich sein.
+
 ## 10. Prüfung des Werkzeugs
 
 Jede Version wird vor der Veröffentlichung geprüft:
@@ -287,12 +332,12 @@ Das **Berkeley Protocol on Digital Open Source Investigations** (Büro des UN-Ho
 |---|---|
 | Online-Recherche (online inquiry) | keiner; das Finden der Quellen liegt bei Ihnen. |
 | Vorprüfung (preliminary assessment) | Themen und Schlagworte (`--topic`, `--tag`) und die Kennzeichnung (TLP, Admiralty Code) halten die erste Einschätzung fest. |
-| **Erhebung (collection)** | Kern des Werkzeugs: Seite mit Adresse, Zeit, Server, Verbindung und Verfahren sichern; Erfassungsprotokoll. |
+| **Erhebung (collection)** | Kern des Werkzeugs: Seite mit Adresse, Zeit, Server, Verbindung und Verfahren sichern; Erfassungsprotokoll und technischer Bericht im Aufbau von Annex IV; Pseudonym und virtuelle Identität; Klarname und eigene IP nur versiegelt. |
 | **Sicherung (preservation)** | Prüfsummen, Manifest, Zeitstempel (auf Wunsch qualifiziert), PDF/A, Web-Archiv; Beleg-Ordner, die nie verändert werden. |
 | Überprüfung (verification) | Hilfen, keine Entscheidung: Netzbelege (Server, Zertifikat, DNS), Seitendaten (Datum, Autorinnen, Herausgeber), Bildschirmansicht. Die Prüfung auf Echtheit des Inhalts bleibt Ihre Aufgabe. |
 | Auswertung (investigative analysis) | Textfassung und maschinenlesbare Daten für Ihre eigene Auswertung; keine Auswertung durch das Werkzeug. |
 
-Das Protokoll verlangt außerdem, den Umgang mit Belegen lückenlos zu dokumentieren (Chain of Custody). Für die Erfassung leisten das Erfassungsprotokoll, Manifest und Zeitstempel. Für spätere Handlungen ist eine eigene Beweiskette geplant (siehe Abschnitt 7: was nach der Erfassung mit dem Beleg geschah).
+Das Protokoll verlangt außerdem, den Umgang mit Belegen lückenlos zu dokumentieren (Chain of Custody). Für die Erfassung leisten das Erfassungsprotokoll, Manifest und Zeitstempel. Für spätere Handlungen gibt es die Verwahrkette `…_custody.jsonl` (Abschnitt 6, mit ihrer Grenze).
 
 Zur **digitalen Sicherheit der Recherchierenden**: Die Kommandozeile lädt Seiten ohne Anmeldung und ohne Cookies. Sie verbirgt aber nicht die eigene IP-Adresse gegenüber der Zielseite; dafür sind eigene Netzwege nötig.
 

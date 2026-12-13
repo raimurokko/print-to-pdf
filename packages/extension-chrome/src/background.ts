@@ -10,7 +10,7 @@
  *   removes Chrome's yellow "debugging" bar. No data leaves the computer.
  */
 import {
-  articleFileFor, buildCaptureLog, buildManifest, buildWacz, CAPTURE_LOG_NAME, NetworkRecorder, StepLog, redactUrlSecrets, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
+  articleFileFor, buildCaptureLog, buildManifest, buildWacz, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, captureEffectsFor, captureReport, NetworkRecorder, StepLog, redactUrlSecrets, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
   MANIFEST_NAME, mediaTypeOf, TIMESTAMP_NAME, pdfa3Copy, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
@@ -266,8 +266,16 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
     recordFiles.push({ role, fileName: file.path, sha256: file.sha256, sizeBytes: file.sizeBytes });
   }
   const privateView = capture.mhtml !== undefined || capture.screenshot !== undefined || wacz !== undefined;
+  // One fixed identifier per capture, shared by record, manifest and log.
+  const captureId = crypto.randomUUID();
   const record = evidenceForCapture(capture, {
     id,
+    captureId,
+    captureEffects: captureEffectsFor({
+      source: 'extension',
+      ...(archive ? { reloadedForArchive: true } : {}),
+      ...(capture.finalUrlRedacted === true ? { finalUrlRedacted: true } : {}),
+    }),
     files: recordFiles,
     ...(privateView ? { privateViewCapture: true } : {}),
     ...(archive ? { reloadedForArchive: true } : {}),
@@ -302,6 +310,7 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   const browserVersion = /Chrome\/[\d.]+/u.exec(navigator.userAgent)?.[0] ?? 'Chrome';
   const captureLog = buildCaptureLog({
     id,
+    captureId,
     source: 'extension',
     environment: { os: platform.os, arch: platform.arch, runtime: `extension ${chrome.runtime.getManifest().version}`, browser: browserVersion },
     settings: {
@@ -316,8 +325,15 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
     steps: log.steps,
   });
   const logFile = await download(folderPath, CAPTURE_LOG_NAME, 'capture-log', new TextEncoder().encode(`${JSON.stringify(captureLog, null, 2)}\n`));
+  // Readable technical report (Berkeley Protocol, Annex IV layout).
+  const reportFile = await download(
+    folderPath,
+    CAPTURE_REPORT_NAME,
+    'capture-report',
+    new TextEncoder().encode(captureReport(record, captureLog, [pdf, ...extra, json, copy, logFile], locale, false)),
+  );
   const manifest = buildManifest({
-    id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, ...extra, json, copy, logFile],
+    id, captureId, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, ...extra, json, copy, logFile, reportFile],
     ...(privateView ? { privateViewCapture: true } : {}),
   });
   const manifestBytes = new TextEncoder().encode(manifestToJson(manifest));

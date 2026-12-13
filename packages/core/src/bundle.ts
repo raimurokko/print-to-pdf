@@ -33,7 +33,8 @@ export type FileRole =
   | 'mhtml'
   | 'screenshot'
   | 'wacz'
-  | 'capture-log';
+  | 'capture-log'
+  | 'capture-report';
 
 /** File ending and media type for each role. */
 const ROLE_FILES: Readonly<Record<FileRole, { readonly ending: string; readonly mediaType: string }>> = {
@@ -46,6 +47,8 @@ const ROLE_FILES: Readonly<Record<FileRole, { readonly ending: string; readonly 
   wacz: { ending: '.wacz', mediaType: 'application/wacz' },
   // Always saved under the fixed name capture-log.json.
   'capture-log': { ending: '.json', mediaType: 'application/json' },
+  // Always saved under the fixed name capture-report.md.
+  'capture-report': { ending: '.md', mediaType: 'text/markdown' },
 };
 
 /** Longest name part kept in a folder name (bytes); leaves room for date, suffix and counter. */
@@ -124,6 +127,14 @@ export interface Manifest {
   readonly files: readonly BundleFile[];
   /** Extension only: the folder holds the user's own view (double opt-in). */
   readonly privateViewCapture?: true;
+  /** Fixed identifier of the capture (UUID), as in the record. */
+  readonly captureId?: string;
+  /**
+   * Salted SHA-256 of the private record kept next to the folder (not part
+   * of the folder): proves later that the private record existed unchanged
+   * at the time of the time-stamp, without showing its content.
+   */
+  readonly privateRecord?: { readonly sha256: string };
 }
 
 /**
@@ -156,7 +167,10 @@ export function buildManifest(input: {
   readonly tlp: TlpLabel;
   readonly files: readonly BundleFile[];
   readonly privateViewCapture?: boolean;
+  readonly captureId?: string;
+  readonly privateRecordSha256?: string;
 }): Manifest {
+  if (input.privateRecordSha256 !== undefined && !/^[0-9a-f]{64}$/u.test(input.privateRecordSha256)) throw new TypeError('Bad private record hash');
   if (!isBundleFolderName(input.id)) throw new TypeError('Bad folder name');
   const seen = new Set<string>();
   const files = input.files.map((file) => {
@@ -169,10 +183,12 @@ export function buildManifest(input: {
     schema: MANIFEST_SCHEMA,
     schemaVersion: MANIFEST_SCHEMA_VERSION,
     id: input.id,
+    ...(input.captureId === undefined ? {} : { captureId: input.captureId }),
     createdAt: formatIsoWithOffset(input.createdAt, input.offsetMinutes),
     tlp: input.tlp,
     files: Object.freeze(files),
     ...(input.privateViewCapture === true ? { privateViewCapture: true as const } : {}),
+    ...(input.privateRecordSha256 === undefined ? {} : { privateRecord: Object.freeze({ sha256: input.privateRecordSha256 }) }),
   });
 }
 
@@ -185,9 +201,15 @@ export function manifestToJson(manifest: Manifest): string {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
+/** Format name and version of each index.jsonl line (from 0.11 on). */
+export const INDEX_SCHEMA = 'print-to-pdf/index-entry';
+export const INDEX_SCHEMA_VERSION = 1;
+
 /** One line of index.jsonl. */
 export interface IndexEntry {
   readonly id: string;
+  /** Fixed identifier of the capture (UUID); absent for captures before 0.11. */
+  readonly captureId?: string;
   readonly retrievedAt: string;
   readonly url: string;
   readonly title: string;
@@ -232,5 +254,6 @@ export function indexLine(entry: IndexEntry): string {
   const qualified = entry.timestampQualified === undefined ? {} : { timestampQualified: entry.timestampQualified };
   const topics = entry.topics === undefined || entry.topics.length === 0 ? {} : { topics: entry.topics };
   const tags = entry.tags === undefined || entry.tags.length === 0 ? {} : { tags: entry.tags };
-  return `${JSON.stringify({ id: entry.id, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp, ...stamp, ...qualified, ...topics, ...tags })}\n`;
+  const captureId = entry.captureId === undefined ? {} : { captureId: entry.captureId };
+  return `${JSON.stringify({ schema: INDEX_SCHEMA, schemaVersion: INDEX_SCHEMA_VERSION, id: entry.id, ...captureId, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp, ...stamp, ...qualified, ...topics, ...tags })}\n`;
 }

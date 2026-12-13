@@ -29,6 +29,8 @@
     "schema": { "const": "print-to-pdf/evidence" },
     "schemaVersion": { "const": 2 },
     "id": { "type": "string", "description": "Folder name of the bundle; unique per capture" },
+    "captureId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Fixed identifier of the capture (UUID), also in manifest, capture log, index and chain of custody; stays when the folder is renamed (from 0.11)" },
+    "kind": { "const": "page", "description": "What was captured; posts and media are planned (from 0.11)" },
     "url": { "type": "string", "description": "Address as requested (user name and password removed)" },
     "finalUrl": { "type": "string" },
     "redirected": { "type": "boolean" },
@@ -96,6 +98,8 @@
         "properties": {
           "role": { "enum": ["evidence-pdf", "article-markdown", "mhtml", "screenshot", "wacz"], "description": "The PDF/A-3 copy is not listed here because it embeds this record; manifest.json lists it." },
           "derived": { "type": "boolean", "description": "True if produced by our own processing (e.g. Markdown), not by the browser" },
+          "origin": { "enum": ["original", "derived"], "description": "original: what the server sent (WACZ with raw responses); derived: a rendering or extraction (PDF, MHTML, screenshot, Markdown)" },
+          "method": { "type": "string", "description": "How the file was made" },
           "fileName": { "type": "string" },
           "sha256": { "$ref": "#/$defs/sha256" },
           "sizeBytes": { "type": "integer", "minimum": 0 },
@@ -228,6 +232,25 @@
         "viaPrivateAddress": { "const": true, "description": "A server address or DNS answer was from a private range" },
         "redactions": { "type": "integer", "minimum": 0 }
       }
+    },
+    "captureEffects": {
+      "type": "array",
+      "description": "Changes caused by capturing (print style, no backgrounds, header and footer, PDF/A metadata, ad blocking, scrolling, user view, reloading, redactions)",
+      "items": {
+        "type": "object",
+        "required": ["effect"],
+        "additionalProperties": false,
+        "properties": {
+          "effect": { "enum": ["print-style", "no-backgrounds", "header-footer-added", "pdfa-metadata-added", "ad-requests-blocked", "ad-boxes-hidden", "scrolled-for-lazy-content", "address-redacted", "network-values-redacted", "user-view", "reloaded-for-archive"] },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "collector": {
+      "type": "object",
+      "description": "What the person capturing chose to state: a pseudonym and the virtual identity used. Real name and IP address are never here (see the private record, manifest.privateRecord)",
+      "additionalProperties": false,
+      "properties": { "pseudonym": { "type": "string" }, "persona": { "type": "string" } }
     },
     "topics": {
       "type": "array",

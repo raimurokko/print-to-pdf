@@ -10,6 +10,14 @@
     "schema": { "const": "print-to-pdf/capture-log" },
     "schemaVersion": { "const": 1 },
     "id": { "type": "string", "description": "Folder name of the capture" },
+    "captureId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Fixed identifier of the capture (UUID), as in the record" },
+    "collection": {
+      "type": "object",
+      "required": ["startedAt", "endedAt"],
+      "additionalProperties": false,
+      "description": "Start of the first step and end of the last one (Berkeley Protocol: start and end of collection)",
+      "properties": { "startedAt": { "type": "string" }, "endedAt": { "type": "string" } }
+    },
     "tool": {
       "type": "object",
       "required": ["name", "version", "source"],

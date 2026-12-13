@@ -49,8 +49,13 @@ describe('buildEvidenceRecord', () => {
     assert.equal(record.title, 'Titel mit Umbruch');
     assert.deepEqual(record.retrieval, { retrievedAt: '2026-12-11T22:15:03+01:00', clock: { method: 'system' } });
     assert.deepEqual(record.files, [
-      { role: 'evidence-pdf', fileName: 'x.pdf', sha256: HASH.toLowerCase(), sizeBytes: 1234, mediaType: 'application/pdf' },
+      {
+        role: 'evidence-pdf', fileName: 'x.pdf', sha256: HASH.toLowerCase(), sizeBytes: 1234, mediaType: 'application/pdf',
+        origin: 'derived', method: "Browser print rendering (the page's print style, no backgrounds, header and footer added), completed as PDF/A",
+      },
     ]);
+    assert.match(record.captureId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+    assert.equal(record.kind, 'page');
     assert.deepEqual(record.print, { media: 'print', printBackground: false, paper: 'A4' });
     assert.deepEqual(record.marking, {
       tlp: 'TLP:CLEAR',
