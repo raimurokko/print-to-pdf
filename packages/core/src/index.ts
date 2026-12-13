@@ -58,3 +58,7 @@ export {
   buildNetworkEvidence, isPrivateAddress, REDACTED_PRIVATE, redactResponseHeaders,
   type DnsInfo, type NetworkEvidence, type NetworkHop, type RawNetwork, type TlsCertificate, type TlsInfo,
 } from './network.ts';
+export {
+  buildCaptureLog, CAPTURE_LOG_NAME, CAPTURE_LOG_SCHEMA, CAPTURE_LOG_SCHEMA_VERSION, StepLog,
+  type CaptureLog, type LogEnvironment, type LogStep,
+} from './capturelog.ts';

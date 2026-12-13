@@ -32,7 +32,8 @@ export type FileRole =
   | 'article-markdown'
   | 'mhtml'
   | 'screenshot'
-  | 'wacz';
+  | 'wacz'
+  | 'capture-log';
 
 /** File ending and media type for each role. */
 const ROLE_FILES: Readonly<Record<FileRole, { readonly ending: string; readonly mediaType: string }>> = {
@@ -43,6 +44,8 @@ const ROLE_FILES: Readonly<Record<FileRole, { readonly ending: string; readonly 
   mhtml: { ending: '.mhtml', mediaType: 'multipart/related' },
   screenshot: { ending: '.png', mediaType: 'image/png' },
   wacz: { ending: '.wacz', mediaType: 'application/wacz' },
+  // Always saved under the fixed name capture-log.json.
+  'capture-log': { ending: '.json', mediaType: 'application/json' },
 };
 
 /** Longest name part kept in a folder name (bytes); leaves room for date, suffix and counter. */

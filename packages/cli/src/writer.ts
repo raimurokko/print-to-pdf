@@ -18,7 +18,7 @@ import { verifyTimeStamp, type AnchorSource } from './timestamp.ts';
 import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
-  buildManifest, bundleFileName, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
+  buildManifest, bundleFileName, CAPTURE_LOG_NAME, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
   mediaTypeOf, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
@@ -77,6 +77,11 @@ export interface BundleContent {
   readonly makePdfA3?: (recordJson: Uint8Array) => Promise<{ readonly bytes: Uint8Array; readonly pdfa: PdfAStatus }>;
   /** Gets a checked RFC 3161 answer for the finished manifest, if wanted. */
   readonly stampManifest?: (manifest: Uint8Array) => Promise<StampOutcome | undefined>;
+  /**
+   * Builds the capture log once every file but the manifest exists; it is
+   * listed in the manifest, so the time-stamp covers it.
+   */
+  readonly makeLog?: (id: string) => Uint8Array;
 }
 
 /** A checked time-stamp, and its qualification check if one was made. */
@@ -140,6 +145,7 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
     const copy = await content.makePdfA3(jsonBytes);
     files.push(await addFile(path, bundleFileName(capture.baseName, 'evidence-pdfa3', copy.pdfa.target), 'evidence-pdfa3', copy.bytes, copy.pdfa));
   }
+  if (content.makeLog !== undefined) files.push(await addFile(path, CAPTURE_LOG_NAME, 'capture-log', content.makeLog(id)));
   const tlp = content.tlp;
   const manifest = buildManifest({ id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp, files });
   const manifestBytes = new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`);

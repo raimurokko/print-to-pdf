@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/capture-log-v1.schema.json",
+  "title": "print-to-pdf capture log, version 1",
+  "description": "capture-log.json in each capture folder: every step of the capture with start, end and result, the environment, the settings, the filter lists and the state of the built-in reference data. Listed in manifest.json, so the time-stamp covers it. Holds no personal data (no user or computer names, no folder paths, no IP addresses, no page content).",
+  "type": "object",
+  "required": ["schema", "schemaVersion", "id", "tool", "environment", "settings", "steps", "followingSteps"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "print-to-pdf/capture-log" },
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "description": "Folder name of the capture" },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version", "source"],
+      "additionalProperties": false,
+      "properties": { "name": { "type": "string" }, "version": { "type": "string" }, "source": { "enum": ["cli", "extension"] } }
+    },
+    "environment": {
+      "type": "object",
+      "required": ["os", "arch", "runtime"],
+      "additionalProperties": false,
+      "properties": {
+        "os": { "type": "string", "description": "Operating system and its version" },
+        "arch": { "type": "string" },
+        "runtime": { "type": "string", "description": "e.g. Node.js version, or the browser for the extension" },
+        "browser": { "type": "string", "description": "Browser and version that loaded and printed the page" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "Switches, limits and chosen services that shaped the result",
+      "additionalProperties": { "type": ["string", "number", "boolean"] }
+    },
+    "filterLists": {
+      "type": "object",
+      "required": ["lists", "fetchedAt", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "lists": { "type": "array", "items": { "type": "string" } },
+        "fetchedAt": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the compiled filter engine, so two captures can be shown to have used the same rules" }
+      }
+    },
+    "references": {
+      "type": "array",
+      "description": "State of the built-in reference data (references.json)",
+      "items": {
+        "type": "object",
+        "required": ["id", "checkedAt"],
+        "additionalProperties": false,
+        "properties": { "id": { "type": "string" }, "asOf": { "type": "string" }, "checkedAt": { "type": "string" } }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step", "startedAt", "endedAt", "durationMs", "result"],
+        "additionalProperties": false,
+        "properties": {
+          "step": { "type": "string" },
+          "startedAt": { "type": "string" },
+          "endedAt": { "type": "string" },
+          "durationMs": { "type": "integer", "minimum": 0 },
+          "result": { "enum": ["ok", "failed", "skipped"] },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "followingSteps": { "type": "array", "items": { "type": "string" }, "description": "Steps after this log was written (manifest, time-stamp); recorded in manifest.json, manifest.tsr and manifest.tsr.json" }
+  }
+}

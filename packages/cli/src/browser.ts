@@ -9,7 +9,7 @@
  *   user's own Chrome profile is used.
  */
 import puppeteer, { type Browser, type Page } from 'puppeteer-core';
-import { capturePage, type Capture, type CdpSend, type Locale, type TlpLabel } from '@print-to-pdf/core';
+import { capturePage, StepLog, type Capture, type CdpSend, type Locale, type TlpLabel } from '@print-to-pdf/core';
 import type { FiltersEngine } from '@ghostery/adblocker';
 import { blockRequests, hideAdElements } from './adblock.ts';
 import { NetworkRecorder, type EventSession, type Exchange } from './warc.ts';
@@ -123,40 +123,63 @@ export async function capturePageAt(
     readonly wacz?: boolean;
     /** Collect network facts of the main page (redirects, server, TLS, DNS). */
     readonly network?: boolean;
+    /** Step log of this capture (see capture-log.json). */
+    readonly log?: StepLog;
   },
 ): Promise<PageResult> {
-  const context = await browser.createBrowserContext();
+  // Every step is written to the capture log (if one is kept), so the
+  // procedure can be followed and repeated later.
+  const log = options.log ?? new StepLog(options.now);
+  const context = await log.run('open-browser-context', () => browser.createBrowserContext());
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(options.timeoutMs);
     page.setDefaultNavigationTimeout(options.timeoutMs);
-    const stats = options.filters === undefined ? { blockedRequests: 0 } : await blockRequests(page, options.filters);
+    const filtersEngine = options.filters;
+    const stats =
+      filtersEngine === undefined
+        ? (log.skip('ad-filter', 'off'), { blockedRequests: 0 })
+        : await log.run('ad-filter', () => blockRequests(page, filtersEngine), () => 'network rules on');
     // Recording starts before the page is opened, so the main document is
     // part of the archive.
     const recorder = options.wacz === true ? await NetworkRecorder.start((await page.createCDPSession()) as unknown as EventSession) : undefined;
     const watcher = options.network === true ? await NetworkWatcher.start((await page.createCDPSession()) as unknown as EventSession) : undefined;
-    const response = await page.goto(url, { waitUntil: 'load' });
+    const response = await log.run('load-page', () => page.goto(url, { waitUntil: 'load' }), (r) => `HTTP ${r?.status() ?? 0}`);
     const status = response?.status() ?? 0;
     if (status >= 400) throw new PageError(options.httpError(status));
-    await settle(page);
-    await onSettledPage(page, () => page.evaluate(SCROLL_SCRIPT));
-    await settle(page);
+    await log.run('wait-for-quiet-network', () => settle(page));
+    await log.run('scroll-for-lazy-content', async () => {
+      await onSettledPage(page, () => page.evaluate(SCROLL_SCRIPT));
+      await settle(page);
+    });
     const session = await page.createCDPSession();
     const filters = options.filters;
-    const hiddenElements = filters === undefined ? false : await onSettledPage(page, () => hideAdElements(page, session, filters));
+    const hiddenElements =
+      filters === undefined
+        ? (log.skip('hide-ad-boxes', 'off'), false)
+        : await log.run('hide-ad-boxes', () => onSettledPage(page, () => hideAdElements(page, session, filters)), (h) => (h ? 'ad boxes hidden' : 'nothing to hide'));
     const send: CdpSend = (method, params) => session.send(method as never, params as never);
-    const capture = await capturePage(send, {
-      requestedUrl: url,
-      locale: options.locale,
-      ...(options.tlp === undefined ? {} : { tlp: options.tlp }),
-      ...(options.now === undefined ? {} : { now: options.now }),
-      ...(options.extractor === undefined ? {} : { extractor: options.extractor }),
-      ...(options.mhtml === true ? { mhtml: true } : {}),
-      ...(options.screenshot === true ? { screenshot: true } : {}),
-    });
-    const exchanges = recorder === undefined ? undefined : await recorder.finish();
+    const capture = await log.run(
+      'print-and-read-page',
+      () =>
+        capturePage(send, {
+          requestedUrl: url,
+          locale: options.locale,
+          ...(options.tlp === undefined ? {} : { tlp: options.tlp }),
+          ...(options.now === undefined ? {} : { now: options.now }),
+          ...(options.extractor === undefined ? {} : { extractor: options.extractor }),
+          ...(options.mhtml === true ? { mhtml: true } : {}),
+          ...(options.screenshot === true ? { screenshot: true } : {}),
+        }),
+      (c) => `PDF ${c.pdf.byteLength} bytes${c.mhtml === undefined ? '' : ', MHTML'}${c.screenshot === undefined ? '' : ', screenshot'}${c.page === undefined ? '' : ', text'}`,
+    );
+    const exchanges =
+      recorder === undefined ? (log.skip('record-web-archive', 'off'), undefined) : await log.run('record-web-archive', () => recorder.finish(), (x) => `${x.length} answers`);
     // Network facts are a bonus: if reading them fails, the capture stays.
-    const network = watcher === undefined ? undefined : await watcher.finish(options.now?.() ?? new Date()).catch(() => undefined);
+    const network =
+      watcher === undefined
+        ? (log.skip('network-facts', 'off'), undefined)
+        : await log.run('network-facts', () => watcher.finish(options.now?.() ?? new Date()), (n) => (n === undefined ? 'none' : `${n.hops.length} steps${n.tls === undefined ? '' : `, ${n.tls.protocol}`}`)).catch(() => undefined);
     return {
       ...(network === undefined ? {} : { network }),
       capture,

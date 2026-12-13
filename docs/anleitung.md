@@ -228,7 +228,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.8.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.9.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -292,6 +292,7 @@ Für jede Seite entsteht **ein eigener Ordner**. Der Name beginnt mit Datum und 
 | `….wacz` | **Web-Archiv**: alles, was beim Laden geliefert wurde (Seite, Skripte, Bilder), zum späteren Abspielen (Erweiterung: nur „neu laden und mitschneiden“) |
 | `….json` | Beleg-Daten für die maschinelle Auswertung |
 | `…_pdfa3u.pdf` | dieselbe Druckansicht als **PDF/A-3**, mit der JSON-Datei und der Textfassung als Anhang |
+| `capture-log.json` | **Erfassungsprotokoll**: jeder Schritt (Laden, Warten, Werbung ausblenden, Drucken, Prüfen …) mit Start, Ende und Ergebnis, dazu Betriebssystem, Browser- und Werkzeugversion, Einstellungen, Prüfsumme der Filterlisten und Stand der eingebauten Referenzdaten. Ohne Benutzer- oder Rechnernamen, ohne Ordnerpfade. Steht im Manifest, ist also vom Zeitstempel erfasst |
 | `manifest.json` | Liste aller Dateien im Ordner mit Prüfsumme (SHA-256) – damit sehen Sie später, ob etwas fehlt oder geändert wurde |
 | `manifest.tsr` | **Zeitstempel** einer unabhängigen Stelle über `manifest.json` (Erweiterung: wenn eingeschaltet, siehe 2.6) |
 | `manifest.tsr.json` | nur bei eigener Stelle (`--tsa`): ob der Zeitstempel **qualifiziert** ist und wer das bestätigt, siehe [Qualifizierter Zeitstempel](#qualifizierter-zeitstempel-eidas) |
@@ -347,7 +348,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.8.1", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.9.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```

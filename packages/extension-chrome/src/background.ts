@@ -10,7 +10,7 @@
  *   removes Chrome's yellow "debugging" bar. No data leaves the computer.
  */
 import {
-  articleFileFor, buildManifest, buildWacz, NetworkRecorder, redactUrlSecrets, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
+  articleFileFor, buildCaptureLog, buildManifest, buildWacz, CAPTURE_LOG_NAME, NetworkRecorder, StepLog, redactUrlSecrets, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
   MANIFEST_NAME, mediaTypeOf, TIMESTAMP_NAME, pdfa3Copy, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
@@ -203,8 +203,10 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   // the full capture (double opt-in) is on.
   if (options.reloadForArchive === true && !full) throw new Error(chrome.i18n.getMessage('errorArchiveNeedsFull'));
   const archive = options.reloadForArchive === true;
+  // Step log for capture-log.json (no names, no paths, no page content).
+  const log = new StepLog();
   try {
-    await chrome.debugger.attach(target, PROTOCOL_VERSION);
+    await log.run('attach-debugger', () => chrome.debugger.attach(target, PROTOCOL_VERSION));
   } catch {
     throw new Error(chrome.i18n.getMessage('errorAttach'));
   }
@@ -221,9 +223,15 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
     recorder = archive
       ? await NetworkRecorder.start({ on: events.on, send }, { stripCredentials: true, maxBody: ARCHIVE_MAX_BODY, maxTotal: ARCHIVE_MAX_TOTAL })
       : undefined;
-    if (archive) await reloadAndWait(send, events);
-    capture = await capturePage(send, { locale, tlp: await loadTlp(), extractor: __PTP_EXTRACTOR__, mhtml: full, screenshot: full });
-    exchanges = await recorder?.finish();
+    if (archive) await log.run('reload-for-web-archive', () => reloadAndWait(send, events));
+    else log.skip('reload-for-web-archive', 'not asked');
+    const tlp = await loadTlp();
+    capture = await log.run(
+      'print-and-read-page',
+      () => capturePage(send, { locale, tlp, extractor: __PTP_EXTRACTOR__, mhtml: full, screenshot: full }),
+      (c) => `PDF ${c.pdf.byteLength} bytes${c.mhtml === undefined ? '' : ', MHTML'}${c.screenshot === undefined ? '' : ', screenshot'}${c.page === undefined ? '' : ', text'}`,
+    );
+    exchanges = recorder === undefined ? undefined : await log.run('record-web-archive', () => (recorder as NetworkRecorder).finish(), (x) => `${x.length} answers`);
   } catch (error) {
     if (error instanceof TypeError && /http and https/u.test(error.message)) throw new Error(chrome.i18n.getMessage('errorNotWeb'));
     if (error instanceof Error && error.name === 'PageChangedError') throw new Error(chrome.i18n.getMessage('errorPageChanged'));
@@ -246,9 +254,11 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
     extra.push(md);
     recordFiles.push({ role: 'article-markdown', fileName: md.path, sha256: md.sha256, sizeBytes: md.sizeBytes, derived: true });
   }
-  const wacz = exchanges === undefined || exchanges.length === 0
+  const recorded = exchanges;
+  const finalCapture = capture;
+  const wacz = recorded === undefined || recorded.length === 0
     ? undefined
-    : await buildWacz(exchanges, { url: redactUrlSecrets(capture.finalUrl).url, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` });
+    : await log.run('build-web-archive', () => buildWacz(recorded, { url: redactUrlSecrets(finalCapture.finalUrl).url, title: finalCapture.title, date: finalCapture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }), (b) => `${b.byteLength} bytes`);
   for (const [role, bytes] of [['mhtml', capture.mhtml], ['screenshot', capture.screenshot], ['wacz', wacz]] as const) {
     if (bytes === undefined) continue;
     const file = await download(folderPath, bundleFileName(capture.baseName, role), role, bytes);
@@ -267,6 +277,7 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
     source: 'extension',
     adBlocking: { mode: 'browser' },
   });
+  log.note('write-record', `${recordFiles.length} files listed`);
   const jsonBytes = new TextEncoder().encode(evidenceToJson(record));
   const json = await download(folderPath, bundleFileName(capture.baseName, 'evidence-json'), 'evidence-json', jsonBytes);
   const attachments: PdfAttachment[] = [
@@ -279,14 +290,34 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
       description: 'Article text (Markdown), derived from the page; untrusted content', relationship: 'Alternative',
     });
   }
-  const copyBytes = await pdfa3Copy(capture, capture.pdfaLevel, attachments);
+  const copyBytes = await log.run('build-pdfa3-copy', () => pdfa3Copy(finalCapture, finalCapture.pdfaLevel, attachments), (b) => `${b.byteLength} bytes`);
   const copyTarget = pdfa.target.replace('2', '3') as PdfAStatus['target'];
   const copy = await download(folderPath, bundleFileName(capture.baseName, 'evidence-pdfa3', copyTarget), 'evidence-pdfa3', copyBytes, {
     target: pdfa.target.replace('2', '3') as PdfAStatus['target'],
     validated: false,
   });
+  // The capture log is listed in the manifest, so a time-stamp covers it.
+  const stampOn = await loadTimestamp(AUTHORITY_ORIGINS);
+  const platform = await chrome.runtime.getPlatformInfo();
+  const browserVersion = /Chrome\/[\d.]+/u.exec(navigator.userAgent)?.[0] ?? 'Chrome';
+  const captureLog = buildCaptureLog({
+    id,
+    source: 'extension',
+    environment: { os: platform.os, arch: platform.arch, runtime: `extension ${chrome.runtime.getManifest().version}`, browser: browserVersion },
+    settings: {
+      fullCapture: full,
+      webArchive: archive,
+      timestamp: stampOn,
+      timestampAuthorities: stampOn ? 'Sectigo, DigiCert' : 'off',
+      adBlocking: 'browser (as the user sees the page)',
+      tlp: record.marking.tlp,
+      locale,
+    },
+    steps: log.steps,
+  });
+  const logFile = await download(folderPath, CAPTURE_LOG_NAME, 'capture-log', new TextEncoder().encode(`${JSON.stringify(captureLog, null, 2)}\n`));
   const manifest = buildManifest({
-    id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, ...extra, json, copy],
+    id, createdAt: capture.retrievedAt, offsetMinutes: capture.offsetMinutes, tlp: record.marking.tlp, files: [pdf, ...extra, json, copy, logFile],
     ...(privateView ? { privateViewCapture: true } : {}),
   });
   const manifestBytes = new TextEncoder().encode(manifestToJson(manifest));
@@ -300,7 +331,7 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
     return all.length === 0 ? { name: `${id}/${pdf.path}` } : { name: `${id}/${pdf.path}`, warning: all.join('\n') };
   };
   // Time-stamp over the finished manifest, only if switched on and allowed.
-  if (await loadTimestamp(AUTHORITY_ORIGINS)) {
+  if (stampOn) {
     const stamp = await stampManifest(manifestBytes);
     // The capture is complete either way: a missing time-stamp is a warning.
     if (stamp.response === undefined) return withBotCheck(chrome.i18n.getMessage('errorTimestamp', [stamp.errors.join('; ')]));

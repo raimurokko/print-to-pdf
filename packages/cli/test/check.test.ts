@@ -63,6 +63,27 @@ describe('checkFolder', () => {
     assert.equal((await stat(join(saved.folder, 'manifest.json'))).mtimeMs, before);
   });
 
+  it('lists the capture log in the manifest, so a change to it is found', async () => {
+    const out = await mkdtemp(join(tmpdir(), 'ptp-log-'));
+    try {
+      const saved = await saveBundle(out, capture, {
+        pdf: capture.pdf,
+        pdfa: { target: '2u', validated: false },
+        tlp: 'TLP:CLEAR',
+        makeRecord: (id, files) => evidenceForCapture(capture, { id, files, source: 'cli' }),
+        makeLog: (id) => new TextEncoder().encode(`{"id":"${id}"}\n`),
+      });
+      const entry = saved.files.find((f) => f.path === 'capture-log.json');
+      assert.equal(entry?.role, 'capture-log');
+      assert.equal(entry?.mediaType, 'application/json');
+      assert.equal((await checkFolder(saved.folder)).ok, true);
+      await writeFile(join(saved.folder, 'capture-log.json'), '{}\n');
+      assert.deepEqual((await checkFolder(saved.folder)).changed, ['capture-log.json']);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  });
+
   it('packs a capture into a ZIP that checks and indexes like a folder', async () => {
     const out = await mkdtemp(join(root, 'zip-'));
     const saved = await saveBundle(out, capture, {

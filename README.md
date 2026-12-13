@@ -79,6 +79,8 @@ npm test
 npm run typecheck
 ```
 
+**Erfassungsprotokoll:** Jeder Beleg enthält `capture-log.json` mit allen Schritten der Aufnahme (Zeiten, Ergebnis), Umgebung und Einstellungen – gelistet im Manifest und damit vom Zeitstempel erfasst. So lässt sich das Verfahren später nachvollziehen und wiederholen.
+
 **Medienliste:** [`docs/media.md`](docs/media.md) zeigt rund 120 Quellen aus allen Kontinenten – Behörden, Fachmedien und Nachrichtenseiten – mit Prüfdatum und Ergebnis. Die Daten stehen in [`sites/media.json`](sites/media.json). Neu prüfen mit `npm run sites:check` (nur eine Quelle: `-- --only heise-security`, ein Land: `-- --country FR`). Es werden nur Messwerte gespeichert, keine Artikeltexte.
 
 **Referenzdaten:** [`references.json`](references.json) nennt alle eingebauten Daten von außen (Schlüssel der EU-Vertrauensliste, veraPDF-Image, Zeitstempelstellen, Zeitserver, Filterlisten, Medienliste), jeweils mit Stand, letzter Änderung und letzter Prüfung. `npm run refs:check` prüft alles live und trägt das Prüfdatum ein; geänderte Werte werden nur gemeldet. Vor jedem Release ist der letzte Prüflauf höchstens 7 Tage alt.
@@ -165,6 +167,8 @@ npm install
 npm test
 npm run typecheck
 ```
+
+**Capture log:** every capture contains `capture-log.json` with all steps of the capture (times, result), environment and settings – listed in the manifest and so covered by the time-stamp. The procedure can be followed and repeated later.
 
 **Media list:** [`docs/media.md`](docs/media.md) shows about 120 sources from all continents – authorities, trade press and news sites – with check date and result. The data is in [`sites/media.json`](sites/media.json). Check again with `npm run sites:check` (one source: `-- --only heise-security`, one country: `-- --country FR`). Only measurements are kept, no article texts.
 

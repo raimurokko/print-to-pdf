@@ -8,8 +8,10 @@
  *   Errors are collected per address and listed at the end; the exit code
  *   tells scripts whether everything worked.
  */
+import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
-import { articleFileFor, buildNetworkEvidence, evidenceForCapture, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
+import { arch, release, type } from 'node:os';
+import { articleFileFor, buildCaptureLog, buildNetworkEvidence, evidenceForCapture, StepLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
@@ -388,14 +390,45 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   });
   const timeoutMs = options.timeoutSeconds * 1000;
   const timedOut = m.timedOut(options.timeoutSeconds);
+  // Facts for every capture log of this run: where and how it ran. No user
+  // or computer names, no folder paths.
+  const environment = {
+    os: `${type()} ${release()}`,
+    arch: arch(),
+    runtime: `Node.js ${process.version}`,
+    browser: await browser.version().catch(() => 'unknown'),
+  };
+  const settings: Record<string, string | number | boolean> = {
+    timeoutSeconds: options.timeoutSeconds,
+    adBlocking: filters !== undefined,
+    article: options.article,
+    mhtml: options.mhtml,
+    screenshot: options.screenshot,
+    wacz: options.wacz,
+    networkEvidence: options.networkEvidence,
+    pdfaCheck: options.pdfaCheck === 'off' ? 'off' : validator.kind === 'none' ? 'none' : validator.label,
+    clock: clock.method === 'system' ? 'system' : `${clock.method} ${clock.server ?? ''}`.trim(),
+    timestamp: options.timestamp,
+    timestampAuthorities: options.timestamp ? authorities.map((a) => a.name).join(', ') : 'off',
+    trustedList: options.tsa !== undefined && options.timestamp && options.trustedList,
+    tlp: options.tlp,
+    locale: options.locale,
+  };
+  const filterLists =
+    filters === undefined
+      ? undefined
+      : { lists: filters.lists, fetchedAt: filters.fetchedAt, sha256: createHash('sha256').update(filters.engine.serialize()).digest('hex') };
+  const references = loadReferences().map((r) => ({ id: r.id, ...(r.asOf === undefined ? {} : { asOf: r.asOf }), checkedAt: r.checkedAt }));
   const failures: Array<{ url: string; reason: string }> = [];
   let saved = 0;
   try {
     for (const [index, url] of list.urls.entries()) {
       io.out(m.saving(index + 1, list.urls.length, url));
       try {
+        const log = new StepLog(now);
         const result = await withTimeout(
           capturePageAt(browser, url, {
+            log,
             locale: options.locale,
             tlp: options.tlp,
             timeoutMs,
@@ -427,18 +460,19 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // Personal and internal data is removed here, before anything is
         // written (see the network part of the record in core).
         const network = result.network === undefined ? undefined : buildNetworkEvidence(result.network);
-        const main = await settlePdfA2(capture, validator);
+        const main = await log.run('check-pdfa', () => settlePdfA2(capture, validator), (r) => `${r.status.target}: ${r.status.result ?? 'not checked'}`);
         const article = articleFileFor(capture);
         const extras: Array<{ role: 'mhtml' | 'screenshot' | 'wacz'; data: Uint8Array }> = [];
         if (capture.mhtml !== undefined) extras.push({ role: 'mhtml', data: capture.mhtml });
         if (capture.screenshot !== undefined) extras.push({ role: 'screenshot', data: capture.screenshot });
-        if (result.exchanges !== undefined) {
-          if (result.exchanges.length > 0) {
+        const exchanges = result.exchanges;
+        if (exchanges !== undefined) {
+          if (exchanges.length > 0) {
             extras.push({
               role: 'wacz',
               // The browser stamps answers with its own wall clock; apply the
               // same correction as for the retrieval time.
-              data: await buildWacz(result.exchanges.map((x) => ({ ...x, date: new Date(x.date.getTime() - clockOffsetMs) })), { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }),
+              data: await log.run('build-web-archive', () => buildWacz(exchanges.map((x) => ({ ...x, date: new Date(x.date.getTime() - clockOffsetMs) })), { url: capture.finalUrl, title: capture.title, date: capture.retrievedAt, software: `${TOOL_NAME} ${TOOL_VERSION}` }), (b) => `${b.byteLength} bytes`),
             });
           }
         }
@@ -453,8 +487,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           tlp: options.tlp,
           ...(article === undefined ? {} : { article }),
           extras,
-          makeRecord: (id, files) =>
-            evidenceForCapture(capture, {
+          makeRecord: (id, files) => {
+            log.note('write-record', `${files.length} files listed`);
+            return evidenceForCapture(capture, {
               id,
               files,
               source: 'cli',
@@ -465,9 +500,14 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
                 : { webArchive: { answers: result.exchanges.length, skippedAnswers: result.skippedAnswers ?? 0, credentialsRemoved: false, redactedAddresses: 0 } }),
               ...(options.rating === undefined ? {} : { rating: options.rating }),
               ...(network === undefined ? {} : { network }),
-            }),
+            });
+          },
+          makeLog: (id) =>
+            new TextEncoder().encode(
+              `${JSON.stringify(buildCaptureLog({ id, source: 'cli', environment, settings, ...(filterLists === undefined ? {} : { filterLists }), references, steps: log.steps }), null, 2)}\n`,
+            ),
           makePdfA3: async (json) => {
-            const copy = await buildPdfA3(capture, main.level, json, validator, article);
+            const copy = await log.run('build-pdfa3-copy', () => buildPdfA3(capture, main.level, json, validator, article), (c) => `${c.status.target}: ${c.status.result ?? 'not checked'}`);
             copyStatus = copy.status.result === 'pass' ? copy.status.target : '–';
             return { bytes: copy.bytes, pdfa: copy.status };
           },

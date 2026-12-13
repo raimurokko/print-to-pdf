@@ -226,7 +226,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.8.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.9.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -290,6 +290,7 @@ Each page gets **its own folder**. Its name starts with the date and time of ret
 | `….wacz` | **Web archive**: everything delivered while loading (page, scripts, images), for replay later (extension: only "reload and record") |
 | `….json` | Evidence data for machine processing |
 | `…_pdfa3u.pdf` | the same print view as **PDF/A-3**, with the JSON file and the text version attached |
+| `capture-log.json` | **Capture log**: every step (load, wait, hide ads, print, check …) with start, end and result, plus operating system, browser and tool version, settings, the checksum of the filter lists and the state of the built-in reference data. No user or computer names, no folder paths. Listed in the manifest, so the time-stamp covers it |
 | `manifest.json` | List of all files in the folder with checksum (SHA-256) – shows later whether anything is missing or changed |
 | `manifest.tsr` | **Time-stamp** from an independent authority over `manifest.json` (extension: if switched on, see 2.6) |
 | `manifest.tsr.json` | only with your own authority (`--tsa`): whether the time-stamp is **qualified** and who confirms it, see [Qualified time-stamp](#qualified-time-stamp-eidas) |
@@ -345,7 +346,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.8.1", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.9.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
