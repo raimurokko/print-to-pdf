@@ -44,6 +44,72 @@
           "type": "string"
         }
       }
+    },
+    "encrypted": {
+      "type": "object",
+      "description": "Present in an encrypted case: format, recipients (kind and SHA-256 of each, never the key), whether a passphrase opens it, and the key-share setting. The title is then kept only inside the encrypted info.age.",
+      "required": [
+        "format",
+        "recipients",
+        "passphrase"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": "age-encryption.org/v1"
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "sha256"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "pq",
+                  "tagpq"
+                ]
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "passphrase": {
+          "type": "boolean"
+        },
+        "shares": {
+          "type": "object",
+          "required": [
+            "variant",
+            "k",
+            "n"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "variant": {
+              "enum": [
+                "A",
+                "B"
+              ]
+            },
+            "k": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 2
+            }
+          }
+        }
+      }
     }
   }
 }

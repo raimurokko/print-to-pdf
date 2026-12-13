@@ -3,7 +3,7 @@
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
   "name": "print-to-pdf-0.17.0",
-  "documentNamespace": "https://github.com/raimurokko/print-to-pdf/sbom/0.17.0-a35ba280f5d84d77",
+  "documentNamespace": "https://github.com/raimurokko/print-to-pdf/sbom/0.17.0-0c9d7736a63dde36",
   "creationInfo": {
     "creators": [
       "Tool: print-to-pdf scripts/sbom.ts"
@@ -117,6 +117,102 @@
       ]
     },
     {
+      "SPDXID": "SPDXRef-pkg-npm--40noble-ciphers-2.5.0",
+      "name": "@noble/ciphers",
+      "versionInfo": "2.5.0",
+      "downloadLocation": "https://registry.npmjs.org/@noble/ciphers/-/ciphers-2.5.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40noble/ciphers@2.5.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40noble-curves-2.0.1",
+      "name": "@noble/curves",
+      "versionInfo": "2.0.1",
+      "downloadLocation": "https://registry.npmjs.org/@noble/curves/-/curves-2.0.1.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40noble/curves@2.0.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40noble-curves-2.5.0",
+      "name": "@noble/curves",
+      "versionInfo": "2.5.0",
+      "downloadLocation": "https://registry.npmjs.org/@noble/curves/-/curves-2.5.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40noble/curves@2.5.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40noble-hashes-2.0.1",
+      "name": "@noble/hashes",
+      "versionInfo": "2.0.1",
+      "downloadLocation": "https://registry.npmjs.org/@noble/hashes/-/hashes-2.0.1.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40noble/hashes@2.0.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40noble-hashes-2.5.0",
+      "name": "@noble/hashes",
+      "versionInfo": "2.5.0",
+      "downloadLocation": "https://registry.npmjs.org/@noble/hashes/-/hashes-2.5.0.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40noble/hashes@2.5.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40noble-post-quantum-0.5.4",
+      "name": "@noble/post-quantum",
+      "versionInfo": "0.5.4",
+      "downloadLocation": "https://registry.npmjs.org/@noble/post-quantum/-/post-quantum-0.5.4.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40noble/post-quantum@0.5.4"
+        }
+      ]
+    },
+    {
       "SPDXID": "SPDXRef-pkg-npm--40puppeteer-browsers-3.3.2",
       "name": "@puppeteer/browsers",
       "versionInfo": "3.3.2",
@@ -225,6 +321,38 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/%40remusao/trie@2.1.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm--40scure-base-2.5.1",
+      "name": "@scure/base",
+      "versionInfo": "2.5.1",
+      "downloadLocation": "https://registry.npmjs.org/@scure/base/-/base-2.5.1.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/%40scure/base@2.5.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-age-encryption-0.3.1",
+      "name": "age-encryption",
+      "versionInfo": "0.3.1",
+      "downloadLocation": "https://registry.npmjs.org/age-encryption/-/age-encryption-0.3.1.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "BSD-3-Clause",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/age-encryption@0.3.1"
         }
       ]
     },
@@ -417,6 +545,22 @@
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
           "referenceLocator": "pkg:npm/puppeteer-core@26.1.0"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-pkg-npm-shamir-secret-sharing-0.0.4",
+      "name": "shamir-secret-sharing",
+      "versionInfo": "0.0.4",
+      "downloadLocation": "https://registry.npmjs.org/shamir-secret-sharing/-/shamir-secret-sharing-0.0.4.tgz",
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/shamir-secret-sharing@0.0.4"
         }
       ]
     },
@@ -684,6 +828,36 @@
     {
       "spdxElementId": "SPDXRef-print-to-pdf",
       "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40noble-ciphers-2.5.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40noble-curves-2.0.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40noble-curves-2.5.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40noble-hashes-2.0.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40noble-hashes-2.5.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40noble-post-quantum-0.5.4"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-pkg-npm--40puppeteer-browsers-3.3.2"
     },
     {
@@ -715,6 +889,16 @@
       "spdxElementId": "SPDXRef-print-to-pdf",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-pkg-npm--40remusao-trie-2.1.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm--40scure-base-2.5.1"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-age-encryption-0.3.1"
     },
     {
       "spdxElementId": "SPDXRef-print-to-pdf",
@@ -775,6 +959,11 @@
       "spdxElementId": "SPDXRef-print-to-pdf",
       "relationshipType": "DEPENDS_ON",
       "relatedSpdxElement": "SPDXRef-pkg-npm-puppeteer-core-26.1.0"
+    },
+    {
+      "spdxElementId": "SPDXRef-print-to-pdf",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-pkg-npm-shamir-secret-sharing-0.0.4"
     },
     {
       "spdxElementId": "SPDXRef-print-to-pdf",

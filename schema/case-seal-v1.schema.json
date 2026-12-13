@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-seal-v1.schema.json",
+  "title": "print-to-pdf public seal of an encrypted case (one line of seal.jsonl), version 1",
+  "description": "The public part of an encrypted case: readable without a key, holding only random identifiers, counts, Merkle roots, hashes and times. Each 'event' line names the SHA-256 of the exact case-log line, which the RFC 3161 time-stamp seal-stamps/<n>.tsr covers; so the stamps can be checked without decrypting. The 'locked' line lists the SHA-256 of every encrypted file. Lines are chained by prev and their own sha256.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schemaVersion",
+    "seq",
+    "caseId",
+    "at",
+    "action",
+    "members",
+    "root",
+    "prev",
+    "sha256"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "print-to-pdf/case-seal"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "caseId": {
+      "type": "string"
+    },
+    "at": {
+      "type": "string"
+    },
+    "action": {
+      "enum": [
+        "event",
+        "locked"
+      ]
+    },
+    "eventSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "members": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "root": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "prev": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

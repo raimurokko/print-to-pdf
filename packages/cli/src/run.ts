@@ -28,6 +28,7 @@ import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qual
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { findSyncService, spotlightSkips } from './syncedfolder.ts';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, readCase, recordCaptured, removeOrNote } from './case.ts';
+import { checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, writeNewCaseKey } from './casecrypt.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
@@ -273,6 +274,63 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       emit('case', { action: r.event.action, seq: r.event.seq, members: r.event.members, root: r.event.root, sha256: r.event.sha256, ...(r.stampedAt === undefined ? {} : { stampedAt: formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt)) }) });
     };
     try {
+      if (c.sub === 'keygen') {
+        const made = await writeNewCaseKey(c.target);
+        io.out(m.caseKeyWritten(c.target, made.recipient));
+        emit('case', { action: 'keygen', file: c.target, recipientSha256: createHash('sha256').update(made.recipient).digest('hex') });
+        return EXIT.ok;
+      }
+      if (c.sub === 'check' && (await isEncryptedCase(c.target))) {
+        const r = await checkSeal(c.target, lists);
+        if (r.ok) io.out(m.sealOk(r.members, r.events, r.root ?? '', r.stamps.valid));
+        else {
+          io.err(m.caseCheckBad);
+          io.err(m.caseCheckDetail('log', r.problem ?? `${r.stamps.invalid}`));
+        }
+        emit('case', { action: 'check', encrypted: true, ok: r.ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
+        return r.ok ? EXIT.ok : EXIT.someFailed;
+      }
+      if (c.sub === 'encrypt' || c.sub === 'open') {
+        // Secrets are read once, from references only, and never printed.
+        const secret = async (ref: NonNullable<typeof c.passphrase>): Promise<string> => (await readSecret(ref, env)).value.trim();
+        const recipientsOf = async (values: readonly string[]): Promise<string[]> => {
+          const out: string[] = [];
+          for (const v of values) {
+            if (v.startsWith('age1')) out.push(v.trim());
+            else out.push(...(await readFile(resolveOutDir(v, process.cwd()), 'utf8')).split('\n').map((l) => l.trim()).filter((l) => l.startsWith('age1')));
+          }
+          return out;
+        };
+        if (c.sub === 'encrypt') {
+          const made = await encryptCase(
+            c.target,
+            c.args[0] as string,
+            {
+              recipients: await recipientsOf(c.recipients ?? []),
+              ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
+              ...(c.shares === undefined ? {} : { shares: { k: c.shares.k, holders: await recipientsOf(c.shares.holders), variant: c.shares.variant } }),
+            },
+            lists,
+          );
+          io.out(m.caseEncrypted(c.args[0] as string, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
+          emit('case', { action: 'encrypt', members: made.members, root: made.root, files: made.files });
+          return EXIT.ok;
+        }
+        const opened = await openCase(
+          c.target,
+          c.args[0] as string,
+          {
+            identities: await Promise.all((c.identities ?? []).map(secret)),
+            ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
+            shares: await Promise.all((c.shareFiles ?? []).map((f) => readFile(f, 'utf8'))),
+            ...(c.ageIdentityFiles === undefined ? {} : { ageIdentityFiles: c.ageIdentityFiles }),
+          },
+          lists,
+        );
+        io.out(m.caseOpenedPlain(c.args[0] as string, opened.members));
+        emit('case', { action: 'open', members: opened.members, root: opened.root });
+        return EXIT.ok;
+      }
       if (c.sub === 'check') {
         const r = await checkCase(c.target, lists);
         if (r.ok) io.out(m.caseCheckOk(r.members, r.events, r.root ?? '', r.stamps.valid));
@@ -319,7 +377,14 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       done(await removeOrNote(c.target, c.sub === 'remove' ? 'removed' : 'note', { ...who, ...(c.args[0] === undefined ? {} : { which: c.args[0] }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) }));
       return EXIT.ok;
     } catch (error) {
-      const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : m.cannotRead(c.target, reason(error, ''));
+      const text =
+        error instanceof CaseError
+          ? m.caseProblem(error.reason, error.message)
+          : error instanceof CryptError
+            ? m.cryptProblem(error.reason, error.message)
+            : error instanceof SecretError
+              ? m.secretProblem(error.reason, error.message)
+              : m.cannotRead(c.target, reason(error, ''));
       io.err(text);
       emit('error', { code: 'usage', message: text });
       return EXIT.usage;

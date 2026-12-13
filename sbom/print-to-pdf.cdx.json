@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:e993c6f8-cc01-52a4-a219-cdd790db718d",
+  "serialNumber": "urn:uuid:9948ca1c-92af-5fd8-a828-d14ff65f4a3e",
   "version": 1,
   "metadata": {
     "component": {
@@ -170,6 +170,162 @@
         {
           "name": "print-to-pdf:usedBy",
           "value": "@print-to-pdf/cli, @print-to-pdf/extension-chrome"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40noble/ciphers@2.5.0",
+      "name": "@noble/ciphers",
+      "version": "2.5.0",
+      "purl": "pkg:npm/%40noble/ciphers@2.5.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40noble/curves@2.0.1",
+      "name": "@noble/curves",
+      "version": "2.0.1",
+      "purl": "pkg:npm/%40noble/curves@2.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40noble/curves@2.5.0",
+      "name": "@noble/curves",
+      "version": "2.5.0",
+      "purl": "pkg:npm/%40noble/curves@2.5.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40noble/hashes@2.0.1",
+      "name": "@noble/hashes",
+      "version": "2.0.1",
+      "purl": "pkg:npm/%40noble/hashes@2.0.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40noble/hashes@2.5.0",
+      "name": "@noble/hashes",
+      "version": "2.5.0",
+      "purl": "pkg:npm/%40noble/hashes@2.5.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40noble/post-quantum@0.5.4",
+      "name": "@noble/post-quantum",
+      "version": "0.5.4",
+      "purl": "pkg:npm/%40noble/post-quantum@0.5.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
         }
       ]
     },
@@ -346,6 +502,58 @@
         {
           "type": "website",
           "url": "https://github.com/remusao/mono#readme"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/%40scure/base@2.5.1",
+      "name": "@scure/base",
+      "version": "2.5.1",
+      "purl": "pkg:npm/%40scure/base@2.5.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/#scure"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/age-encryption@0.3.1",
+      "name": "age-encryption",
+      "version": "0.3.1",
+      "purl": "pkg:npm/age-encryption@0.3.1",
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/age-encryption"
         }
       ],
       "properties": [
@@ -658,6 +866,32 @@
         {
           "type": "website",
           "url": "https://www.npmjs.com/package/puppeteer-core"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "@print-to-pdf/cli"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:npm/shamir-secret-sharing@0.0.4",
+      "name": "shamir-secret-sharing",
+      "version": "0.0.4",
+      "purl": "pkg:npm/shamir-secret-sharing@0.0.4",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://www.npmjs.com/package/shamir-secret-sharing"
         }
       ],
       "properties": [
@@ -1070,6 +1304,37 @@
       "dependsOn": []
     },
     {
+      "ref": "pkg:npm/%40noble/ciphers@2.5.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40noble/curves@2.0.1",
+      "dependsOn": [
+        "pkg:npm/%40noble/hashes@2.0.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40noble/curves@2.5.0",
+      "dependsOn": [
+        "pkg:npm/%40noble/hashes@2.5.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40noble/hashes@2.0.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40noble/hashes@2.5.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40noble/post-quantum@0.5.4",
+      "dependsOn": [
+        "pkg:npm/%40noble/curves@2.0.1",
+        "pkg:npm/%40noble/hashes@2.0.1"
+      ]
+    },
+    {
       "ref": "pkg:npm/%40puppeteer/browsers@3.3.2",
       "dependsOn": [
         "pkg:npm/modern-tar@0.8.7",
@@ -1104,6 +1369,20 @@
     {
       "ref": "pkg:npm/%40remusao/trie@2.1.0",
       "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40scure/base@2.5.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/age-encryption@0.3.1",
+      "dependsOn": [
+        "pkg:npm/%40noble/ciphers@2.5.0",
+        "pkg:npm/%40noble/curves@2.5.0",
+        "pkg:npm/%40noble/hashes@2.5.0",
+        "pkg:npm/%40noble/post-quantum@0.5.4",
+        "pkg:npm/%40scure/base@2.5.1"
+      ]
     },
     {
       "ref": "pkg:npm/ansi-regex@6.6.0",
@@ -1167,6 +1446,10 @@
         "pkg:npm/webdriver-bidi-protocol@1.0.2",
         "pkg:npm/ws@8.23.2"
       ]
+    },
+    {
+      "ref": "pkg:npm/shamir-secret-sharing@0.0.4",
+      "dependsOn": []
     },
     {
       "ref": "pkg:npm/string-width@7.2.0",
