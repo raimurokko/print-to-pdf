@@ -9,7 +9,7 @@
  *   tells scripts whether everything worked.
  */
 import { mkdir, readFile } from 'node:fs/promises';
-import { articleFileFor, evidenceForCapture, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
+import { articleFileFor, buildNetworkEvidence, evidenceForCapture, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
@@ -392,6 +392,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             mhtml: options.mhtml,
             screenshot: options.screenshot,
             wacz: options.wacz,
+            network: options.networkEvidence,
             ...(filters === undefined ? {} : { filters: filters.engine }),
           }),
           timeoutMs * 2,
@@ -410,6 +411,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
               ? { mode: 'unavailable', reason: unavailable }
               : { mode: 'off' };
         const capture = result.capture;
+        // Personal and internal data is removed here, before anything is
+        // written (see the network part of the record in core).
+        const network = result.network === undefined ? undefined : buildNetworkEvidence(result.network);
         const main = await settlePdfA2(capture, validator);
         const article = articleFileFor(capture);
         const extras: Array<{ role: 'mhtml' | 'screenshot' | 'wacz'; data: Uint8Array }> = [];
@@ -447,6 +451,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
                 ? {}
                 : { webArchive: { answers: result.exchanges.length, skippedAnswers: result.skippedAnswers ?? 0, credentialsRemoved: false, redactedAddresses: 0 } }),
               ...(options.rating === undefined ? {} : { rating: options.rating }),
+              ...(network === undefined ? {} : { network }),
             }),
           makePdfA3: async (json) => {
             const copy = await buildPdfA3(capture, main.level, json, validator, article);
@@ -520,6 +525,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         } else if (stampProblem !== undefined) {
           io.err(m.stampFailed(stampProblem));
         }
+        if (network !== undefined) io.out(m.networkSaved(network));
         if (filters !== undefined) io.out(m.blockedCount(result.blockedRequests));
       } catch (error) {
         const why = error instanceof Error && error.name === 'PageChangedError' ? m.pageChanged : reason(error, timedOut);

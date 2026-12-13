@@ -13,6 +13,8 @@ import { capturePage, type Capture, type CdpSend, type Locale, type TlpLabel } f
 import type { FiltersEngine } from '@ghostery/adblocker';
 import { blockRequests, hideAdElements } from './adblock.ts';
 import { NetworkRecorder, type EventSession, type Exchange } from './warc.ts';
+import { NetworkWatcher } from './netevidence.ts';
+import type { RawNetwork } from '@print-to-pdf/core';
 
 /** Most scroll steps used to trigger lazy loading on long pages. */
 const MAX_SCROLL_STEPS = 40;
@@ -90,6 +92,8 @@ export interface PageResult {
   readonly exchanges?: readonly Exchange[];
   /** Answers left out of the recording (size limits, missing bodies). */
   readonly skippedAnswers?: number;
+  /** Redirects, server address, headers, TLS and DNS (before redaction). */
+  readonly network?: RawNetwork;
 }
 
 /**
@@ -117,6 +121,8 @@ export async function capturePageAt(
     readonly screenshot?: boolean;
     /** Record all network answers for a web archive (WACZ). */
     readonly wacz?: boolean;
+    /** Collect network facts of the main page (redirects, server, TLS, DNS). */
+    readonly network?: boolean;
   },
 ): Promise<PageResult> {
   const context = await browser.createBrowserContext();
@@ -128,6 +134,7 @@ export async function capturePageAt(
     // Recording starts before the page is opened, so the main document is
     // part of the archive.
     const recorder = options.wacz === true ? await NetworkRecorder.start((await page.createCDPSession()) as unknown as EventSession) : undefined;
+    const watcher = options.network === true ? await NetworkWatcher.start((await page.createCDPSession()) as unknown as EventSession) : undefined;
     const response = await page.goto(url, { waitUntil: 'load' });
     const status = response?.status() ?? 0;
     if (status >= 400) throw new PageError(options.httpError(status));
@@ -148,7 +155,10 @@ export async function capturePageAt(
       ...(options.screenshot === true ? { screenshot: true } : {}),
     });
     const exchanges = recorder === undefined ? undefined : await recorder.finish();
+    // Network facts are a bonus: if reading them fails, the capture stays.
+    const network = watcher === undefined ? undefined : await watcher.finish(options.now?.() ?? new Date()).catch(() => undefined);
     return {
+      ...(network === undefined ? {} : { network }),
       capture,
       blockedRequests: stats.blockedRequests,
       hiddenElements,

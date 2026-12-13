@@ -53,3 +53,7 @@ export {
   type XmlAttribute, type XmlComment, type XmlDocument, type XmlElement, type XmlLimits, type XmlNode, type XmlText,
 } from './xml.ts';
 export { exclusiveC14n, type C14nOptions } from './c14n.ts';
+export {
+  buildNetworkEvidence, isPrivateAddress, REDACTED_PRIVATE, redactResponseHeaders,
+  type DnsInfo, type NetworkEvidence, type NetworkHop, type RawNetwork, type TlsCertificate, type TlsInfo,
+} from './network.ts';

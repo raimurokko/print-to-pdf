@@ -156,6 +156,79 @@
         "redactedAddresses": { "type": "integer", "minimum": 0 }
       }
     },
+    "network": {
+      "type": "object",
+      "description": "Network facts of the main page, collected by the command line while loading (switch off with --no-network-evidence). Personal and internal data is removed: cookie values, client addresses in headers, IP addresses in header values, secrets in addresses, and server addresses from private ranges.",
+      "required": ["hops", "redactions"],
+      "additionalProperties": false,
+      "properties": {
+        "hops": {
+          "type": "array",
+          "description": "Requested address first, each redirect, final answer last",
+          "items": {
+            "type": "object",
+            "required": ["url", "status", "headers"],
+            "additionalProperties": false,
+            "properties": {
+              "url": { "type": "string" },
+              "status": { "type": "integer" },
+              "protocol": { "type": "string", "description": "e.g. h2, http/1.1, h3" },
+              "remoteAddress": { "type": "string", "description": "Server IP the browser used, or REDACTED-PRIVATE for a private range (proxy, internal network)" },
+              "remotePort": { "type": "integer" },
+              "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Response headers, names in lower case; Set-Cookie with names only" },
+              "browserInternal": { "const": true, "description": "The browser made this step itself without asking a server (e.g. switch to https for a site on its HSTS list)" }
+            }
+          }
+        },
+        "tls": {
+          "type": "object",
+          "required": ["protocol", "certificates"],
+          "additionalProperties": false,
+          "properties": {
+            "protocol": { "type": "string" },
+            "cipher": { "type": "string" },
+            "keyExchange": { "type": "string" },
+            "serverName": { "type": "string" },
+            "certificateTransparency": { "type": "string" },
+            "certificates": {
+              "type": "array",
+              "description": "As sent by the server, leaf first",
+              "items": {
+                "type": "object",
+                "required": ["subject", "issuer", "serialNumber", "validFrom", "validTo", "sha256", "pem"],
+                "additionalProperties": false,
+                "properties": {
+                  "subject": { "type": "string" },
+                  "issuer": { "type": "string" },
+                  "serialNumber": { "type": "string" },
+                  "validFrom": { "type": "string" },
+                  "validTo": { "type": "string" },
+                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                  "pem": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "dns": {
+          "type": "object",
+          "description": "Own query of the final host with the system resolver right after loading; the browser may have used another resolver, so remoteAddress is what counts",
+          "required": ["host", "queriedAt", "a", "aaaa", "cname"],
+          "additionalProperties": false,
+          "properties": {
+            "host": { "type": "string" },
+            "queriedAt": { "type": "string" },
+            "a": { "type": "array", "items": { "type": "string" } },
+            "aaaa": { "type": "array", "items": { "type": "string" } },
+            "cname": { "type": "array", "items": { "type": "string" } },
+            "serverAddressListed": { "type": "boolean" },
+            "problem": { "type": "string" }
+          }
+        },
+        "viaPrivateAddress": { "const": true, "description": "A server address or DNS answer was from a private range" },
+        "redactions": { "type": "integer", "minimum": 0 }
+      }
+    },
     "tool": {
       "type": "object",
       "required": ["name", "version", "source"],

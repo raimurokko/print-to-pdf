@@ -12,6 +12,7 @@
 
 import type { PageFacts } from './extract.ts';
 import type { Identifiers } from './identifiers.ts';
+import type { NetworkEvidence } from './network.ts';
 import { mediaTypeOf, validateBundleFile, type FileRole } from './bundle.ts';
 import { buildMarking, type Marking, type Rating, type TlpLabel } from './marking.ts';
 import { cleanText, parseWebUrl, redactUrl } from './text.ts';
@@ -119,6 +120,8 @@ export interface EvidenceInput {
   readonly reloadedForArchive?: boolean;
   /** What happened while recording the web archive, if one was saved. */
   readonly webArchive?: WebArchiveInfo;
+  /** Redirects, server address, headers, TLS and DNS of the main page. */
+  readonly network?: NetworkEvidence;
 }
 
 /** Facts about a recorded web archive (WACZ). */
@@ -176,6 +179,7 @@ export interface EvidenceRecord {
   readonly privateViewCapture?: boolean;
   readonly reloadedForArchive?: boolean;
   readonly webArchive?: WebArchiveInfo;
+  readonly network?: NetworkEvidence;
 }
 
 /** Values for the PDF document information dictionary. */
@@ -306,6 +310,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
     ...(input.privateViewCapture === true ? { privateViewCapture: true } : {}),
     ...(input.reloadedForArchive === true ? { reloadedForArchive: true } : {}),
     ...(input.webArchive === undefined ? {} : { webArchive: Object.freeze({ ...input.webArchive }) }),
+    ...(input.network === undefined ? {} : { network: input.network }),
   };
   return Object.freeze(record);
 }

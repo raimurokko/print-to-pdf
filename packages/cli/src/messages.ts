@@ -4,7 +4,7 @@
  * Security/quality: Values from outside (addresses, error texts) are passed in
  *   as arguments and printed as plain text; nothing is interpreted.
  */
-import type { CaptureNote, Locale } from '@print-to-pdf/core';
+import type { CaptureNote, Locale, NetworkEvidence } from '@print-to-pdf/core';
 
 /** Texts of the command-line tool. */
 export interface CliMessages {
@@ -45,6 +45,7 @@ export interface CliMessages {
   readonly secretRead: (ref: string) => string;
   readonly stampQualified: (level: 'verified-by-trusted-list' | 'stated-by-authority' | 'stated-by-user' | 'no', detail: string) => string;
   readonly trustedListOff: string;
+  readonly networkSaved: (network: NetworkEvidence) => string;
   readonly secretProblem: (reason: 'not-found' | 'unsupported' | 'failed' | 'bad-user' | 'bad-cert', ref: string) => string;
   readonly clockSynced: (method: 'nts' | 'ntp', server: string, offsetMs: number) => string;
   readonly clockSystem: (reason: string) => string;
@@ -145,6 +146,8 @@ const de: CliMessages = {
     '  --tsa-user <Name>     Benutzername für basic (beim Schlüsselbund: aus dem Eintrag)',
     '  --tsa-cert <Datei>    Zertifikatsdatei (.p12) für p12',
     '  --no-trusted-list     eigene Stelle nicht mit der EU-Vertrauensliste prüfen',
+    '  --no-network-evidence keine Netzbelege (Server-IP, Weiterleitungen, Header,',
+    '                        TLS-Zertifikate, DNS-Abfrage)',
     '  --no-article          keine Textfassung (Markdown), keine Seitendaten',
     '  --no-mhtml            keine MHTML-Datei',
     '  --no-screenshot       kein Bildschirmfoto der ganzen Seite',
@@ -207,6 +210,16 @@ const de: CliMessages = {
       no: `      Nicht qualifiziert${detail === '' ? '' : ` (${detail})`}`,
     })[level],
   trustedListOff: 'EU-Vertrauensliste: aus (die eigene Zeitstempelstelle wird nicht geprüft)',
+  networkSaved: (n) => {
+    const last = n.hops[n.hops.length - 1];
+    const parts = [
+      `Server ${last?.remoteAddress ?? 'unbekannt'}`,
+      n.hops.length > 1 ? `${n.hops.length - 1} Weiterleitung(en)` : 'keine Weiterleitung',
+      n.tls === undefined ? 'ohne TLS' : `${n.tls.protocol}, ${n.tls.certificates.length} Zertifikat(e)`,
+      n.dns === undefined ? 'ohne DNS' : n.dns.serverAddressListed === false ? 'DNS nennt eine andere Adresse' : 'DNS passt',
+    ];
+    return `      Netzbelege: ${parts.join(', ')}${n.redactions > 0 ? ` (${n.redactions} Werte geschwärzt)` : ''}`;
+  },
   secretProblem: (reason, ref) =>
     ({
       'not-found': `Keine Anmeldedaten gefunden unter ${ref}. Bitte den Eintrag anlegen oder den Namen prüfen.`,
@@ -288,6 +301,8 @@ const en: CliMessages = {
     '  --tsa-user <name>     user name for basic (keychain: taken from the entry)',
     '  --tsa-cert <file>     certificate file (.p12) for p12',
     '  --no-trusted-list     do not check your own authority against the EU trusted list',
+    '  --no-network-evidence no network facts (server IP, redirects, headers,',
+    '                        TLS certificates, DNS query)',
     '  --no-article          no text version (Markdown), no page facts',
     '  --no-mhtml            no MHTML file',
     '  --no-screenshot       no screenshot of the whole page',
@@ -350,6 +365,16 @@ const en: CliMessages = {
       no: `      Not qualified${detail === '' ? '' : ` (${detail})`}`,
     })[level],
   trustedListOff: 'EU trusted list: off (your own time-stamp authority is not checked)',
+  networkSaved: (n) => {
+    const last = n.hops[n.hops.length - 1];
+    const parts = [
+      `server ${last?.remoteAddress ?? 'unknown'}`,
+      n.hops.length > 1 ? `${n.hops.length - 1} redirect(s)` : 'no redirect',
+      n.tls === undefined ? 'no TLS' : `${n.tls.protocol}, ${n.tls.certificates.length} certificate(s)`,
+      n.dns === undefined ? 'no DNS' : n.dns.serverAddressListed === false ? 'DNS names another address' : 'DNS matches',
+    ];
+    return `      Network facts: ${parts.join(', ')}${n.redactions > 0 ? ` (${n.redactions} values blacked out)` : ''}`;
+  },
   secretProblem: (reason, ref) =>
     ({
       'not-found': `No log-in data found at ${ref}. Please create the entry or check the name.`,

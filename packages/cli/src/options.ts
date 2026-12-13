@@ -37,6 +37,8 @@ export interface CliOptions {
   readonly tsa?: Authority;
   /** Check qualified time-stamps against the EU trusted lists (default true). */
   readonly trustedList: boolean;
+  /** Record redirects, server address, headers, TLS and DNS (default true). */
+  readonly networkEvidence: boolean;
   /** Save article text (Markdown), page facts and identifiers (default true). */
   readonly article: boolean;
   /** Save the page as MHTML (default true). */
@@ -184,6 +186,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'tsa-secret': { type: 'string' },
       'tsa-cert': { type: 'string' },
       'no-trusted-list': { type: 'boolean', default: false },
+      'no-network-evidence': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -228,6 +231,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     ...(values['no-time-sync'] === true ? {} : { timeSource }),
     timestamp: values['no-timestamp'] !== true,
     trustedList: values['no-trusted-list'] !== true,
+    networkEvidence: values['no-network-evidence'] !== true,
     article: values['no-article'] !== true,
     mhtml: values['no-mhtml'] !== true,
     screenshot: values['no-screenshot'] !== true,

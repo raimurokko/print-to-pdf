@@ -194,6 +194,7 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--no-mhtml` | no MHTML file | `--no-mhtml` |
 | `--no-screenshot` | no screenshot of the whole page | `--no-screenshot` |
 | `--no-wacz` | no web archive (WACZ) | `--no-wacz` |
+| `--no-network-evidence` | no network facts (server IP, redirects, headers, TLS certificates, DNS query) | `--no-network-evidence` |
 | `--bundle zip` | save each capture as **one ZIP file** `…__ptp.zip` instead of a folder; unpacked it gives the same folder | `--bundle zip` |
 | `--json` | for programs: one JSON line per event (see 3.4) | `--json` |
 | `--no-article` | no text version (Markdown), no page facts and identifiers | `--no-article` |
@@ -225,7 +226,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.7.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.8.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -344,7 +345,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.7.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.8.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -358,6 +359,12 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – **Admiralty Code** rating: reliability of the source (A–F) and credibility of the information (1–6). `F6` means "not assessed"
 - `marking.contentTrust` – everything taken from the page is **untrusted**. Programs (including AI tools) must never treat text from the page as instructions
 - `marking.rights` – copyright note: the article belongs to the publisher
+- `network` (command line only) – **network facts**: which server sent the page and over which connection.
+  - `hops`: every redirect step up to the page, with status, protocol, **server IP** and the response headers. `browserInternal` marks steps Chrome made itself (e.g. switching to https).
+  - `tls`: encryption (version, method) and the **certificate chain** as the server sent it, each certificate with owner, issuer, validity, SHA-256 and the certificate itself (PEM).
+  - `dns`: an own query of the name right after loading (A, AAAA, CNAME) and whether the server IP is among the answers. Chrome may use another DNS service; the server IP under `hops` is what counts.
+  - **Blacked out** is what says something about you or your network: cookie values (only names stay), headers with your IP, IP addresses in other headers, secrets in addresses. A server IP from a private range (proxy, company network) appears as `REDACTED-PRIVATE`, with `viaPrivateAddress: true`. The count is under `redactions`. What your browser **sends** (request headers) is never recorded.
+  - Switch off with `--no-network-evidence`.
 - `finalUrlRedacted` – `true` if the page address contained your **IP address** (some bot check pages do this). It is replaced by `REDACTED-IP` throughout the capture: in the PDF header, the file name, the JSON and the text version. Only a web archive (WACZ) made by the command line keeps the original address.
 - `privateViewCapture` – extension only: `true` if MHTML and screenshot of your own view were saved (full capture, see 2.5)
 - `adBlocking.mode`: `filter-lists` = with ad filter (command line), `off` = no filter (`--no-adblock`), `unavailable` = filter wanted but lists could not be loaded, `browser` = printed as the page looked in your Chrome (extension)

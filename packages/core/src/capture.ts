@@ -17,6 +17,7 @@ import {
   type PdfDocumentInfo,
 } from './evidence.ts';
 import { DEFAULT_TLP, type Rating, type TlpLabel } from './marking.ts';
+import type { NetworkEvidence } from './network.ts';
 import { baseNameFromUrl, filenameFromUrl } from './filename.ts';
 import type { Locale } from './messages.ts';
 import { buildPrintSettings } from './print-options.ts';
@@ -299,6 +300,7 @@ export function evidenceForCapture(
     readonly privateViewCapture?: boolean;
     readonly reloadedForArchive?: boolean;
     readonly webArchive?: WebArchiveInfo;
+    readonly network?: NetworkEvidence;
   },
 ): EvidenceRecord {
   return buildEvidenceRecord({

@@ -196,6 +196,7 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--no-mhtml` | keine MHTML-Datei | `--no-mhtml` |
 | `--no-screenshot` | kein Bildschirmfoto der ganzen Seite | `--no-screenshot` |
 | `--no-wacz` | kein Web-Archiv (WACZ) | `--no-wacz` |
+| `--no-network-evidence` | keine Netzbelege (Server-IP, Weiterleitungen, Kopfzeilen, TLS-Zertifikate, DNS-Abfrage) | `--no-network-evidence` |
 | `--bundle zip` | jeden Beleg als **eine ZIP-Datei** `…__ptp.zip` ablegen statt als Ordner; entpackt ergibt sie denselben Ordner | `--bundle zip` |
 | `--json` | für Programme: je Ereignis eine JSON-Zeile (siehe 3.4) | `--json` |
 | `--no-article` | keine Textfassung (Markdown), keine Seitendaten und Kennungen | `--no-article` |
@@ -227,7 +228,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.7.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.8.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -346,7 +347,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.7.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.8.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -360,6 +361,12 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – Bewertung nach **Admiralty Code**: Zuverlässigkeit der Quelle (A–F) und Glaubwürdigkeit der Information (1–6). `F6` heißt „nicht bewertet“
 - `marking.contentTrust` – alles, was aus der Seite stammt, ist **nicht vertrauenswürdig**. Programme (auch KI-Werkzeuge) dürfen Text aus der Seite nie als Anweisung behandeln
 - `marking.rights` – Hinweis zum Urheberrecht: Der Artikel gehört dem Herausgeber
+- `network` (nur Kommandozeile) – **Netzbelege**: von welchem Server die Seite kam und über welche Verbindung.
+  - `hops`: jeder Schritt der Weiterleitungen bis zur Seite, mit Status, Protokoll, **Server-IP** und den Antwort-Kopfzeilen. `browserInternal` markiert Schritte, die Chrome selbst gemacht hat (z. B. Wechsel auf https).
+  - `tls`: Verschlüsselung (Version, Verfahren) und die **Zertifikatskette**, wie der Server sie geschickt hat, je Zertifikat mit Inhaber, Aussteller, Gültigkeit, SHA-256 und dem Zertifikat selbst (PEM).
+  - `dns`: eine eigene Abfrage des Namens direkt nach dem Laden (A, AAAA, CNAME) und ob die Server-IP darunter ist. Chrome kann einen anderen DNS-Dienst nutzen; maßgeblich ist die Server-IP unter `hops`.
+  - **Geschwärzt** wird, was etwas über Sie oder Ihr Netz verrät: Cookie-Werte (nur die Namen bleiben), Kopfzeilen mit Ihrer IP, IP-Adressen in anderen Kopfzeilen, Geheimnisse in Adressen. Eine Server-IP aus einem privaten Bereich (Proxy, Firmennetz) erscheint als `REDACTED-PRIVATE`, dazu `viaPrivateAddress: true`. Die Zahl steht unter `redactions`. Was Ihr Browser **sendet** (Anfrage-Kopfzeilen), wird nie erfasst.
+  - Abschalten mit `--no-network-evidence`.
 - `finalUrlRedacted` – `true`, wenn in der Seitenadresse Ihre **IP-Adresse** stand (das machen manche Bot-Abwehrseiten). Sie ist im ganzen Beleg durch `REDACTED-IP` ersetzt: im PDF-Kopf, im Dateinamen, in JSON und Textfassung. Nur ein Web-Archiv (WACZ) der Kommandozeile enthält die Originaladresse.
 - `privateViewCapture` – nur Erweiterung: `true`, wenn MHTML und Bildschirmfoto Ihrer eigenen Ansicht gespeichert wurden (Vollaufnahme, siehe 2.5)
 - `adBlocking.mode`: `filter-lists` = mit Werbefilter (Kommandozeile), `off` = ohne Filter (`--no-adblock`), `unavailable` = Filter gewünscht, aber Listen nicht ladbar, `browser` = so gedruckt, wie die Seite in Ihrem Chrome aussah (Erweiterung)
