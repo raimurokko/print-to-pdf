@@ -1,6 +1,6 @@
 {
   "name": "@print-to-pdf/cli",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "description": "Command-line tool: save every page of a link list as an evidence PDF.",
   "private": true,
   "license": "MIT",
@@ -15,7 +15,7 @@
   "dependencies": {
     "@ghostery/adblocker": "2.20.3",
     "@mozilla/readability": "0.6.0",
-    "@print-to-pdf/core": "^0.17.0",
+    "@print-to-pdf/core": "^0.18.0",
     "age-encryption": "0.3.1",
     "puppeteer-core": "26.1.0",
     "shamir-secret-sharing": "0.0.4",
