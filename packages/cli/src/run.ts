@@ -22,12 +22,12 @@ import { loadExtractor } from './extractor.ts';
 import { captureFolders, checkFolder } from './check.ts';
 import { buildWacz } from './warc.ts';
 import { describeRef, resolveCredentials, SecretError, type Credentials } from './secrets.ts';
-import { DEFAULT_AUTHORITIES, stampBytes } from './timestamp.ts';
+import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts';
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
-import { addCustodyEvent, CustodyError } from './custody.ts';
+import { addCustodyEvent, CustodyError, type LineStamper } from './custody.ts';
 import { cliMessages } from './messages.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
 import { packBundle, rebuildIndex, saveBundle } from './writer.ts';
@@ -108,6 +108,25 @@ function event(type: string, fields: Record<string, unknown>): Record<string, un
 function countIds(capture: Capture): number {
   const ids: Identifiers = capture.page?.identifiers ?? {};
   return Object.values(ids).reduce((sum: number, list: readonly string[] | undefined) => sum + (list?.length ?? 0), 0);
+}
+
+/**
+ * What: Makes the function that time-stamps one line of a chain of custody.
+ * Why: Chain lines get the same kind of time-stamp as the manifest, from
+ *   the same authorities (and with the same log-in), so the order of events
+ *   is fixed by an independent party.
+ * Security/quality: Only the SHA-256 of the line is sent; every answer is
+ *   fully checked before it is used (stampBytes). A failure returns
+ *   undefined and is reported by the caller.
+ */
+function lineStamper(authorities: readonly Authority[], credentials: Credentials | undefined, lists: TrustedLists | undefined): LineStamper {
+  return async (line) => {
+    const stamped = await stampBytes(line, authorities, {
+      ...(credentials === undefined ? {} : { credentials }),
+      ...(lists === undefined ? {} : { anchors: (chain) => lists.anchors(chain) }),
+    });
+    return stamped.result === undefined ? undefined : { response: stamped.result.response, genTime: stamped.result.genTime };
+  };
 }
 
 /**
@@ -207,10 +226,36 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
   if (options.command === 'custody') {
     const target = resolveOutDir(options.input ?? '', process.cwd());
+    // The new line is time-stamped like the manifest (same authority, same
+    // log-in), unless time-stamps are switched off.
+    let stamper: LineStamper | undefined;
+    if (options.timestamp) {
+      let custodyCredentials: Credentials | undefined;
+      if (options.tsa?.auth !== undefined) {
+        try {
+          custodyCredentials = await resolveCredentials(options.tsa.auth, env);
+        } catch (error) {
+          const text = error instanceof SecretError ? m.secretProblem(error.reason, error.message) : m.secretProblem('failed', describeRef(options.tsa.auth.secret));
+          io.err(text);
+          emit('error', { code: 'usage', message: text });
+          return EXIT.usage;
+        }
+      }
+      const custodyLists = options.tsa !== undefined && options.trustedList ? indexLists : undefined;
+      stamper = lineStamper(options.tsa === undefined ? DEFAULT_AUTHORITIES : [options.tsa], custodyCredentials, custodyLists);
+    }
     try {
-      const added = await addCustodyEvent(target, options.custody as NonNullable<typeof options.custody>);
+      const added = await addCustodyEvent(target, options.custody as NonNullable<typeof options.custody>, new Date(), stamper);
       io.out(m.custodyAdded(added.event.seq, added.event.action, added.file));
-      emit('custody', { file: added.file, seq: added.event.seq, action: added.event.action, sha256: added.event.sha256 });
+      if (added.stampedAt !== undefined) io.out(m.custodyStamped(added.event.seq, formatIsoWithOffset(added.stampedAt, localOffsetMinutes(added.stampedAt)), added.event.sha256));
+      if (added.stampFailed === true) io.err(m.custodyStampFailed(added.event.seq));
+      emit('custody', {
+        file: added.file,
+        seq: added.event.seq,
+        action: added.event.action,
+        sha256: added.event.sha256,
+        ...(added.stampedAt === undefined ? {} : { stampedAt: formatIsoWithOffset(added.stampedAt, localOffsetMinutes(added.stampedAt)) }),
+      });
       return EXIT.ok;
     } catch (error) {
       const text = error instanceof CustodyError ? m.custodyProblem(error.reason, error.message) : m.cannotRead(target, reason(error, ''));
@@ -259,7 +304,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (p.result === 'error') io.err(m.folderDetail('pdfa-error', `${p.path} (${p.target})`));
       }
       for (const name of r.unlisted) io.err(m.folderDetail('unlisted', name));
-      if (r.custody?.status === 'valid') io.out(m.custodyInfo(r.custody.events));
+      if (r.custody?.status === 'valid') {
+        const lastAt = r.custody.lastStampedAt === undefined ? undefined : formatIsoWithOffset(r.custody.lastStampedAt, localOffsetMinutes(r.custody.lastStampedAt));
+        io.out(m.custodyInfo(r.custody.events, r.custody.stamped, lastAt));
+      }
       if (r.privateRecord !== undefined) (r.privateRecord === 'differs' ? io.err : io.out)(m.privateInfo(r.privateRecord));
       emit('validated', {
         id: r.id,
@@ -559,7 +607,11 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
                   }, now()),
               }
             : {}),
-          custody: { now, ...(options.collector === undefined ? {} : { actor: options.collector }) },
+          custody: {
+            now,
+            ...(options.collector === undefined ? {} : { actor: options.collector }),
+            ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}),
+          },
           makePdfA3: async (json) => {
             const copy = await log.run('build-pdfa3-copy', () => buildPdfA3(capture, main.level, json, validator, article), (c) => `${c.status.target}: ${c.status.result ?? 'not checked'}`);
             copyStatus = copy.status.result === 'pass' ? copy.status.target : '–';
@@ -629,6 +681,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (bundle.timestampedAt !== undefined) {
           io.out(m.stampOk(stampAuthority, formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt))));
           if (stampLevel !== undefined) io.out(m.stampQualified(stampLevel, listDetail(stampList)));
+          if (bundle.custodyStampFailed === true) io.err(m.custodyStampFailed(1));
         } else if (stampProblem !== undefined) {
           io.err(m.stampFailed(stampProblem));
         }

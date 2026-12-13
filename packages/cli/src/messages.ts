@@ -73,7 +73,9 @@ export interface CliMessages {
   readonly badAction: string;
   readonly custodyAdded: (seq: number, action: string, file: string) => string;
   readonly custodyProblem: (reason: 'no-chain' | 'broken' | 'no-manifest', detail: string) => string;
-  readonly custodyInfo: (events: number) => string;
+  readonly custodyInfo: (events: number, stamped: number, lastStampedAt: string | undefined) => string;
+  readonly custodyStamped: (seq: number, time: string, sha256: string) => string;
+  readonly custodyStampFailed: (seq: number) => string;
   readonly privateInfo: (state: 'matches' | 'differs' | 'not-present') => string;
   readonly validating: (folders: number, pdfa: boolean) => string;
   readonly folderOk: (id: string, files: number, stampedAt: string | undefined) => string;
@@ -296,7 +298,10 @@ const de: CliMessages = {
       broken: `Die Verwahrkette ist beschädigt (${detail}). Es wird nichts angehängt.`,
       'no-manifest': 'Im Beleg fehlt manifest.json.',
     })[reason],
-  custodyInfo: (events) => `        Verwahrkette: ${events} Ereignis(se), unversehrt`,
+  custodyInfo: (events, stamped, last) =>
+    `        Verwahrkette: ${events} Ereignis(se), unversehrt; ${stamped} mit eigenem Zeitstempel${last === undefined ? '' : `, letzter vom ${last}`}`,
+  custodyStamped: (seq, time, sha) => `Zeitstempel für Ereignis ${seq}: ${time}. Quittung für die Gegenseite: Prüfsumme ${sha}`,
+  custodyStampFailed: (seq) => `Achtung: Ereignis ${seq} steht in der Kette, hat aber keinen Zeitstempel bekommen (Zeitstempelstelle nicht erreichbar).`,
   privateInfo: (state) =>
     ({
       matches: '        Interne Aufzeichnung: passt zum Hash im Manifest',
@@ -488,7 +493,10 @@ const en: CliMessages = {
       broken: `The chain of custody is damaged (${detail}). Nothing is added.`,
       'no-manifest': 'manifest.json is missing in the capture.',
     })[reason],
-  custodyInfo: (events) => `        Chain of custody: ${events} event(s), intact`,
+  custodyInfo: (events, stamped, last) =>
+    `        Chain of custody: ${events} event(s), intact; ${stamped} with a time-stamp of their own${last === undefined ? '' : `, the last one from ${last}`}`,
+  custodyStamped: (seq, time, sha) => `Time-stamp for event ${seq}: ${time}. Receipt for the other side: checksum ${sha}`,
+  custodyStampFailed: (seq) => `Warning: event ${seq} is in the chain but got no time-stamp (time-stamp authority not reachable).`,
   privateInfo: (state) =>
     ({
       matches: '        Private record: matches the hash in the manifest',

@@ -2,7 +2,7 @@
 
 # Method: saving web pages as evidence
 
-- **Applies to:** print-to-pdf from version 0.11.0 (command line and Chrome extension)
+- **Applies to:** print-to-pdf from version 0.12.0 (command line and Chrome extension)
 - **As of:** 2026-12-13
 - **Status:** draft. A review by a lawyer is still pending. This document describes the method and its limits. It is not legal advice and no promise that a capture will be accepted in court.
 
@@ -139,7 +139,9 @@ The exact fields are described by the JSON schemas in the folder [`schema/`](../
 **Chain of custody**
 - Every later event is added with `print-to-pdf custody`: checked, exported, handed over, received, copied, redacted copy, deleted, note. With whom and by whom only if you say so.
 - Every line holds the SHA-256 of the line before and its own. A changed, inserted or reordered line shows in `validate`; nothing is added to a damaged chain.
-- **Limit:** without a time-stamp per event, it cannot be detected whether the last lines were removed or the whole chain was recomputed. Time-stamps per event are planned.
+- **Time-stamp per event** (from version 0.12): every line gets its own RFC 3161 time-stamp over its SHA-256, saved as `<capture>_custody/<number>.tsr`; same authority as for the capture. `validate` checks that each stamp fits exactly its line, that the times do not go backwards and do not lie before the capture's time-stamp. A line can then not be rewritten later with an earlier time.
+- **Receipt:** when adding an event, the tool shows the checksum and time-stamp of the new event. Give both to the other side (e.g. at a hand-over).
+- **Limit:** if the last events are deleted **together with** their stamps, the chain alone does not show it. It shows as soon as someone presents a receipt for a later event; `validate` names the time of the last stamped event for this. Events without a stamp (older versions, no network, `--no-timestamp`) are counted, not refused.
 
 **Protection of the person capturing**
 - The capture holds at most a **pseudonym** (`--collector`) and a description of the virtual identity used (`--persona`), never a real name, never your own IP address.
@@ -196,7 +198,7 @@ The exact fields are described by the JSON schemas in the folder [`schema/`](../
 - **for sure the server behind a service such as a CDN.** The server IP is the other end of the connection; with content networks or proxies that is not the origin server. Through a proxy in your own network, it reads `REDACTED-PRIVATE`.
 - **which address the browser got from DNS.** The DNS query is a separate query afterwards; Chrome may use another DNS service.
 - **a legal assessment.** With the default authorities (DigiCert, Sectigo) the time-stamp is not qualified. Only a qualified time-stamp has, in the EU, the legal presumption of correct time and integrity (eIDAS Art. 41(2)). In a dispute, the court decides on the value as evidence.
-- **what happened to the capture afterwards**, except what is in the chain of custody. Copies and hand-overs without `print-to-pdf custody` are not recorded. Without a time-stamp per event, the chain itself is not protected against cutting off or complete rewriting.
+- **what happened to the capture afterwards**, except what is in the chain of custody. Copies and hand-overs without `print-to-pdf custody` are not recorded. Events deleted from the end together with their time-stamps do not show in the chain alone; receipts cover this.
 - **whether an address carries opaque identifiers.** Bot check pages sometimes add coded values; recognised IP addresses are blacked out, other identifiers are not.
 
 The **text version** (`.md`), page facts and identifiers are derived by machine and serve the work. A date read only from the page text is marked as less reliable (`confidence: low`).
@@ -286,6 +288,13 @@ sed -n 2p ../<capture>_custody.jsonl | jq -cj 'del(.sha256)' | shasum -a 256
 sed -n 2p ../<capture>_custody.jsonl | jq -r .sha256
 sed -n 1p ../<capture>_custody.jsonl | tr -d '\n' | shasum -a 256
 sed -n 2p ../<capture>_custody.jsonl | jq -r .prev
+```
+
+Time-stamp of an event (here event 2), over the line without its line break:
+
+```bash
+sed -n 2p ../<capture>_custody.jsonl | tr -d '\n' > line2
+openssl ts -verify -data line2 -in ../<capture>_custody/2.tsr -CAfile /etc/ssl/cert.pem
 ```
 
 **9. Does a private record that is shown belong to the capture?**

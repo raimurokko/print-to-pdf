@@ -165,3 +165,21 @@ export async function checkCustody(text: string, expected: { readonly captureId?
 export function custodyFileName(id: string): string {
   return `${id}_custody.jsonl`;
 }
+
+/**
+ * What: Folder and file name of the RFC 3161 time-stamp of one event:
+ *   "<id>_custody/<seq>.tsr" next to the chain.
+ * Why: Each line is time-stamped on its own (over the SHA-256 of the line
+ *   as written, without line break). A line can then not be rewritten
+ *   later with an earlier time, and the order of events is fixed by an
+ *   independent authority.
+ * Security/quality: The sequence number is checked to be a positive
+ *   integer, so the name can never leave its folder.
+ */
+export function custodyStampFolder(id: string): string {
+  return `${id}_custody`;
+}
+export function custodyStampName(seq: number): string {
+  if (!Number.isInteger(seq) || seq < 1) throw new TypeError('Bad sequence number');
+  return `${seq}.tsr`;
+}

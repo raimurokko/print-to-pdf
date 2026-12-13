@@ -231,7 +231,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.11.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.12.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -310,7 +310,7 @@ print-to-pdf links.txt --collector "Team-A/07" --private-record --collector-name
 print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action handed-over --to "Law firm X" --note "encrypted drive"
 ```
 
-Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. **Limit:** without a time-stamp per event (planned), it does not show if someone deletes the last lines or rewrites the whole chain. Captures before version 0.11 have no chain.
+Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. Every event gets a **time-stamp of its own** (`<capture>_custody/<number>.tsr`, same authority as for the capture, off with `--no-timestamp`); so no line can be rewritten later with an earlier time. When adding an event the tool shows a **receipt** (checksum and time) – give it to the other side. **Limit:** if someone deletes the last events together with their stamps, only a presented receipt shows it. Captures before version 0.11 have no chain.
 
 ## 4. What is saved
 
@@ -395,7 +395,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.11.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.12.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```

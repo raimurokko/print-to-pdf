@@ -233,7 +233,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.11.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.12.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -312,7 +312,7 @@ print-to-pdf links.txt --collector "Team-A/07" --private-record --collector-name
 print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action handed-over --to "Kanzlei X" --note "verschlüsselter Datenträger"
 ```
 
-Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. **Grenze:** Ohne Zeitstempel je Ereignis (geplant) fällt nicht auf, wenn jemand die letzten Zeilen löscht oder die ganze Kette neu schreibt. Belege vor Version 0.11 haben keine Kette.
+Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. Jedes Ereignis bekommt einen **eigenen Zeitstempel** (`<Beleg>_custody/<Nummer>.tsr`, gleiche Stelle wie beim Beleg, aus mit `--no-timestamp`); so lässt sich keine Zeile später mit früherer Zeit umschreiben. Beim Anhängen zeigt das Werkzeug eine **Quittung** (Prüfsumme und Zeit) – geben Sie sie der Gegenseite. **Grenze:** Löscht jemand die letzten Ereignisse samt Stempeln, zeigt das erst eine vorgelegte Quittung. Belege vor Version 0.11 haben keine Kette.
 
 ## 4. Was gespeichert wird
 
@@ -397,7 +397,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.11.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.12.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```

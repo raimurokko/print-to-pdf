@@ -68,7 +68,7 @@ export {
 export { CAPTURE_ID, captureEffectsFor, FILE_ORIGINS, type CaptureEffect, type Collector } from './evidence.ts';
 export { INDEX_SCHEMA, INDEX_SCHEMA_VERSION } from './bundle.ts';
 export {
-  checkCustody, CUSTODY_ACTIONS, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, nextCustodyLine,
+  checkCustody, CUSTODY_ACTIONS, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, custodyStampFolder, custodyStampName, nextCustodyLine,
   type CustodyAction, type CustodyCheck, type CustodyEvent, type CustodyInput,
 } from './custody.ts';
 export { CAPTURE_REPORT_NAME, captureReport } from './report.ts';

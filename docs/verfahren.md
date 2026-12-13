@@ -2,7 +2,7 @@
 
 # Verfahrensdokumentation: Webseiten als Beleg sichern
 
-- **Gilt für:** print-to-pdf ab Version 0.11.0 (Kommandozeile und Chrome-Erweiterung)
+- **Gilt für:** print-to-pdf ab Version 0.12.0 (Kommandozeile und Chrome-Erweiterung)
 - **Stand:** 2026-12-13
 - **Status:** Entwurf. Eine anwaltliche Durchsicht steht noch aus. Dieses Dokument beschreibt das Verfahren und seine Grenzen. Es ist keine Rechtsberatung und keine Zusage, dass ein Beleg vor Gericht anerkannt wird.
 
@@ -139,7 +139,9 @@ Die genauen Felder beschreiben die JSON-Schemas im Ordner [`schema/`](../schema)
 **Verwahrkette (Chain of Custody)**
 - Jedes spätere Ereignis wird mit `print-to-pdf custody` angehängt: geprüft, exportiert, weitergegeben, erhalten, kopiert, geschwärzte Kopie, gelöscht, Notiz. Mit wem und von wem nur, wenn Sie es angeben.
 - Jede Zeile enthält die SHA-256 der vorigen Zeile und ihre eigene. Eine geänderte, eingefügte oder umgestellte Zeile fällt bei `validate` auf; an eine beschädigte Kette wird nichts angehängt.
-- **Grenze:** Ohne Zeitstempel je Ereignis lässt sich nicht erkennen, ob die letzten Zeilen entfernt oder die Kette insgesamt neu berechnet wurde. Zeitstempel je Ereignis sind geplant.
+- **Zeitstempel je Ereignis** (ab Version 0.12): Jede Zeile bekommt einen eigenen RFC-3161-Zeitstempel über ihre SHA-256, abgelegt als `<Beleg>_custody/<Nummer>.tsr`; dieselbe Stelle wie beim Beleg. `validate` prüft, dass jeder Stempel genau zu seiner Zeile passt und dass die Zeiten nicht rückwärts laufen und nicht vor dem Zeitstempel des Belegs liegen. Eine Zeile lässt sich damit nicht nachträglich mit früherer Zeit umschreiben.
+- **Quittung:** Beim Anhängen nennt das Werkzeug Prüfsumme und Zeitstempel des neuen Ereignisses. Geben Sie beides der Gegenseite (z. B. bei einer Übergabe).
+- **Grenze:** Werden die letzten Ereignisse **samt** ihren Stempeln gelöscht, sieht man das an der Kette allein nicht. Es zeigt sich aber, sobald jemand eine Quittung für ein späteres Ereignis vorlegt. `validate` nennt dafür die Zeit des letzten gestempelten Ereignisses. Ereignisse ohne Stempel (ältere Versionen, kein Netz, `--no-timestamp`) werden gezählt, nicht abgelehnt.
 
 **Schutz der erfassenden Person**
 - Im Beleg steht höchstens ein **Pseudonym** (`--collector`) und eine Beschreibung der genutzten virtuellen Identität (`--persona`), nie ein Klarname, nie die eigene IP-Adresse.
@@ -196,7 +198,7 @@ Die genauen Felder beschreiben die JSON-Schemas im Ordner [`schema/`](../schema)
 - **sicher den Server hinter einem Dienst wie einem CDN.** Die Server-IP ist die Gegenstelle der Verbindung; bei Inhaltsnetzen oder Proxys ist das nicht der Ursprungsserver. Über einen Proxy im eigenen Netz steht dort `REDACTED-PRIVATE`.
 - **welche Adresse der Browser per DNS bekam.** Die DNS-Abfrage ist eine eigene, nachträgliche Abfrage; Chrome kann einen anderen DNS-Dienst nutzen.
 - **eine rechtliche Bewertung.** Mit den Standardstellen (DigiCert, Sectigo) ist der Zeitstempel nicht qualifiziert. Nur ein qualifizierter Zeitstempel hat in der EU die gesetzliche Vermutung der Richtigkeit von Zeit und Unversehrtheit (eIDAS Art. 41 Abs. 2). Über die Beweiskraft entscheidet im Streitfall das Gericht.
-- **was nach der Erfassung mit dem Beleg geschah**, außer dem, was in der Verwahrkette steht. Kopien und Weitergaben ohne `print-to-pdf custody` sind nicht erfasst. Die Kette selbst ist ohne Zeitstempel je Ereignis nicht gegen Abschneiden oder vollständiges Neuschreiben gesichert.
+- **was nach der Erfassung mit dem Beleg geschah**, außer dem, was in der Verwahrkette steht. Kopien und Weitergaben ohne `print-to-pdf custody` sind nicht erfasst. Ereignisse, die samt ihren Zeitstempeln am Ende gelöscht wurden, zeigt die Kette allein nicht; dafür gibt es die Quittungen.
 - **ob eine Adresse undurchsichtige Kennungen trägt.** Bot-Abwehrseiten hängen manchmal kodierte Werte an; erkannte IP-Adressen werden geschwärzt, andere Kennungen nicht.
 
 Die **Textfassung** (`.md`), Seitendaten und Kennungen sind maschinell abgeleitet und dienen der Arbeit. Ein Datum, das nur aus dem Seitentext gelesen wurde, ist als weniger verlässlich gekennzeichnet (`confidence: low`).
@@ -286,6 +288,13 @@ sed -n 2p ../<Beleg>_custody.jsonl | jq -cj 'del(.sha256)' | shasum -a 256
 sed -n 2p ../<Beleg>_custody.jsonl | jq -r .sha256
 sed -n 1p ../<Beleg>_custody.jsonl | tr -d '\n' | shasum -a 256
 sed -n 2p ../<Beleg>_custody.jsonl | jq -r .prev
+```
+
+Zeitstempel eines Ereignisses (hier Ereignis 2), über die Zeile ohne Zeilenumbruch:
+
+```bash
+sed -n 2p ../<Beleg>_custody.jsonl | tr -d '\n' > zeile2
+openssl ts -verify -data zeile2 -in ../<Beleg>_custody/2.tsr -CAfile /etc/ssl/cert.pem
 ```
 
 **9. Gehört eine vorgelegte interne Aufzeichnung zum Beleg?**

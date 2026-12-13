@@ -14,6 +14,7 @@
 import { appendFile, mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
+import { stampCustodyLine, type LineStamper } from './custody.ts';
 import { verifyTimeStamp, type AnchorSource } from './timestamp.ts';
 import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
@@ -93,7 +94,7 @@ export interface BundleContent {
    */
   readonly makePrivateRecord?: (id: string, captureId: string) => Uint8Array;
   /** Writes the first line of the chain of custody next to the folder. */
-  readonly custody?: { readonly actor?: string; readonly now: () => Date };
+  readonly custody?: { readonly actor?: string; readonly now: () => Date; readonly stamp?: LineStamper };
 }
 
 /** A checked time-stamp, and its qualification check if one was made. */
@@ -120,6 +121,10 @@ export interface SavedBundle {
   readonly files: readonly BundleFile[];
   /** Chain of custody file next to the folder, if one was started. */
   readonly custodyPath?: string;
+  /** Time of the time-stamp over the first chain line, if one was got. */
+  readonly custodyStampedAt?: Date;
+  /** True if the first chain line was meant to be stamped but was not. */
+  readonly custodyStampFailed?: true;
   /** Private record next to the folder, if one was written. */
   readonly privatePath?: string;
 }
@@ -191,6 +196,8 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   // First link of the chain of custody: names the manifest (and its
   // time-stamp), so the chain is anchored in the time-stamped capture.
   let custodyPath: string | undefined;
+  let custodyStampedAt: Date | undefined;
+  let custodyStampFailed = false;
   if (content.custody !== undefined) {
     const at = content.custody.now();
     const line = await nextCustodyLine(undefined, {
@@ -203,6 +210,10 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
     });
     custodyPath = join(outDir, custodyFileName(id));
     await writeFile(custodyPath, `${line}\n`, { flag: 'wx', mode: 0o644 });
+    if (content.custody.stamp !== undefined) {
+      custodyStampedAt = await stampCustodyLine(outDir, id, 1, line, content.custody.stamp);
+      if (custodyStampedAt === undefined) custodyStampFailed = true;
+    }
   }
   await appendFile(join(outDir, INDEX_NAME), indexLine(indexEntryFor(record, stamp?.genTime, stamp?.qualified)), { mode: 0o644 });
   return {
@@ -214,6 +225,8 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
     ...(stamp === undefined ? {} : { timestampedAt: stamp.genTime }),
     ...(stamp?.qualified === undefined ? {} : { timestampQualified: stamp.qualified }),
     ...(custodyPath === undefined ? {} : { custodyPath }),
+    ...(custodyStampedAt === undefined ? {} : { custodyStampedAt }),
+    ...(custodyStampFailed ? { custodyStampFailed: true as const } : {}),
     ...(privatePath === undefined ? {} : { privatePath }),
   };
 }

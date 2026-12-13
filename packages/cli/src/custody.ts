@@ -11,10 +11,35 @@
  *   mode only; nothing is rewritten.
  */
 import { createHash } from 'node:crypto';
-import { appendFile, readFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { checkCustody, custodyFileName, formatIsoWithOffset, localOffsetMinutes, MANIFEST_NAME, nextCustodyLine, TIMESTAMP_NAME, type CustodyAction, type CustodyEvent } from '@print-to-pdf/core';
+import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, formatIsoWithOffset, localOffsetMinutes, MANIFEST_NAME, nextCustodyLine, TIMESTAMP_NAME, type CustodyAction, type CustodyEvent } from '@print-to-pdf/core';
 import { openCapture } from './check.ts';
+
+/**
+ * Gets a checked RFC 3161 time-stamp over the bytes of one chain line;
+ * undefined if no authority answered.
+ */
+export type LineStamper = (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>;
+
+/**
+ * What: Time-stamps one line of the chain and saves the answer as
+ *   "<id>_custody/<seq>.tsr" next to the chain.
+ * Why: A time-stamp per event fixes when each line existed, so the chain
+ *   cannot be rewritten later with earlier times (see the module comment).
+ * Security/quality: Only the SHA-256 of the line goes to the authority
+ *   (the stamper hashes it). The answer is checked by the stamper before it
+ *   is written; files are created with "must not exist". A failed stamp
+ *   leaves the event in place and is reported, never hidden.
+ */
+export async function stampCustodyLine(side: string, id: string, seq: number, line: string, stamp: LineStamper): Promise<Date | undefined> {
+  const result = await stamp(new TextEncoder().encode(line));
+  if (result === undefined) return undefined;
+  const folder = join(side, custodyStampFolder(id));
+  await mkdir(folder, { recursive: true, mode: 0o755 });
+  await writeFile(join(folder, custodyStampName(seq)), result.response, { flag: 'wx', mode: 0o644 });
+  return result.genTime;
+}
 
 /** Why an event could not be added. */
 export class CustodyError extends Error {
@@ -37,7 +62,8 @@ export async function addCustodyEvent(
   capturePath: string,
   event: { readonly action: CustodyAction; readonly actor?: string; readonly target?: string; readonly note?: string; readonly result?: string },
   now: Date = new Date(),
-): Promise<{ file: string; event: CustodyEvent }> {
+  stamp?: LineStamper,
+): Promise<{ file: string; event: CustodyEvent; stampedAt?: Date; stampFailed?: true }> {
   const source = await openCapture(capturePath);
   const file = join(dirname(capturePath), custodyFileName(source.id ?? basename(capturePath)));
   const manifest = await source.read(MANIFEST_NAME);
@@ -63,5 +89,8 @@ export async function addCustodyEvent(
     ...(tsr === undefined ? {} : { timestampSha256: createHash('sha256').update(tsr).digest('hex') }),
   });
   await appendFile(file, `${line}\n`, { mode: 0o644 });
-  return { file, event: JSON.parse(line) as CustodyEvent };
+  const added = JSON.parse(line) as CustodyEvent;
+  if (stamp === undefined) return { file, event: added };
+  const stampedAt = await stampCustodyLine(dirname(capturePath), source.id ?? basename(capturePath), added.seq, line, stamp);
+  return stampedAt === undefined ? { file, event: added, stampFailed: true } : { file, event: added, stampedAt };
 }

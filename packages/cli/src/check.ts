@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { checkCustody, custodyFileName, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME } from '@print-to-pdf/core';
+import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME } from '@print-to-pdf/core';
 import { qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { ListCheck, TrustedLists } from './trustedlist.ts';
@@ -94,7 +94,15 @@ export interface FolderCheck {
   /** Set if the manifest itself could not be read. */
   readonly problem?: string;
   /** Chain of custody next to the folder: checked, broken, or none. */
-  readonly custody?: { readonly status: 'valid' | 'invalid'; readonly events: number; readonly problem?: string };
+  readonly custody?: {
+    readonly status: 'valid' | 'invalid';
+    readonly events: number;
+    /** Events with a valid time-stamp of their own. */
+    readonly stamped: number;
+    /** Time of the last stamped event (compare with receipts of others). */
+    readonly lastStampedAt?: Date;
+    readonly problem?: string;
+  };
   /** Private record next to the folder against the manifest's commitment. */
   readonly privateRecord?: 'matches' | 'differs' | 'not-present';
 }
@@ -126,6 +134,53 @@ export async function captureFolders(path: string): Promise<string[]> {
       (entry.isFile() && entry.name.endsWith(BUNDLE_ZIP_ENDING) && isBundleFolderName(entry.name.slice(0, -BUNDLE_ZIP_ENDING.length))))
     .map((entry) => join(path, entry.name))
     .sort();
+}
+
+/**
+ * What: Checks the time-stamps of the chain's events ("<id>_custody/<n>.tsr").
+ * Why: They fix when each event existed and in which order; a line that was
+ *   rewritten later, or events put in another order, show up here.
+ * Security/quality: Each stamp must be valid for exactly the bytes of its
+ *   line, and stamp times must not go backwards, nor lie before the
+ *   capture's own time-stamp. Events without a stamp (chains of older
+ *   versions, offline work, --no-timestamp) are counted, not refused. The
+ *   check cannot see events deleted from the end together with their stamps;
+ *   the time of the last stamped event is reported so it can be compared
+ *   with receipts held by others.
+ */
+export async function checkCustodyStamps(
+  side: string,
+  id: string,
+  chain: string,
+  custody: NonNullable<FolderCheck['custody']>,
+  captureStampedAt: Date | undefined,
+  lists: TrustedLists | undefined,
+  verify: (tsr: Uint8Array, digest: Uint8Array, anchors?: Parameters<typeof verifyTimeStamp>[3]) => Promise<Date> = async (tsr, digest, anchors) =>
+    (await verifyTimeStamp(tsr, digest, undefined, anchors)).token.genTime,
+): Promise<NonNullable<FolderCheck['custody']>> {
+  const lines = chain.split('\n').filter((l) => l !== '');
+  const anchors = lists === undefined ? undefined : (c: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(c);
+  let stamped = 0;
+  let last: Date | undefined = captureStampedAt;
+  let lastStampedAt: Date | undefined;
+  for (const [index, line] of lines.entries()) {
+    const seq = index + 1;
+    const tsr = await readFile(join(side, custodyStampFolder(id), custodyStampName(seq))).catch(() => undefined);
+    if (tsr === undefined) continue;
+    let genTime: Date;
+    try {
+      genTime = await verify(new Uint8Array(tsr), createHash('sha256').update(line, 'utf8').digest(), anchors);
+    } catch (error) {
+      return { ...custody, status: 'invalid', stamped, problem: `event ${seq}: time-stamp not valid (${(error as Error).message})` };
+    }
+    if (last !== undefined && genTime.getTime() < last.getTime()) {
+      return { ...custody, status: 'invalid', stamped, problem: `event ${seq}: time-stamp earlier than the event before it` };
+    }
+    last = genTime;
+    lastStampedAt = genTime;
+    stamped += 1;
+  }
+  return { ...custody, stamped, ...(lastStampedAt === undefined ? {} : { lastStampedAt }) };
 }
 
 /**
@@ -223,7 +278,8 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
       ...(captureId === undefined ? {} : { captureId }),
       manifestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
     });
-    custody = { status: result.ok ? 'valid' : 'invalid', events: result.events.length, ...(result.problem === undefined ? {} : { problem: result.problem }) };
+    custody = { status: result.ok ? 'valid' : 'invalid', events: result.events.length, stamped: 0, ...(result.problem === undefined ? {} : { problem: result.problem }) };
+    if (result.ok) custody = await checkCustodyStamps(side, id, chain, custody, timestamp.genTime, lists);
   }
   let privateRecord: FolderCheck['privateRecord'];
   if (commitment !== undefined) {
