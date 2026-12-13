@@ -11,7 +11,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { arch, release, type } from 'node:os';
-import { articleFileFor, buildCaptureLog, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
+import { levelProfile, articleFileFor, buildCaptureLog, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
@@ -165,6 +165,7 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'collector': return m.badCollector;
     case 'action': return m.badAction;
     case 'wacz-key': return m.badWaczKey;
+    case 'profile': return m.badProfile;
   }
 }
 
@@ -420,6 +421,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   const now = (): Date => new Date(Date.now() - clockOffsetMs);
   // Built-in keys, addresses and lists may be out of date in an old copy of
   // the tool; say so before saving, without stopping.
+  // The level is named first; missing protections are a warning on the
+  // error stream, so they cannot be overlooked in a log.
+  const level = levelProfile(options.profile);
+  (level.planned.length === 0 ? io.out : io.err)(m.profileInfo(level.level, level.planned));
   const late = overdue(loadReferences());
   if (late.length > 0) io.err(m.referencesOverdue(late.map((r) => `${options.locale === 'de' ? (r.nameDe ?? r.name) : r.name} (${r.checkedAt})`)));
   // With --timestamp-all every authority in the list stamps; the user's own
@@ -524,6 +529,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     timestamp: options.timestamp,
     timestampAuthorities: options.timestamp ? authorities.map((a) => a.name).join(', ') : 'off',
     timestampAll: options.timestamp && options.timestampAll,
+    protectionLevel: options.profile,
     waczSigned: waczSign !== undefined,
     trustedList: options.tsa !== undefined && options.timestamp && options.trustedList,
     tlp: options.tlp,
