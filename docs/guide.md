@@ -179,6 +179,7 @@ If something went wrong, every affected address is listed under **Failed:** with
 | Option | Meaning | Example |
 |---|---|---|
 | `--out <folder>` or `-o` | output folder (created if needed) | `--out ~/Evidence/Cyber` |
+| `--profile <level>` | protection level `standard`, `elevated` or `high-risk`, see 3.9; also via the variable `PRINT_TO_PDF_PROFILE` | `--profile elevated` |
 | `--timeout <seconds>` | time limit per page, 5–600 (default 60) | `--timeout 120` |
 | `--lang de` / `--lang en` | language of the output and in the PDF | `--lang en` |
 | `--no-adblock` | do **not** filter out adverts – save the page as delivered | `--no-adblock` |
@@ -314,6 +315,23 @@ print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action 
 ```
 
 Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. Every event gets a **time-stamp of its own** (`<capture>_custody/<number>.tsr`, same authority as for the capture, off with `--no-timestamp`); so no line can be rewritten later with an earlier time. When adding an event the tool shows a **receipt** (checksum and time) – give it to the other side. **Limit:** if someone deletes the last events together with their stamps, only a presented receipt shows it. Captures before version 0.11 have no chain.
+
+### 3.9 Protection levels
+
+People who secure evidence face very different risks. A law firm in the EU needs different protection than a team working under a repressive state. The protection level switches matching settings together, so nothing is forgotten:
+
+| Level | Typical for | What it switches today |
+|---|---|---|
+| `standard` | law firm, authority, research in the EU | as before |
+| `elevated` | newsroom, sensitive topics | time-stamps from all authorities (`--timestamp-all`) |
+| `high-risk` | work in or for countries with persecution | time-stamps from all authorities |
+
+**Important:** the levels `elevated` and `high-risk` call for more protection that the tool does **not** offer yet: an encrypted case file, capturing straight into it, neutral names, refusing cloud folders, no traces outside the case file, and keys on a hardware token. The tool says so clearly at every start. Until then:
+- Put the output folder into an **encrypted area** (for example an encrypted container or an encrypted drive) and **not** into a folder that iCloud, OneDrive or Dropbox synchronises.
+- No level switches on the **sealed private record** (`--private-record`), as it would lie unencrypted next to the capture. Only use it inside an encrypted area.
+- Single switches win over the level, for example `--profile elevated --no-timestamp-all`.
+
+The level is written into the capture log (`settings.protectionLevel`).
 
 ## 4. What is saved
 

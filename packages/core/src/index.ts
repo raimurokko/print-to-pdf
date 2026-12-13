@@ -76,3 +76,4 @@ export {
   type CustodyAction, type CustodyCheck, type CustodyEvent, type CustodyInput,
 } from './custody.ts';
 export { CAPTURE_REPORT_NAME, captureReport } from './report.ts';
+export { levelProfile, parseProtectionLevel, PROTECTION_LEVELS, type LevelDefaults, type LevelProfile, type PlannedProtection, type ProtectionLevel } from './profile.ts';

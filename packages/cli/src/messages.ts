@@ -4,7 +4,7 @@
  * Security/quality: Values from outside (addresses, error texts) are passed in
  *   as arguments and printed as plain text; nothing is interpreted.
  */
-import type { CaptureNote, Locale, NetworkEvidence, TdmEvidence } from '@print-to-pdf/core';
+import type { CaptureNote, Locale, NetworkEvidence, PlannedProtection, ProtectionLevel, TdmEvidence } from '@print-to-pdf/core';
 
 /** Texts of the command-line tool. */
 export interface CliMessages {
@@ -72,6 +72,8 @@ export interface CliMessages {
   readonly badTag: string;
   readonly badCollector: string;
   readonly badWaczKey: string;
+  readonly badProfile: string;
+  readonly profileInfo: (level: ProtectionLevel, planned: readonly PlannedProtection[]) => string;
   readonly waczKeyWritten: (file: string, publicKey: string, sha256: string) => string;
   readonly waczKeyProblem: (reason: string) => string;
   readonly waczSigned: (sha256: string) => string;
@@ -148,6 +150,8 @@ const de: CliMessages = {
     'Optionen:',
     '  --timeout <Sekunden>  Zeitlimit je Seite (Standard: 60)',
     '  --lang <de|en>        Sprache für Ausgabe und PDF (Standard: aus LANG)',
+    '  --profile <Stufe>     Schutzstufe: standard, elevated (erhöht), high-risk (hochrisiko);',
+    '                        auch über PRINT_TO_PDF_PROFILE (Standard: standard)',
     '  --out, -o <Ordner>    Zielordner (Standard: ~/Downloads;',
     '                        auch über die Variable PRINT_TO_PDF_OUT)',
     '  --no-adblock          Werbung nicht herausfiltern (Seite wie geliefert)',
@@ -167,7 +171,8 @@ const de: CliMessages = {
     '  --no-timestamp        keinen Zeitstempel (RFC 3161) für manifest.json holen',
     '  --tsa <Adresse>       eigene Zeitstempelstelle (Standard: DigiCert, dann Sectigo)',
     '  --timestamp-all       Zeitstempel von allen Stellen holen, nicht nur von der ersten',
-    '                        (mit --tsa: eigene Stelle plus DigiCert und Sectigo)',
+    '                        (mit --tsa: eigene Stelle plus DigiCert und Sectigo;',
+    '                        abschalten mit --no-timestamp-all)',
     '  --tsa-qualified       die eigene Stelle ist qualifiziert (eIDAS)',
     '  --tsa-auth <Art>      Anmeldung bei der eigenen Stelle: basic, bearer oder p12',
     '                        (nur mit https://)',
@@ -316,6 +321,25 @@ const de: CliMessages = {
   badTag: 'Ein Schlagwort hat 1 bis 64 Zeichen: Buchstaben, Ziffern, Leerzeichen und . _ -',
   badCollector:
     'Angaben zur erfassenden Person: --collector und --persona höchstens 100 Zeichen ohne Steuerzeichen. --collector-name und --collector-ip (gültige IP) nur zusammen mit --private-record.',
+  badProfile: 'Schutzstufe unbekannt. Möglich sind: standard, elevated (erhöht) oder high-risk (hochrisiko).',
+  profileInfo: (level, planned) => {
+    const name = { standard: 'Standard', elevated: 'Erhöht', 'high-risk': 'Hochrisiko' }[level];
+    const what: Record<PlannedProtection, string> = {
+      'encrypted-case': 'verschlüsselte Akte',
+      'capture-into-case': 'Erfassung direkt in die verschlüsselte Akte',
+      'neutral-names': 'neutrale Ordner- und Dateinamen',
+      'refuse-synced-folders': 'Ablehnung von Cloud-Ordnern',
+      'no-outside-traces': 'keine Spuren außerhalb der Akte',
+      'hardware-token': 'Schlüssel auf Hardware-Token',
+      'encrypted-private-record': 'verschlüsselte private Aufzeichnung',
+    };
+    if (planned.length === 0) return `Schutzstufe: ${name}`;
+    return [
+      `Schutzstufe: ${name}`,
+      `ACHTUNG: Diese Stufe sieht Schutz vor, den das Werkzeug noch NICHT bietet: ${planned.map((p) => what[p]).join(', ')}.`,
+      'Die Belege werden unverschlüsselt und mit lesbaren Namen gespeichert. Bitte schützen Sie den Zielordner selbst (z. B. verschlüsselter Container) und lesen Sie die Hinweise zur Sicherheit in der Anleitung.',
+    ].join('\n');
+  },
   badWaczKey: '--wacz-key braucht einen Verweis wie keychain:Name oder env:VARIABLE (nicht den Schlüssel selbst). Für wacz-key: eine Datei angeben, die es noch nicht gibt.',
   waczKeyWritten: (file, pub, sha) =>
     [
@@ -375,6 +399,8 @@ const en: CliMessages = {
     'Options:',
     '  --timeout <seconds>   Time limit per page (default: 60)',
     '  --lang <de|en>        Language for output and PDF (default: from LANG)',
+    '  --profile <level>     protection level: standard, elevated, high-risk;',
+    '                        also via PRINT_TO_PDF_PROFILE (default: standard)',
     '  --out, -o <folder>    Output folder (default: ~/Downloads;',
     '                        also set by the variable PRINT_TO_PDF_OUT)',
     '  --no-adblock          Do not filter out adverts (page as delivered)',
@@ -394,7 +420,8 @@ const en: CliMessages = {
     '  --no-timestamp        do not get a time-stamp (RFC 3161) for manifest.json',
     '  --tsa <address>       your own time-stamp authority (default: DigiCert, then Sectigo)',
     '  --timestamp-all       get time-stamps from all authorities, not only the first',
-    '                        (with --tsa: your own plus DigiCert and Sectigo)',
+    '                        (with --tsa: your own plus DigiCert and Sectigo;',
+    '                        switch off with --no-timestamp-all)',
     '  --tsa-qualified       your own authority is qualified (eIDAS)',
     '  --tsa-auth <kind>     log in to your own authority: basic, bearer or p12',
     '                        (https:// only)',
@@ -542,6 +569,25 @@ const en: CliMessages = {
   badTag: 'A tag has 1 to 64 characters: letters, digits, spaces and . _ -',
   badCollector:
     'Collector details: --collector and --persona at most 100 characters without control characters. --collector-name and --collector-ip (a valid IP) only together with --private-record.',
+  badProfile: 'Unknown protection level. Use standard, elevated or high-risk.',
+  profileInfo: (level, planned) => {
+    const name = { standard: 'standard', elevated: 'elevated', 'high-risk': 'high-risk' }[level];
+    const what: Record<PlannedProtection, string> = {
+      'encrypted-case': 'encrypted case file',
+      'capture-into-case': 'capture straight into the encrypted case file',
+      'neutral-names': 'neutral folder and file names',
+      'refuse-synced-folders': 'refusing cloud folders',
+      'no-outside-traces': 'no traces outside the case file',
+      'hardware-token': 'key on a hardware token',
+      'encrypted-private-record': 'encrypted private record',
+    };
+    if (planned.length === 0) return `Protection level: ${name}`;
+    return [
+      `Protection level: ${name}`,
+      `WARNING: this level calls for protection the tool does NOT offer yet: ${planned.map((p) => what[p]).join(', ')}.`,
+      'Captures are saved without encryption and with readable names. Please protect the output folder yourself (for example an encrypted container) and read the security notes in the guide.',
+    ].join('\n');
+  },
   badWaczKey: '--wacz-key needs a reference such as keychain:name or env:VARIABLE (not the key itself). For wacz-key: give a file that does not exist yet.',
   waczKeyWritten: (file, pub, sha) =>
     [

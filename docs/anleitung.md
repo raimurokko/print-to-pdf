@@ -181,6 +181,7 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | Option | Bedeutung | Beispiel |
 |---|---|---|
 | `--out <Ordner>` oder `-o` | Zielordner (wird angelegt, falls nötig) | `--out ~/Belege/Cyber` |
+| `--profile <Stufe>` | Schutzstufe `standard`, `elevated` (erhöht) oder `high-risk` (hochrisiko), siehe 3.9; auch über die Variable `PRINT_TO_PDF_PROFILE` | `--profile elevated` |
 | `--timeout <Sekunden>` | Zeitlimit je Seite, 5–600 (Standard 60) | `--timeout 120` |
 | `--lang de` / `--lang en` | Sprache der Ausgabe und im PDF | `--lang en` |
 | `--no-adblock` | Werbung **nicht** herausfiltern – die Seite so speichern, wie sie geliefert wird | `--no-adblock` |
@@ -316,6 +317,23 @@ print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action 
 ```
 
 Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. Jedes Ereignis bekommt einen **eigenen Zeitstempel** (`<Beleg>_custody/<Nummer>.tsr`, gleiche Stelle wie beim Beleg, aus mit `--no-timestamp`); so lässt sich keine Zeile später mit früherer Zeit umschreiben. Beim Anhängen zeigt das Werkzeug eine **Quittung** (Prüfsumme und Zeit) – geben Sie sie der Gegenseite. **Grenze:** Löscht jemand die letzten Ereignisse samt Stempeln, zeigt das erst eine vorgelegte Quittung. Belege vor Version 0.11 haben keine Kette.
+
+### 3.9 Schutzstufen
+
+Menschen, die Belege sichern, sind sehr verschieden gefährdet. Eine Kanzlei in der EU braucht anderen Schutz als ein Team, das unter einem repressiven Staat arbeitet. Die Schutzstufe schaltet passende Einstellungen gemeinsam, damit nichts vergessen wird:
+
+| Stufe | Für wen typisch | Was sie heute schaltet |
+|---|---|---|
+| `standard` | Kanzlei, Behörde, Recherche in der EU | wie bisher |
+| `elevated` (erhöht) | Redaktion, heikle Themen | Zeitstempel von allen Stellen (`--timestamp-all`) |
+| `high-risk` (hochrisiko) | Arbeit in oder für Länder mit Verfolgung | Zeitstempel von allen Stellen |
+
+**Wichtig:** Die Stufen `elevated` und `high-risk` sehen weiteren Schutz vor, den das Werkzeug **noch nicht** bietet: eine verschlüsselte Akte, Erfassung direkt in diese Akte, neutrale Namen, Ablehnung von Cloud-Ordnern, keine Spuren außerhalb der Akte und Schlüssel auf einem Hardware-Token. Das Werkzeug sagt das bei jedem Start deutlich. Bis dahin gilt:
+- Legen Sie den Zielordner in einen **verschlüsselten Bereich** (z. B. einen verschlüsselten Container oder ein verschlüsseltes Laufwerk) und **nicht** in einen Ordner, den iCloud, OneDrive oder Dropbox abgleicht.
+- Die **versiegelte Aufzeichnung** (`--private-record`) schaltet keine Stufe ein, denn sie läge sonst unverschlüsselt neben dem Beleg. Nutzen Sie sie nur in einem verschlüsselten Bereich.
+- Einzelne Schalter gehen der Stufe vor, z. B. `--profile elevated --no-timestamp-all`.
+
+Die Stufe steht im Erfassungsprotokoll (`settings.protectionLevel`).
 
 ## 4. Was gespeichert wird
 

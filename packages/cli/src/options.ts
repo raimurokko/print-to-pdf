@@ -9,7 +9,7 @@ import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { CUSTODY_ACTIONS, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic } from '@print-to-pdf/core';
+import { CUSTODY_ACTIONS, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic, levelProfile, parseProtectionLevel, type ProtectionLevel } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
 import { parseSecretRef, type AuthKind, type AuthSpec, type SecretRef } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
@@ -57,6 +57,8 @@ export interface CliOptions {
   readonly tdmCheck: boolean;
   /** Stamp with every authority in the list, not only the first that answers. */
   readonly timestampAll: boolean;
+  /** Protection level; sets defaults and names protections still missing. */
+  readonly profile: ProtectionLevel;
   /** Where the key for signing WACZ files is kept (never the key itself). */
   readonly waczKey?: SecretRef;
   /** Save article text (Markdown), page facts and identifiers (default true). */
@@ -87,7 +89,7 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile';
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -138,6 +140,9 @@ export class OptionError extends Error {
 
 /** Environment variable that sets the output folder. */
 export const OUT_DIR_ENV = 'PRINT_TO_PDF_OUT';
+
+/** Environment variable for the default protection level. */
+export const PROFILE_ENV = 'PRINT_TO_PDF_PROFILE';
 
 /**
  * What: Turns a folder given by the user into an absolute path; "~" at the
@@ -251,7 +256,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-trusted-list': { type: 'boolean', default: false },
       'no-network-evidence': { type: 'boolean', default: false },
       'no-tdm-check': { type: 'boolean', default: false },
-      'timestamp-all': { type: 'boolean', default: false },
+      'timestamp-all': { type: 'boolean' },
+      'no-timestamp-all': { type: 'boolean' },
+      profile: { type: 'string' },
       'wacz-key': { type: 'string' },
       topic: { type: 'string', multiple: true },
       collector: { type: 'string' },
@@ -331,6 +338,11 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(note === undefined ? {} : { note }) };
   }
   const input = command === 'save' ? positionals[0] : positionals[1];
+  // Protection level: from the option, else the environment, else standard.
+  // An unknown name stops the run rather than falling back to a weaker level.
+  const profileValue = values.profile ?? env[PROFILE_ENV];
+  const profile = profileValue === undefined || profileValue.trim() === '' ? 'standard' : parseProtectionLevel(profileValue);
+  if (profile === undefined) throw new OptionError('profile');
   const outValue = values.out ?? env[OUT_DIR_ENV];
   const outDir = outValue === undefined || outValue.trim() === '' ? join(homedir(), 'Downloads') : resolveOutDir(outValue.trim(), cwd);
   return {
@@ -343,7 +355,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     trustedList: values['no-trusted-list'] !== true,
     networkEvidence: values['no-network-evidence'] !== true,
     tdmCheck: values['no-tdm-check'] !== true,
-    timestampAll: values['timestamp-all'] === true,
+    // An explicit switch wins over the level's default.
+    timestampAll: values['no-timestamp-all'] === true ? false : (values['timestamp-all'] ?? levelProfile(profile).defaults.timestampAll),
+    profile,
     ...(waczKey === undefined ? {} : { waczKey }),
     article: values['no-article'] !== true,
     mhtml: values['no-mhtml'] !== true,
