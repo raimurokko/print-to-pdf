@@ -1,0 +1,15 @@
+# What: Keeps every text file with Unix line ends (LF) on every system.
+# Why: Generated files (SBOM, licence list) are compared byte for byte, and
+#   the extension ZIP must be the same on every system; Windows checkouts
+#   would otherwise turn LF into CRLF.
+# Security/quality: Binary files (PDF, images, time-stamps, ZIP) are left
+#   untouched.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.tsr binary
+*.zip binary
+*.gz binary
+*.wacz binary
+# Test fixtures are signed or hashed byte for byte: never convert them.
+packages/*/test/fixtures/** binary
