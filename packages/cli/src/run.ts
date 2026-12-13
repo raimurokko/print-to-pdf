@@ -10,7 +10,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
-import { arch, release, type } from 'node:os';
+import { arch, homedir, release, type } from 'node:os';
 import { levelProfile, articleFileFor, buildCaptureLog, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
@@ -26,6 +26,7 @@ import { checkWaczSignature, loadWaczKey, publicKeyOf, waczSigner, WACZ_SIGNING_
 import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts';
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
+import { findSyncService, spotlightSkips } from './syncedfolder.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
@@ -376,6 +377,23 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
 
   const folder = options.outDir;
+  // The level is named first; missing protections are a warning on the
+  // error stream, so they cannot be overlooked in a log.
+  const level = levelProfile(options.profile);
+  (level.planned.length === 0 ? io.out : io.err)(m.profileInfo(level.level, level.planned));
+  // Cloud and sync services copy every capture to outside servers: a note
+  // at the standard level, a refusal above it unless the user overrides it.
+  const synced = await findSyncService(folder, homedir(), env);
+  if (synced !== undefined) {
+    const refuse = level.defaults.refuseSyncedFolders && !options.allowSyncedFolder;
+    const text = m.syncedFolder(synced.service, synced.where, refuse);
+    io.err(text);
+    if (refuse) {
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    }
+  }
+  if (level.defaults.spotlightAdvice && process.platform === 'darwin' && !spotlightSkips(folder)) io.err(m.spotlightAdvice);
   try {
     await mkdir(folder, { recursive: true });
   } catch (error) {
@@ -421,10 +439,6 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   const now = (): Date => new Date(Date.now() - clockOffsetMs);
   // Built-in keys, addresses and lists may be out of date in an old copy of
   // the tool; say so before saving, without stopping.
-  // The level is named first; missing protections are a warning on the
-  // error stream, so they cannot be overlooked in a log.
-  const level = levelProfile(options.profile);
-  (level.planned.length === 0 ? io.out : io.err)(m.profileInfo(level.level, level.planned));
   const late = overdue(loadReferences());
   if (late.length > 0) io.err(m.referencesOverdue(late.map((r) => `${options.locale === 'de' ? (r.nameDe ?? r.name) : r.name} (${r.checkedAt})`)));
   // With --timestamp-all every authority in the list stamps; the user's own

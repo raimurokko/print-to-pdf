@@ -59,6 +59,8 @@ export interface CliOptions {
   readonly timestampAll: boolean;
   /** Protection level; sets defaults and names protections still missing. */
   readonly profile: ProtectionLevel;
+  /** Save into a folder kept in step by a cloud service even where the level refuses it. */
+  readonly allowSyncedFolder: boolean;
   /** Where the key for signing WACZ files is kept (never the key itself). */
   readonly waczKey?: SecretRef;
   /** Save article text (Markdown), page facts and identifiers (default true). */
@@ -259,6 +261,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'timestamp-all': { type: 'boolean' },
       'no-timestamp-all': { type: 'boolean' },
       profile: { type: 'string' },
+      'allow-synced-folder': { type: 'boolean', default: false },
       'wacz-key': { type: 'string' },
       topic: { type: 'string', multiple: true },
       collector: { type: 'string' },
@@ -358,6 +361,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     // An explicit switch wins over the level's default.
     timestampAll: values['no-timestamp-all'] === true ? false : (values['timestamp-all'] ?? levelProfile(profile).defaults.timestampAll),
     profile,
+    allowSyncedFolder: values['allow-synced-folder'] === true,
     ...(waczKey === undefined ? {} : { waczKey }),
     article: values['no-article'] !== true,
     mhtml: values['no-mhtml'] !== true,

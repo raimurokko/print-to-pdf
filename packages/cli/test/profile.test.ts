@@ -39,6 +39,13 @@ describe('protection levels', () => {
     assert.equal(readOptions(['--timestamp-all', 'x'], {}).timestampAll, true);
   });
 
+  it('refuses synced folders only above "standard", and lets the user override it', () => {
+    assert.equal(levelProfile('standard').defaults.refuseSyncedFolders, false);
+    assert.equal(levelProfile('elevated').defaults.refuseSyncedFolders, true);
+    assert.equal(readOptions(['x'], {}).allowSyncedFolder, false);
+    assert.equal(readOptions(['--allow-synced-folder', 'x'], {}).allowSyncedFolder, true);
+  });
+
   it('never switches on the private record in plain text', () => {
     for (const level of PROTECTION_LEVELS) assert.equal(readOptions(['--profile', level, 'x'], {}).privateRecord, false);
   });

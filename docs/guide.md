@@ -323,15 +323,26 @@ People who secure evidence face very different risks. A law firm in the EU needs
 | Level | Typical for | What it switches today |
 |---|---|---|
 | `standard` | law firm, authority, research in the EU | as before |
-| `elevated` | newsroom, sensitive topics | time-stamps from all authorities (`--timestamp-all`) |
-| `high-risk` | work in or for countries with persecution | time-stamps from all authorities |
+| `elevated` | newsroom, sensitive topics | time-stamps from all authorities (`--timestamp-all`); **refuses cloud folders**; Spotlight note |
+| `high-risk` | work in or for countries with persecution | as `elevated` |
 
-**Important:** the levels `elevated` and `high-risk` call for more protection that the tool does **not** offer yet: an encrypted case file, capturing straight into it, neutral names, refusing cloud folders, no traces outside the case file, and keys on a hardware token. The tool says so clearly at every start. Until then:
+**Important:** the levels `elevated` and `high-risk` call for more protection that the tool does **not** offer yet: an encrypted case file, capturing straight into it, neutral names, no traces outside the case file, and keys on a hardware token. The tool says so clearly at every start. Until then:
 - Put the output folder into an **encrypted area** (for example an encrypted container or an encrypted drive) and **not** into a folder that iCloud, OneDrive or Dropbox synchronises.
 - No level switches on the **sealed private record** (`--private-record`), as it would lie unencrypted next to the capture. Only use it inside an encrypted area.
 - Single switches win over the level, for example `--profile elevated --no-timestamp-all`.
 
 The level is written into the capture log (`settings.protectionLevel`).
+
+**Cloud folders:** if the output folder lies in a folder kept in step by iCloud Drive (also "Desktop & Documents"), OneDrive, Dropbox, Google Drive, Box, Nextcloud/ownCloud or Syncthing, every capture is also copied to outside servers or devices. At the level `standard` you get a note; from `elevated` up the tool does **not** save there and creates no folder. If you knowingly want it anyway: `--allow-synced-folder`. Detection looks for known places and marker files of these services; a service that leaves no trace is not detected.
+
+**Spotlight (macOS):** Spotlight adds the text of captures to its search index. Folders whose name ends in `.noindex` (for example `~/Evidence.noindex`) are left out. From `elevated` up the tool points this out.
+
+**Traces outside the capture folder** – what the tool leaves today, so you can protect it yourself:
+- folder and file names with date, time and page title;
+- `index.jsonl` in the output folder and `<capture>_custody.jsonl`, `<capture>_custody/` and `<capture>_private.json` next to the capture folders;
+- a cache for ad-filter and trusted lists (`~/Library/Caches/print-to-pdf` or `~/.cache/print-to-pdf`); it only shows *that* the tool was used;
+- your link lists and your command-line history (addresses you typed);
+- system services: thumbnails, "recent items", backups (for example Time Machine).
 
 ## 4. What is saved
 
