@@ -81,6 +81,8 @@ npm run typecheck
 
 **Medienliste:** [`docs/media.md`](docs/media.md) zeigt rund 120 Quellen aus allen Kontinenten – Behörden, Fachmedien und Nachrichtenseiten – mit Prüfdatum und Ergebnis. Die Daten stehen in [`sites/media.json`](sites/media.json). Neu prüfen mit `npm run sites:check` (nur eine Quelle: `-- --only heise-security`, ein Land: `-- --country FR`). Es werden nur Messwerte gespeichert, keine Artikeltexte.
 
+**Referenzdaten:** [`references.json`](references.json) nennt alle eingebauten Daten von außen (Schlüssel der EU-Vertrauensliste, veraPDF-Image, Zeitstempelstellen, Zeitserver, Filterlisten, Medienliste), jeweils mit Stand, letzter Änderung und letzter Prüfung. `npm run refs:check` prüft alles live und trägt das Prüfdatum ein; geänderte Werte werden nur gemeldet. Vor jedem Release ist der letzte Prüflauf höchstens 7 Tage alt.
+
 **Bausteine von Dritten:** Alle mitgelieferten Bausteine mit Version und Lizenz stehen in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), maschinenlesbar als SBOM in [`sbom/`](sbom/) (CycloneDX 1.6 und SPDX 2.3). Neu erzeugen mit `npm run sbom`, prüfen mit `npm run sbom:check`. Die Erweiterung enthält Readability und turndown; ihre Lizenztexte liegen beim Bauen in `dist/THIRD-PARTY-NOTICES.txt`.
 
 ---
@@ -165,6 +167,8 @@ npm run typecheck
 ```
 
 **Media list:** [`docs/media.md`](docs/media.md) shows about 120 sources from all continents – authorities, trade press and news sites – with check date and result. The data is in [`sites/media.json`](sites/media.json). Check again with `npm run sites:check` (one source: `-- --only heise-security`, one country: `-- --country FR`). Only measurements are kept, no article texts.
+
+**Reference data:** [`references.json`](references.json) names all built-in outside data (EU trusted-list keys, veraPDF image, time-stamp authorities, time servers, filter lists, media list), each with the state of its content, last change and last check. `npm run refs:check` checks everything live and records the check date; changed values are only reported. Before every release, the last check is at most 7 days old.
 
 **Third-party components:** All shipped components with version and licence are listed in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), machine-readable as SBOM in [`sbom/`](sbom/) (CycloneDX 1.6 and SPDX 2.3). Regenerate with `npm run sbom`, check with `npm run sbom:check`. The extension includes Readability and turndown; the build puts their licence texts into `dist/THIRD-PARTY-NOTICES.txt`.
 

@@ -226,7 +226,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.8.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.8.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -345,7 +345,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.8.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.8.1", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -451,6 +451,11 @@ Only a **qualified** electronic time-stamp has, in the EU, the legal presumption
   ```bash
   secret-tool store --label="My TSA" service "My TSA"
   ```
+- Windows (Credential Manager; the password is asked for):
+  ```bash
+  cmdkey /generic:"My TSA" /user:my-user-name /pass
+  ```
+  Then `--tsa-secret "wincred:My TSA"`. This way is new and not yet tried on many Windows computers; if in doubt, use an environment variable.
 - Otherwise an environment variable, for example set from a password manager: `env:TSA_PASSWORD`.
 
 **3. Save with log-in:**
@@ -474,11 +479,21 @@ The log-in data is read once per run and only sent to your authority, never to D
 | `qualified` | Meaning |
 |---|---|
 | `verified-by-trusted-list` | The EU trusted list confirms: qualified time-stamp service, status "granted" at the time of the stamp. **This is the proof that counts.** |
-| `stated-by-authority` | Only the authority itself says in the stamp that it is qualified; the list did not confirm it (see `trustedList.problem`) |
+| `stated-by-authority` | Only the authority itself says in the stamp that it is qualified; the list did not confirm it (see `trustedList.problem`), or the list was **out of date** when checked (`trustedList.outcome` = `list-expired`) |
 | `stated-by-user` | Only you said so with `--tsa-qualified` |
 | `no` | not qualified |
 
 It also holds: country, number and date of the list, provider, service, status, and the certificate from the list (`timestamp.anchorCertificate`). `print-to-pdf validate` checks all of this **again** later, even years later, always for the time of the stamp.
+
+**On which state it was checked** is also recorded, for each list:
+- `issued`: when the list was issued;
+- `nextUpdate`: latest next update;
+- `fetchedAt`: when this copy was downloaded;
+- `checkedAt`: when its signature was checked;
+- `expired`: whether `nextUpdate` had already passed at the check;
+- `stale`: whether an older copy was used because of a network error.
+
+It also gives the publication date of the built-in keys in the Official Journal (`anchorPublished`) and when they were last compared with it (`anchorCheckedAt`). If the European Commission changes its keys, the tool follows the transition lists it publishes ("pivot LOTLs"); each is signed with the previous keys. `print-to-pdf --version` shows the state of all built-in reference data.
 
 **Check it yourself** (also third parties): many qualified authorities use root certificates your system does not know. Then use the certificate from the list:
 

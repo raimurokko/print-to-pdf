@@ -9,7 +9,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { decodeOid, derChildren, derEncode, encodeOid, encodeUnsigned, integerHex, readDer, readDerExact, TAG } from '../src/der.ts';
+import { decodeOid, derChildren, derEncode, encodeOid, encodeUnsigned, integerHex, readDer, readDerExact, subjectKeyIdentifier, subjectPublicKeyBits, TAG } from '../src/der.ts';
+import { X509Certificate } from 'node:crypto';
 import { buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, readTstInfo, TimeStampError, verifyTokenSignature } from '../src/tsa.ts';
 
 const FIXTURE = new Uint8Array(readFileSync(new URL('./fixtures/digicert-hello.tsr', import.meta.url)));
@@ -140,5 +141,18 @@ describe('qualified time-stamp statement', () => {
     assert.equal(readTstInfo(tstInfo(extension('2.5.29.15', Uint8Array.of(0x03, 0x01, 0x00)))).qualifiedStatement, false);
     assert.equal(readTstInfo(tstInfo(extension('1.3.6.1.5.5.7.1.3', Uint8Array.of(0x30, 0x05, 0x01)))).qualifiedStatement, false);
     assert.equal(readTstInfo(tstInfo()).qualifiedStatement, false);
+  });
+});
+
+describe('certificate key identifiers', () => {
+  it('reads the stated identifier and the key bits it is computed from', () => {
+    for (const der of readTimeStampResponse(FIXTURE).certificates) {
+      const stated = subjectKeyIdentifier(der);
+      const bits = subjectPublicKeyBits(new Uint8Array(new X509Certificate(der).publicKey.export({ type: 'spki', format: 'der' })));
+      assert.ok(stated !== undefined && /^[0-9a-f]+$/u.test(stated));
+      assert.equal(createHash('sha1').update(bits as Uint8Array).digest('hex'), stated);
+    }
+    assert.equal(subjectKeyIdentifier(Uint8Array.of(0x30, 0x00)), undefined);
+    assert.equal(subjectPublicKeyBits(Uint8Array.of(1, 2)), undefined);
   });
 });

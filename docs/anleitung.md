@@ -228,7 +228,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.8.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.8.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -347,7 +347,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.8.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.8.1", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -453,6 +453,11 @@ Nur ein **qualifizierter** elektronischer Zeitstempel hat in der EU die gesetzli
   ```bash
   secret-tool store --label="Meine TSA" service "Meine TSA"
   ```
+- Windows (Anmeldeinformationsverwaltung; das Passwort wird abgefragt):
+  ```bash
+  cmdkey /generic:"Meine TSA" /user:mein-benutzername /pass
+  ```
+  Dann `--tsa-secret "wincred:Meine TSA"`. Dieser Weg ist neu und noch nicht auf vielen Windows-Rechnern erprobt; im Zweifel eine Umgebungsvariable nutzen.
 - Sonst eine Umgebungsvariable, z. B. aus einem Passwort-Manager gesetzt: `env:TSA_PASSWORT`.
 
 **3. Speichern mit Anmeldung:**
@@ -476,11 +481,21 @@ Die Zugangsdaten werden einmal je Lauf gelesen und nur an Ihre Stelle geschickt,
 | `qualified` | Bedeutung |
 |---|---|
 | `verified-by-trusted-list` | Die EU-Vertrauensliste bestätigt: qualifizierter Zeitstempeldienst, Status „granted“ zum Zeitpunkt des Stempels. **Das ist der Nachweis, der zählt.** |
-| `stated-by-authority` | Nur die Stelle selbst sagt im Stempel, er sei qualifiziert; die Liste hat es nicht bestätigt (siehe `trustedList.problem`) |
+| `stated-by-authority` | Nur die Stelle selbst sagt im Stempel, er sei qualifiziert; die Liste hat es nicht bestätigt (siehe `trustedList.problem`), oder die Liste war beim Prüfen **abgelaufen** (`trustedList.outcome` = `list-expired`) |
 | `stated-by-user` | Nur Sie haben es mit `--tsa-qualified` angegeben |
 | `no` | nicht qualifiziert |
 
 Dazu kommen: Land, Nummer und Datum der Liste, Anbieter, Dienst, Status und das Zertifikat aus der Liste (`timestamp.anchorCertificate`). `print-to-pdf validate` prüft das alles später **neu**, auch Jahre danach, immer für den Zeitpunkt des Stempels.
+
+**Auf welchem Stand geprüft wurde**, steht ebenfalls darin, je Liste:
+- `issued`: Ausgabe der Liste;
+- `nextUpdate`: spätestes nächstes Update;
+- `fetchedAt`: wann diese Kopie geholt wurde;
+- `checkedAt`: wann ihre Signatur geprüft wurde;
+- `expired`: ob `nextUpdate` beim Prüfen schon vorbei war;
+- `stale`: ob wegen eines Netzfehlers eine ältere Kopie genutzt wurde.
+
+Dazu kommen das Datum der Amtsblatt-Veröffentlichung der eingebauten Schlüssel (`anchorPublished`) und wann sie zuletzt damit abgeglichen wurden (`anchorCheckedAt`). Wechselt die EU-Kommission ihre Schlüssel, folgt das Werkzeug den von ihr veröffentlichten Übergangslisten („Pivot-LOTL“); jede ist mit den vorigen Schlüsseln signiert. `print-to-pdf --version` zeigt den Stand aller eingebauten Referenzdaten.
 
 **Selbst prüfen** (auch Dritte): Viele qualifizierte Stellen nutzen Wurzelzertifikate, die Ihr System nicht kennt. Nehmen Sie dann das Zertifikat aus der Liste:
 

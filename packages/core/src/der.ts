@@ -252,3 +252,49 @@ export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false;
   return true;
 }
+
+/** Extension "subjectKeyIdentifier" of X.509 certificates. */
+const OID_SUBJECT_KEY_ID = '2.5.29.14';
+
+/**
+ * What: Reads the subject key identifier of a DER certificate (hex).
+ * Why: Trusted lists often name a service only by this identifier and the
+ *   subject; matching needs it, and Node's X509Certificate does not show it.
+ * Security/quality: Strict DER walk (Certificate → tbsCertificate → [3]
+ *   extensions); anything unexpected gives undefined, never a guess.
+ */
+export function subjectKeyIdentifier(certificate: Uint8Array): string | undefined {
+  try {
+    const tbs = derChildren(expectTag(readDerExact(certificate), TAG.sequence, 'Certificate'))[0];
+    const fields = derChildren(expectTag(tbs, TAG.sequence, 'tbsCertificate'));
+    const wrapper = fields.find((f) => f.tag === 0xa3);
+    if (wrapper === undefined) return undefined;
+    const extensions = derChildren(expectTag(derChildren(wrapper)[0], TAG.sequence, 'Extensions'));
+    for (const extension of extensions) {
+      const parts = derChildren(expectTag(extension, TAG.sequence, 'Extension'));
+      if (decodeOid(parts[0] as DerNode) !== OID_SUBJECT_KEY_ID) continue;
+      const outer = expectTag(parts[parts.length - 1], TAG.octetString, 'extnValue');
+      return toHex(expectTag(readDerExact(outer.value), TAG.octetString, 'KeyIdentifier').value);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * What: Returns the bits of the public key inside a SubjectPublicKeyInfo.
+ * Why: RFC 5280 method 1 derives a key identifier as SHA-1 of these bits;
+ *   computing it ourselves avoids trusting an identifier a certificate
+ *   merely states.
+ * Security/quality: Strict walk; the leading "unused bits" byte must be 0.
+ */
+export function subjectPublicKeyBits(spki: Uint8Array): Uint8Array | undefined {
+  try {
+    const parts = derChildren(expectTag(readDerExact(spki), TAG.sequence, 'SubjectPublicKeyInfo'));
+    const bits = expectTag(parts[1], TAG.bitString, 'subjectPublicKey').value;
+    return bits[0] === 0 ? bits.subarray(1) : undefined;
+  } catch {
+    return undefined;
+  }
+}

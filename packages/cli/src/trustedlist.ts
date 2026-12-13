@@ -20,7 +20,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { attributeOf, childElements, onlyChild, parseXml, textOf, XML_NAMESPACE, type XmlDocument, type XmlElement } from '@print-to-pdf/core';
+import { attributeOf, childElements, onlyChild, parseXml, subjectPublicKeyBits, textOf, XML_NAMESPACE, type XmlDocument, type XmlElement } from '@print-to-pdf/core';
 import { cacheFolder } from './adblock.ts';
 import { DS, verifySignedXml, type TrustedKey } from './xmldsig.ts';
 
@@ -43,6 +43,15 @@ export const LOTL_SIGNER_SHA256: readonly string[] = Object.freeze([
 ]);
 /** Where the fingerprints were published. */
 export const LOTL_ANCHOR = 'OJ C/2026/1944';
+/**
+ * Sequence number of the pivot LOTL that announced exactly these keys
+ * (eu-lotl-pivot-378.xml). Only later pivots are followed.
+ */
+export const LOTL_ANCHOR_SEQUENCE = 378;
+/** Address pattern of pivot LOTLs; nothing else is fetched for them. */
+const PIVOT_URL = /^https:\/\/ec\.europa\.eu\/tools\/lotl\/eu-lotl-pivot-(\d{1,6})\.xml$/u;
+/** At most this many pivots are followed in one go. */
+const MAX_PIVOTS = 12;
 
 const TSL = 'http://uri.etsi.org/02231/v2#';
 const TSL_MIME = 'application/vnd.etsi.tsl+xml';
@@ -63,6 +72,22 @@ export interface ListInfo {
   readonly signer: string;
   /** True if the list was read from the cache after a failed download. */
   readonly stale: boolean;
+  /** When this copy was downloaded (UTC), if known. */
+  readonly fetchedAt?: string;
+  /** When its signature was checked (UTC). */
+  readonly checkedAt: string;
+  /** True if NextUpdate had passed at the check: the list is out of date. */
+  readonly expired: boolean;
+  /** Pivot LOTLs followed from the built-in keys to this list, if any. */
+  readonly viaPivots?: readonly number[];
+}
+
+/** How a list's bytes were obtained. */
+export interface ListMeta {
+  readonly stale?: boolean;
+  readonly fetchedAt?: string;
+  /** Time of the check; defaults to now. */
+  readonly now?: Date;
 }
 
 /** A national list as the LOTL points to it. */
@@ -84,13 +109,15 @@ export interface Service {
   readonly provider: string;
   readonly name: string;
   readonly certificates: readonly X509Certificate[];
+  /** Key identifiers (hex) the list gives instead of, or besides, certificates. */
+  readonly keyIds?: readonly string[];
   readonly periods: readonly Period[];
 }
 
 /** Result of the trusted-list check of one time-stamp. */
 export interface ListCheck {
   /** "granted": the service was a granted QTST at the stamped time. */
-  readonly outcome: 'granted' | 'not-granted' | 'not-listed' | 'unavailable';
+  readonly outcome: 'granted' | 'list-expired' | 'not-granted' | 'not-listed' | 'unavailable';
   readonly lotl?: ListInfo;
   readonly list?: ListInfo;
   readonly provider?: string;
@@ -146,6 +173,27 @@ function certificatesIn(element: XmlElement): X509Certificate[] {
   return out;
 }
 
+/** Key identifiers (X509SKI, Base64) inside an element, as hex. */
+function keyIdsIn(element: XmlElement): string[] {
+  const out: string[] = [];
+  for (const e of descendants(element, 'X509SKI')) {
+    const hex = Buffer.from(textOf(e).replace(/\s+/gu, ''), 'base64').toString('hex');
+    if (hex.length >= 16) out.push(hex);
+  }
+  return out;
+}
+
+/**
+ * What: RFC 5280 method-1 key identifier (SHA-1 of the public key bits).
+ * Why: Compared with a list's X509SKI; computed here, not taken from the
+ *   certificate's own (freely settable) extension.
+ * Security/quality: undefined if the key cannot be read.
+ */
+export function computedKeyId(cert: X509Certificate): string | undefined {
+  const bits = subjectPublicKeyBits(new Uint8Array(cert.publicKey.export({ type: 'spki', format: 'der' })));
+  return bits === undefined ? undefined : createHash('sha1').update(bits).digest('hex');
+}
+
 /** SHA-256 fingerprint of a certificate, lower-case hex. */
 function fingerprint(cert: X509Certificate): string {
   return createHash('sha256').update(cert.raw).digest('hex');
@@ -157,7 +205,7 @@ function commonName(cert: X509Certificate): string {
 }
 
 /** Reads the scheme information shared by all lists. */
-function schemeInfo(doc: XmlDocument, url: string, signer: string, stale: boolean): { info: ListInfo; scheme: XmlElement } {
+function schemeInfo(doc: XmlDocument, url: string, signer: string, meta: ListMeta): { info: ListInfo; scheme: XmlElement } {
   const scheme = onlyChild(doc.root, TSL, 'SchemeInformation');
   if (doc.root.namespace !== TSL || doc.root.local !== 'TrustServiceStatusList' || scheme === undefined) throw new TrustedListError('Not a trusted list');
   const next = onlyChild(scheme, TSL, 'NextUpdate');
@@ -171,9 +219,78 @@ function schemeInfo(doc: XmlDocument, url: string, signer: string, stale: boolea
       ...(nextText === '' ? {} : { nextUpdate: nextText }),
       url,
       signer,
-      stale,
+      stale: meta.stale === true,
+      ...(meta.fetchedAt === undefined ? {} : { fetchedAt: meta.fetchedAt }),
+      checkedAt: (meta.now ?? new Date()).toISOString(),
+      // A list past its NextUpdate may hide a later change of status; it is
+      // marked so the result can be weakened (see TrustedLists.check).
+      expired: nextText !== '' && !Number.isNaN(Date.parse(nextText)) && Date.parse(nextText) < (meta.now ?? new Date()).getTime(),
     },
   };
+}
+
+/** The keys a LOTL announces for itself (its own pointer), by fingerprint. */
+function announcedKeys(doc: XmlDocument): X509Certificate[] {
+  const scheme = onlyChild(doc.root, TSL, 'SchemeInformation');
+  const list = scheme === undefined ? undefined : onlyChild(scheme, TSL, 'PointersToOtherTSL');
+  for (const pointer of list === undefined ? [] : childElements(list, TSL, 'OtherTSLPointer')) {
+    const location = textOf(onlyChild(pointer, TSL, 'TSLLocation') ?? pointer).trim();
+    if (location === LOTL_URL) return certificatesIn(pointer);
+  }
+  return [];
+}
+
+/**
+ * What: Lists the pivot LOTLs a LOTL names that are newer than the anchor,
+ *   oldest first.
+ * Why: When the Commission changes its signing keys, each pivot LOTL is
+ *   signed with the previous keys and announces the new ones.
+ * Security/quality: Read from the (not yet trusted) LOTL, so only the
+ *   fixed Commission address pattern is accepted and the number is capped;
+ *   every pivot is then checked before its keys are used.
+ */
+export function pivotsAfter(bytes: Uint8Array, after: number): Array<{ sequence: number; url: string }> {
+  const doc = parseXml(bytes);
+  const scheme = onlyChild(doc.root, TSL, 'SchemeInformation');
+  const uris = scheme === undefined ? undefined : onlyChild(scheme, TSL, 'SchemeInformationURI');
+  const found = new Map<number, string>();
+  for (const uri of uris === undefined ? [] : childElements(uris, TSL, 'URI')) {
+    const url = textOf(uri).trim();
+    const match = PIVOT_URL.exec(url);
+    if (match !== null && Number(match[1]) > after) found.set(Number(match[1]), url);
+  }
+  return [...found].sort((a, b) => a[0] - b[0]).slice(0, MAX_PIVOTS).map(([sequence, url]) => ({ sequence, url }));
+}
+
+/**
+ * What: Follows pivot LOTLs from the built-in keys to the keys valid now.
+ * Why: Lets the tool keep working after a key change without a new
+ *   release, as the Commission's procedure intends.
+ * Security/quality: Each pivot must be signed with a key of the set valid
+ *   before it, and must carry its announced sequence number; only then do
+ *   its announced keys become trusted. Any failure ends the walk, and the
+ *   caller then reports that the tool needs an update.
+ */
+export async function followPivots(
+  lotl: Uint8Array,
+  fetcher: ListFetcher,
+  pinned: readonly string[] = LOTL_SIGNER_SHA256,
+  after: number = LOTL_ANCHOR_SEQUENCE,
+): Promise<{ keys: string[]; pivots: number[] }> {
+  let keys = [...pinned];
+  const followed: number[] = [];
+  for (const pivot of pivotsAfter(lotl, after)) {
+    const doc = parseXml(await fetcher(pivot.url));
+    const candidates = certificatesIn(doc.root).filter((c) => keys.includes(fingerprint(c)));
+    verifySignedXml(doc, candidates.map((c) => ({ publicKey: c.publicKey, label: commonName(c) })));
+    const scheme = onlyChild(doc.root, TSL, 'SchemeInformation');
+    if (scheme === undefined || Number(field(scheme, 'TSLSequenceNumber')) !== pivot.sequence) throw new TrustedListError(`Pivot ${pivot.sequence} has another sequence number`);
+    const announced = announcedKeys(doc).map(fingerprint);
+    if (announced.length === 0) throw new TrustedListError(`Pivot ${pivot.sequence} announces no keys`);
+    keys = announced;
+    followed.push(pivot.sequence);
+  }
+  return { keys, pivots: followed };
 }
 
 /**
@@ -183,14 +300,16 @@ function schemeInfo(doc: XmlDocument, url: string, signer: string, stale: boolea
  *   Journal list are used as keys, whether they come from the LOTL's own
  *   pointer or from its signature. Pointers are read from the checked tree.
  */
-export function readLotl(bytes: Uint8Array, stale = false, pinned: readonly string[] = LOTL_SIGNER_SHA256): { info: ListInfo; pointers: Pointer[] } {
+export function readLotl(bytes: Uint8Array, meta: ListMeta = {}, pinned: readonly string[] = LOTL_SIGNER_SHA256, viaPivots: readonly number[] = []): { info: ListInfo; pointers: Pointer[] } {
   const doc = parseXml(bytes);
   const candidates = certificatesIn(doc.root).filter((c) => pinned.includes(fingerprint(c)));
   const signature = childElements(doc.root, DS, 'Signature')[0];
   if (signature !== undefined) candidates.push(...certificatesIn(signature).filter((c) => pinned.includes(fingerprint(c))));
   if (candidates.length === 0) throw new TrustedListError('The LOTL names none of the signing certificates published in the Official Journal; this tool needs an update');
   const signed = verifySignedXml(doc, candidates.map((c) => ({ publicKey: c.publicKey, label: commonName(c) })));
-  const { info, scheme } = schemeInfo(doc, LOTL_URL, signed.signer, stale);
+  const read = schemeInfo(doc, LOTL_URL, signed.signer, meta);
+  const scheme = read.scheme;
+  const info: ListInfo = viaPivots.length === 0 ? read.info : { ...read.info, viaPivots: [...viaPivots] };
   const pointers: Pointer[] = [];
   const list = onlyChild(scheme, TSL, 'PointersToOtherTSL');
   for (const pointer of list === undefined ? [] : childElements(list, TSL, 'OtherTSLPointer')) {
@@ -212,10 +331,10 @@ export function readLotl(bytes: Uint8Array, stale = false, pinned: readonly stri
  * Security/quality: Verified only with the keys from the LOTL pointer, and
  *   the territory inside the list must match the pointer.
  */
-export function readNationalList(bytes: Uint8Array, pointer: Pointer, stale = false): { info: ListInfo; services: Service[] } {
+export function readNationalList(bytes: Uint8Array, pointer: Pointer, meta: ListMeta = {}): { info: ListInfo; services: Service[] } {
   const doc = parseXml(bytes);
   const signed = verifySignedXml(doc, pointer.keys);
-  const { info } = schemeInfo(doc, pointer.url, signed.signer, stale);
+  const { info } = schemeInfo(doc, pointer.url, signed.signer, meta);
   if (info.territory !== pointer.territory) throw new TrustedListError(`The list is for ${info.territory}, not ${pointer.territory}`);
   const services: Service[] = [];
   const providers = onlyChild(doc.root, TSL, 'TrustServiceProviderList');
@@ -246,6 +365,7 @@ export function readNationalList(bytes: Uint8Array, pointer: Pointer, stale = fa
         provider: providerName,
         name: nameOf(onlyChild(current, TSL, 'ServiceName')),
         certificates: identity === undefined ? [] : certificatesIn(identity),
+        keyIds: identity === undefined ? [] : keyIdsIn(identity),
         periods,
       });
     }
@@ -276,7 +396,10 @@ function sameIdentity(listed: X509Certificate, cert: X509Certificate): boolean {
  *   decides; its type must be QTST and its status "granted".
  */
 export function statusAt(services: readonly Service[], chain: readonly X509Certificate[], at: Date): Pick<ListCheck, 'outcome' | 'provider' | 'service' | 'status' | 'statusSince' | 'problem'> {
-  const matches = services.filter((s) => s.certificates.some((listed) => chain.some((cert) => sameIdentity(listed, cert))));
+  const chainKeyIds = chain.map(computedKeyId).filter((k): k is string => k !== undefined);
+  const matches = services.filter(
+    (s) => s.certificates.some((listed) => chain.some((cert) => sameIdentity(listed, cert))) || (s.keyIds ?? []).some((k) => chainKeyIds.includes(k)),
+  );
   if (matches.length === 0) return { outcome: 'not-listed', problem: 'The time-stamp service is not in the trusted list' };
   let best: Pick<ListCheck, 'outcome' | 'provider' | 'service' | 'status' | 'statusSince' | 'problem'> | undefined;
   for (const service of matches) {
@@ -311,13 +434,30 @@ export function countriesOf(chain: readonly X509Certificate[]): string[] {
 /** Fetches a list; returns its bytes. */
 export type ListFetcher = (url: string) => Promise<Uint8Array>;
 
+/** Pauses between download attempts (connection errors only). */
+const RETRY_PAUSES_MS = [2000, 5000];
+
 /**
- * What: Downloads one list.
- * Why: Kept apart so tests can replace the network.
+ * What: Downloads one list, trying again after a connection error.
+ * Why: Kept apart so tests can replace the network. Some national list
+ *   servers reset connections now and then; a second try usually works.
  * Security/quality: HTTPS only (also after redirects), time limit, size
- *   limit while reading.
+ *   limit while reading. HTTP errors are not retried. At most three tries.
  */
 export const fetchList: ListFetcher = async (url) => {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fetchOnce(url);
+    } catch (error) {
+      const pause = RETRY_PAUSES_MS[attempt];
+      if (error instanceof TrustedListError || pause === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+};
+
+/** One download attempt (see fetchList). */
+async function fetchOnce(url: string): Promise<Uint8Array> {
   const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), redirect: 'follow' });
   if (!response.url.startsWith('https://')) throw new TrustedListError('Redirected away from HTTPS');
   if (!response.ok || response.body === null) throw new TrustedListError(`HTTP ${response.status}`);
@@ -329,7 +469,7 @@ export const fetchList: ListFetcher = async (url) => {
     chunks.push(chunk);
   }
   return new Uint8Array(Buffer.concat(chunks));
-};
+}
 
 /** Cache file name for a list. */
 function cacheName(key: string): string {
@@ -345,7 +485,7 @@ function cacheName(key: string): string {
  *   checked again by the caller. Writes are atomic (temporary file, then
  *   rename).
  */
-async function cachedList(key: string, url: string, folder: string, fetcher: ListFetcher, now: Date): Promise<{ bytes: Uint8Array; stale: boolean }> {
+async function cachedList(key: string, url: string, folder: string, fetcher: ListFetcher, now: Date): Promise<{ bytes: Uint8Array; stale: boolean; fetchedAt: string; now: Date }> {
   const path = join(folder, cacheName(key));
   const metaPath = `${path}.json`;
   let cached: { bytes: Uint8Array; fetchedAt: number } | undefined;
@@ -355,16 +495,16 @@ async function cachedList(key: string, url: string, folder: string, fetcher: Lis
   } catch {
     cached = undefined;
   }
-  if (cached !== undefined && now.getTime() - cached.fetchedAt < MAX_AGE_MS) return { bytes: cached.bytes, stale: false };
+  if (cached !== undefined && now.getTime() - cached.fetchedAt < MAX_AGE_MS) return { bytes: cached.bytes, stale: false, fetchedAt: new Date(cached.fetchedAt).toISOString(), now };
   try {
     const bytes = await fetcher(url);
     await mkdir(folder, { recursive: true });
     await writeFile(`${path}.tmp`, bytes, { mode: 0o644 });
     await rename(`${path}.tmp`, path);
     await writeFile(metaPath, JSON.stringify({ url, fetchedAt: now.toISOString() }), { mode: 0o644 });
-    return { bytes, stale: false };
+    return { bytes, stale: false, fetchedAt: now.toISOString(), now };
   } catch (error) {
-    if (cached !== undefined) return { bytes: cached.bytes, stale: true };
+    if (cached !== undefined) return { bytes: cached.bytes, stale: true, fetchedAt: new Date(cached.fetchedAt).toISOString(), now };
     throw error;
   }
 }
@@ -375,6 +515,8 @@ export interface CheckerOptions {
   readonly fetcher?: ListFetcher;
   readonly now?: () => Date;
   readonly pinned?: readonly string[];
+  /** Sequence of the pivot that announced `pinned` (tests). */
+  readonly anchorSequence?: number;
 }
 
 /** The trusted lists of one run. */
@@ -411,7 +553,22 @@ export function trustedLists(options: CheckerOptions = {}): TrustedLists {
   const load = async (chain: readonly X509Certificate[]): Promise<{ root: { info: ListInfo; pointers: Pointer[] }; lists: Loaded[] } | { problem: string }> => {
     let root: { info: ListInfo; pointers: Pointer[] };
     try {
-      lotl ??= cachedList('EU', LOTL_URL, folder, fetcher, now()).then((c) => readLotl(c.bytes, c.stale, options.pinned));
+      lotl ??= cachedList('EU', LOTL_URL, folder, fetcher, now()).then(async (c) => {
+        try {
+          return readLotl(c.bytes, c, options.pinned);
+        } catch (error) {
+          // The built-in keys do not fit: try the Commission's pivot LOTLs.
+          if (!(error instanceof TrustedListError) && !(error instanceof Error && /trusted key/u.test(error.message))) throw error;
+          let walk: { keys: string[]; pivots: number[] };
+          try {
+            walk = await followPivots(c.bytes, fetcher, options.pinned, options.anchorSequence);
+          } catch {
+            throw error;
+          }
+          if (walk.pivots.length === 0) throw error;
+          return readLotl(c.bytes, c, walk.keys, walk.pivots);
+        }
+      });
       root = await lotl;
     } catch (error) {
       lotl = undefined;
@@ -424,7 +581,7 @@ export function trustedLists(options: CheckerOptions = {}): TrustedLists {
       try {
         let pending = national.get(country);
         if (pending === undefined) {
-          pending = cachedList(country, pointer.url, folder, fetcher, now()).then((c) => readNationalList(c.bytes, pointer, c.stale));
+          pending = cachedList(country, pointer.url, folder, fetcher, now()).then((c) => readNationalList(c.bytes, pointer, c));
           national.set(country, pending);
         }
         lists.push({ country, ...(await pending) });
@@ -456,7 +613,14 @@ export function trustedLists(options: CheckerOptions = {}): TrustedLists {
           continue;
         }
         const result = statusAt(list.services, chain, at);
-        if (result.outcome === 'granted') return { ...result, lotl: loaded.root.info, list: list.info };
+        if (result.outcome === 'granted') {
+          // A granted status from an out-of-date list is not good enough
+          // for "verified": a withdrawal may not be in this copy yet.
+          if (loaded.root.info.expired || list.info.expired) {
+            return { ...result, outcome: 'list-expired', lotl: loaded.root.info, list: list.info, problem: 'The trusted list was past its NextUpdate date when checked' };
+          }
+          return { ...result, lotl: loaded.root.info, list: list.info };
+        }
         if (fallback === undefined || fallback.outcome !== 'not-granted') fallback = { ...result, lotl: loaded.root.info, list: list.info };
       }
       return fallback ?? { outcome: 'not-listed', lotl: loaded.root.info };

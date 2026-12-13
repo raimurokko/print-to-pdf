@@ -4,74 +4,238 @@
   "title": "print-to-pdf time-stamp qualification check, version 1",
   "description": "Written as manifest.tsr.json next to the time-stamp of the user's own authority. States how well the 'qualified' status (eIDAS) of the time-stamp is backed: by the EU trusted lists, by the authority's own statement in the token, by the user only, or not at all. Not covered by the time-stamp; can be made again with 'print-to-pdf validate'.",
   "type": "object",
-  "required": ["schema", "schemaVersion", "checkedAt", "tool", "timestamp", "qualified", "authorityStatement", "userStatement", "trustedList"],
+  "required": [
+    "schema",
+    "schemaVersion",
+    "checkedAt",
+    "tool",
+    "timestamp",
+    "qualified",
+    "authorityStatement",
+    "userStatement",
+    "trustedList"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema": { "const": "print-to-pdf/timestamp-check" },
-    "schemaVersion": { "const": 1 },
-    "checkedAt": { "type": "string", "description": "When the check was made (UTC)" },
+    "schema": {
+      "const": "print-to-pdf/timestamp-check"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "checkedAt": {
+      "type": "string",
+      "description": "When the check was made (UTC)"
+    },
     "tool": {
       "type": "object",
-      "required": ["name", "version"],
+      "required": [
+        "name",
+        "version"
+      ],
       "additionalProperties": false,
-      "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      }
     },
     "timestamp": {
       "type": "object",
-      "required": ["file", "genTime", "serial", "authority", "root"],
+      "required": [
+        "file",
+        "genTime",
+        "serial",
+        "authority",
+        "root"
+      ],
       "additionalProperties": false,
       "properties": {
-        "file": { "const": "manifest.tsr" },
-        "genTime": { "type": "string", "description": "Time stated by the authority (UTC)" },
-        "serial": { "type": "string", "description": "Serial number of the token (hex)" },
-        "authority": { "type": "string", "description": "Host name of the authority" },
-        "root": { "type": "string", "description": "Where the certificate chain ends: a root the computer trusts, or 'EU trusted list: <subject>'" },
-        "anchorCertificate": { "type": "string", "description": "PEM of the certificate from the EU trusted list the chain ends in, for 'openssl ts -verify -CAfile … -partial_chain'" }
+        "file": {
+          "const": "manifest.tsr"
+        },
+        "genTime": {
+          "type": "string",
+          "description": "Time stated by the authority (UTC)"
+        },
+        "serial": {
+          "type": "string",
+          "description": "Serial number of the token (hex)"
+        },
+        "authority": {
+          "type": "string",
+          "description": "Host name of the authority"
+        },
+        "root": {
+          "type": "string",
+          "description": "Where the certificate chain ends: a root the computer trusts, or 'EU trusted list: <subject>'"
+        },
+        "anchorCertificate": {
+          "type": "string",
+          "description": "PEM of the certificate from the EU trusted list the chain ends in, for 'openssl ts -verify -CAfile … -partial_chain'"
+        }
       }
     },
     "qualified": {
-      "enum": ["verified-by-trusted-list", "stated-by-authority", "stated-by-user", "no"],
+      "enum": [
+        "verified-by-trusted-list",
+        "stated-by-authority",
+        "stated-by-user",
+        "no"
+      ],
       "description": "verified-by-trusted-list: the service was a granted qualified time-stamp service (QTST) at genTime according to the checked EU trusted lists; stated-by-authority: only the token says so (ETSI EN 319 422 statement); stated-by-user: only --tsa-qualified; no: none of these"
     },
-    "authorityStatement": { "type": "boolean", "description": "The token holds the ETSI statement esi4-qtstStatement-1" },
-    "userStatement": { "type": "boolean", "description": "The user gave --tsa-qualified" },
+    "authorityStatement": {
+      "type": "boolean",
+      "description": "The token holds the ETSI statement esi4-qtstStatement-1"
+    },
+    "userStatement": {
+      "type": "boolean",
+      "description": "The user gave --tsa-qualified"
+    },
     "trustedList": {
       "type": "object",
-      "required": ["checked"],
+      "required": [
+        "checked"
+      ],
       "additionalProperties": false,
       "properties": {
-        "checked": { "type": "boolean", "description": "false with --no-trusted-list" },
-        "outcome": { "enum": ["granted", "not-granted", "not-listed", "unavailable"] },
-        "anchor": { "type": "string", "description": "Official Journal publication of the keys that may sign the EU list of trusted lists" },
+        "checked": {
+          "type": "boolean",
+          "description": "false with --no-trusted-list"
+        },
+        "outcome": {
+          "enum": [
+            "granted",
+            "list-expired",
+            "not-granted",
+            "not-listed",
+            "unavailable"
+          ],
+          "description": "granted: the service was a granted QTST at genTime in an up-to-date list; list-expired: the same, but a list was past its NextUpdate when checked (so not counted as verified)"
+        },
+        "anchor": {
+          "type": "string",
+          "description": "Official Journal publication of the keys that may sign the EU list of trusted lists"
+        },
         "lotl": {
           "type": "object",
-          "required": ["sequence", "issued", "url", "stale"],
+          "required": [
+            "sequence",
+            "url",
+            "stale",
+            "issued",
+            "checkedAt",
+            "expired"
+          ],
           "additionalProperties": false,
           "properties": {
-            "sequence": { "type": "integer" },
-            "issued": { "type": "string" },
-            "url": { "type": "string" },
-            "stale": { "type": "boolean", "description": "true if an older cached copy was used because the download failed" }
+            "sequence": {
+              "type": "integer"
+            },
+            "issued": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "stale": {
+              "type": "boolean",
+              "description": "true if an older cached copy was used because the download failed"
+            },
+            "nextUpdate": {
+              "type": "string"
+            },
+            "fetchedAt": {
+              "type": "string",
+              "description": "When this copy was downloaded (UTC)"
+            },
+            "checkedAt": {
+              "type": "string",
+              "description": "When its signature was checked (UTC)"
+            },
+            "expired": {
+              "type": "boolean",
+              "description": "NextUpdate had passed at the check"
+            }
           }
         },
         "list": {
           "type": "object",
-          "required": ["territory", "sequence", "issued", "url", "signer", "stale"],
+          "required": [
+            "territory",
+            "sequence",
+            "url",
+            "signer",
+            "stale",
+            "issued",
+            "checkedAt",
+            "expired"
+          ],
           "additionalProperties": false,
           "properties": {
-            "territory": { "type": "string" },
-            "sequence": { "type": "integer" },
-            "issued": { "type": "string" },
-            "url": { "type": "string" },
-            "signer": { "type": "string" },
-            "stale": { "type": "boolean" }
+            "territory": {
+              "type": "string"
+            },
+            "sequence": {
+              "type": "integer"
+            },
+            "issued": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "signer": {
+              "type": "string"
+            },
+            "stale": {
+              "type": "boolean"
+            },
+            "nextUpdate": {
+              "type": "string"
+            },
+            "fetchedAt": {
+              "type": "string",
+              "description": "When this copy was downloaded (UTC)"
+            },
+            "checkedAt": {
+              "type": "string",
+              "description": "When its signature was checked (UTC)"
+            },
+            "expired": {
+              "type": "boolean",
+              "description": "NextUpdate had passed at the check"
+            }
           }
         },
-        "provider": { "type": "string" },
-        "service": { "type": "string" },
-        "status": { "type": "string", "description": "Status URI valid at genTime" },
-        "statusSince": { "type": "string" },
-        "problem": { "type": "string" }
+        "provider": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "description": "Status URI valid at genTime"
+        },
+        "statusSince": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "string"
+        },
+        "anchorPublished": {
+          "type": "string",
+          "description": "Publication date of the Official Journal notice with the LOTL keys"
+        },
+        "anchorCheckedAt": {
+          "type": "string",
+          "description": "When the built-in keys were last checked against the Official Journal (references.json)"
+        }
       }
     }
   }

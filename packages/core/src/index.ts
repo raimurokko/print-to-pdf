@@ -17,6 +17,7 @@ export { REDACTED_ADDRESS, redactClientAddress } from './clientaddress.ts';
 export { localeFromTag, messagesFor, type Locale, type Messages } from './messages.ts';
 export { cleanText, parseWebUrl, redactUrl } from './text.ts';
 export { TOOL_NAME, TOOL_VERSION } from './version.ts';
+export { subjectKeyIdentifier, subjectPublicKeyBits } from './der.ts';
 export { articleFileFor, capturePage, PageChangedError, evidenceForCapture, pdfa3Copy, pdfaVariant, type Capture, type CaptureNote, type CaptureOptions, type CdpSend } from './capture.ts';
 export {
   applyPdfMetadata, pdfTextString, toPdfA, UnsupportedPdfError, type PdfALevel, type PdfAOptions, type PdfAPart, type PdfAttachment,

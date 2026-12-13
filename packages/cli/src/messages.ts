@@ -46,6 +46,9 @@ export interface CliMessages {
   readonly stampQualified: (level: 'verified-by-trusted-list' | 'stated-by-authority' | 'stated-by-user' | 'no', detail: string) => string;
   readonly trustedListOff: string;
   readonly networkSaved: (network: NetworkEvidence) => string;
+  readonly referencesHeader: string;
+  readonly referenceLine: (name: string, asOf: string | undefined, checkedAt: string) => string;
+  readonly referencesOverdue: (names: readonly string[]) => string;
   readonly secretProblem: (reason: 'not-found' | 'unsupported' | 'failed' | 'bad-user' | 'bad-cert', ref: string) => string;
   readonly clockSynced: (method: 'nts' | 'ntp', server: string, offsetMs: number) => string;
   readonly clockSystem: (reason: string) => string;
@@ -142,6 +145,7 @@ const de: CliMessages = {
     '                        (nur mit https://)',
     '  --tsa-secret <Ort>    wo Passwort, Token oder P12-Passwort liegt:',
     '                        keychain:<Name> (macOS-Schlüsselbund),',
+    '                        wincred:<Name> (Windows-Anmeldeinformationen),',
     '                        secret-service:<Name> (Linux) oder env:<VARIABLE>',
     '  --tsa-user <Name>     Benutzername für basic (beim Schlüsselbund: aus dem Eintrag)',
     '  --tsa-cert <Datei>    Zertifikatsdatei (.p12) für p12',
@@ -199,8 +203,8 @@ const de: CliMessages = {
   badTsa: 'Die Adresse der Zeitstempelstelle muss mit http:// oder https:// beginnen.',
   badTsaAuth:
     'Anmeldung bei der Zeitstempelstelle: --tsa-auth braucht --tsa mit https:// und --tsa-secret ' +
-    '(keychain:<Name>, secret-service:<Name> oder env:<VARIABLE>). basic braucht --tsa-user ' +
-    '(außer beim Schlüsselbund), p12 braucht --tsa-cert. Das Passwort selbst nie auf die Kommandozeile schreiben.',
+    '(keychain:<Name>, wincred:<Name>, secret-service:<Name> oder env:<VARIABLE>). basic braucht --tsa-user ' +
+    '(außer bei keychain und wincred), p12 braucht --tsa-cert. Das Passwort selbst nie auf die Kommandozeile schreiben.',
   secretRead: (ref) => `Anmeldung für die Zeitstempelstelle gelesen aus ${ref}`,
   stampQualified: (level, detail) =>
     ({
@@ -210,6 +214,10 @@ const de: CliMessages = {
       no: `      Nicht qualifiziert${detail === '' ? '' : ` (${detail})`}`,
     })[level],
   trustedListOff: 'EU-Vertrauensliste: aus (die eigene Zeitstempelstelle wird nicht geprüft)',
+  referencesHeader: 'Eingebaute Referenzdaten (Stand · zuletzt geprüft):',
+  referenceLine: (name, asOf, checkedAt) => `  ${name}: ${asOf ?? '–'} · ${checkedAt}`,
+  referencesOverdue: (names) =>
+    `Achtung: Diese eingebauten Referenzdaten wurden lange nicht geprüft: ${names.join('; ')}. Bitte print-to-pdf aktualisieren (neue Version).`,
   networkSaved: (n) => {
     const last = n.hops[n.hops.length - 1];
     const parts = [
@@ -297,6 +305,7 @@ const en: CliMessages = {
     '                        (https:// only)',
     '  --tsa-secret <place>  where the password, token or P12 password is kept:',
     '                        keychain:<name> (macOS keychain),',
+    '                        wincred:<name> (Windows Credential Manager),',
     '                        secret-service:<name> (Linux) or env:<VARIABLE>',
     '  --tsa-user <name>     user name for basic (keychain: taken from the entry)',
     '  --tsa-cert <file>     certificate file (.p12) for p12',
@@ -354,8 +363,8 @@ const en: CliMessages = {
   badTsa: 'The address of the time-stamp authority must start with http:// or https://.',
   badTsaAuth:
     'Log-in to the time-stamp authority: --tsa-auth needs --tsa with https:// and --tsa-secret ' +
-    '(keychain:<name>, secret-service:<name> or env:<VARIABLE>). basic needs --tsa-user ' +
-    '(except with the keychain), p12 needs --tsa-cert. Never type the password itself on the command line.',
+    '(keychain:<name>, wincred:<name>, secret-service:<name> or env:<VARIABLE>). basic needs --tsa-user ' +
+    '(except with keychain and wincred), p12 needs --tsa-cert. Never type the password itself on the command line.',
   secretRead: (ref) => `Log-in for the time-stamp authority read from ${ref}`,
   stampQualified: (level, detail) =>
     ({
@@ -365,6 +374,9 @@ const en: CliMessages = {
       no: `      Not qualified${detail === '' ? '' : ` (${detail})`}`,
     })[level],
   trustedListOff: 'EU trusted list: off (your own time-stamp authority is not checked)',
+  referencesHeader: 'Built-in reference data (as of · last checked):',
+  referenceLine: (name, asOf, checkedAt) => `  ${name}: ${asOf ?? '–'} · ${checkedAt}`,
+  referencesOverdue: (names) => `Warning: this built-in reference data has not been checked for a long time: ${names.join('; ')}. Please update print-to-pdf (new version).`,
   networkSaved: (n) => {
     const last = n.hops[n.hops.length - 1];
     const parts = [

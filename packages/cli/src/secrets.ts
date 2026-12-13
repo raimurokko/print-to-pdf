@@ -3,6 +3,7 @@
  *   user names: the macOS keychain, the Secret Service of Linux desktops
  *   (through "secret-tool") or an environment variable. Turns it into what
  *   the request needs: an "Authorization" header or a client certificate.
+ *   On Windows, the Credential Manager is read through PowerShell.
  * Why: Qualified (eIDAS) time-stamp authorities almost always want an
  *   account. Users should be able to keep that secret where they already
  *   keep secrets, not in a file of this tool.
@@ -17,7 +18,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { createSecureContext } from 'node:tls';
 
 /** Where a secret is kept. */
-export type SecretSource = 'keychain' | 'secret-service' | 'env';
+export type SecretSource = 'keychain' | 'secret-service' | 'wincred' | 'env';
 
 /** A reference to a secret, as given on the command line. */
 export interface SecretRef {
@@ -76,7 +77,7 @@ export function parseSecretRef(value: string): SecretRef | undefined {
   const name = value.slice(colon + 1);
   if (name.length === 0 || name.length > 200 || /\p{Cc}/u.test(name)) return undefined;
   if (source === 'env') return /^[A-Za-z_][A-Za-z0-9_]*$/u.test(name) ? { source, name } : undefined;
-  if (source === 'keychain' || source === 'secret-service') return { source, name };
+  if (source === 'keychain' || source === 'secret-service' || source === 'wincred') return { source, name };
   return undefined;
 }
 
@@ -86,7 +87,7 @@ export function describeRef(ref: SecretRef): string {
 }
 
 /** Runs a program; resolves with its exit code and outputs. */
-export type ProgramRunner = (command: string, args: readonly string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
+export type ProgramRunner = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv) => Promise<{ code: number; stdout: string; stderr: string }>;
 
 /**
  * What: Starts a program and collects its output.
@@ -94,13 +95,46 @@ export type ProgramRunner = (command: string, args: readonly string[]) => Promis
  *   command-line tools, which every system with them ships.
  * Security/quality: No shell (arguments as a list), time limit, output cap.
  */
-const runProgram: ProgramRunner = (command, args) =>
+const runProgram: ProgramRunner = (command, args, env) =>
   new Promise((resolve) => {
-    execFile(command, [...args], { timeout: PROGRAM_TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    execFile(command, [...args], { timeout: PROGRAM_TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true, ...(env === undefined ? {} : { env }) }, (error, stdout, stderr) => {
       const code = error === null ? 0 : typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : -1;
       resolve({ code, stdout: String(stdout), stderr: String(stderr) });
     });
   });
+
+/** Environment variable that carries the entry name to PowerShell. */
+const WINCRED_TARGET_ENV = 'PRINT_TO_PDF_CRED_TARGET';
+
+/**
+ * PowerShell script that reads one generic entry of the Windows Credential
+ * Manager (CredReadW) and prints the user name, a line break and the
+ * secret. The entry name comes from an environment variable, never from
+ * the script text, so it cannot inject code. Exit code 44 = not found.
+ */
+export const WINCRED_SCRIPT = [
+  '$ErrorActionPreference = "Stop"',
+  '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
+  'Add-Type -TypeDefinition @"',
+  'using System; using System.Runtime.InteropServices;',
+  'public static class PtpCred {',
+  '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]',
+  '  public struct CREDENTIAL { public int Flags; public int Type; public string TargetName; public string Comment;',
+  '    public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten; public int CredentialBlobSize; public IntPtr CredentialBlob;',
+  '    public int Persist; public int AttributeCount; public IntPtr Attributes; public string TargetAlias; public string UserName; }',
+  '  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern bool CredRead(string target, int type, int flags, out IntPtr cred);',
+  '  [DllImport("advapi32.dll")] public static extern void CredFree(IntPtr cred);',
+  '}',
+  '"@',
+  `$target = $env:${WINCRED_TARGET_ENV}`,
+  '$p = [IntPtr]::Zero',
+  'if (-not [PtpCred]::CredRead($target, 1, 0, [ref]$p)) { exit 44 }',
+  'try {',
+  '  $c = [Runtime.InteropServices.Marshal]::PtrToStructure($p, [type][PtpCred+CREDENTIAL])',
+  '  $s = [Runtime.InteropServices.Marshal]::PtrToStringUni($c.CredentialBlob, [int]($c.CredentialBlobSize / 2))',
+  '  [Console]::Out.Write([string]$c.UserName + "`n" + $s)',
+  '} finally { [PtpCred]::CredFree($p) }',
+].join('\n');
 
 /**
  * What: Reads the account name from the attribute list that
@@ -145,7 +179,17 @@ export async function readSecret(ref: SecretRef, env: NodeJS.ProcessEnv, run: Pr
     const account = attributes.code === 0 ? keychainAccount(attributes.stdout) : undefined;
     return account === undefined ? { value } : { value, account };
   }
-  if (platform !== 'linux' && platform !== 'freebsd' && platform !== 'openbsd') throw new SecretError('unsupported', where);
+  if (ref.source === 'wincred') {
+    if (platform !== 'win32') throw new SecretError('unsupported', where);
+    const found = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINCRED_SCRIPT], { ...process.env, [WINCRED_TARGET_ENV]: ref.name });
+    if (found.code !== 0) throw new SecretError(found.code === 44 ? 'not-found' : 'failed', where);
+    const cut = found.stdout.indexOf('\n');
+    const account = cut < 0 ? '' : found.stdout.slice(0, cut);
+    const value = cut < 0 ? found.stdout : found.stdout.slice(cut + 1);
+    if (value === '') throw new SecretError('not-found', where);
+    return account === '' ? { value } : { value, account };
+  }
+  if (ref.source !== 'secret-service' || (platform !== 'linux' && platform !== 'freebsd' && platform !== 'openbsd')) throw new SecretError('unsupported', where);
   const found = await run('secret-tool', ['lookup', 'service', ref.name]);
   if (found.code === -1 && found.stderr === '') throw new SecretError('unsupported', where);
   if (found.code !== 0 || found.stdout === '') throw new SecretError('not-found', where);

@@ -21,7 +21,8 @@ import { readTimeStampResponse } from '@print-to-pdf/core';
 import { checkSchema } from '../../core/test/schema-check.ts';
 import { qualificationRecord, qualifiedLevel } from '../src/qualification.ts';
 import { verifyTimeStamp } from '../src/timestamp.ts';
-import { countriesOf, LOTL_SIGNER_SHA256, LOTL_URL, readLotl, readNationalList, statusAt, trustedLists, type Service } from '../src/trustedlist.ts';
+import { gunzipSync } from 'node:zlib';
+import { computedKeyId, countriesOf, followPivots, LOTL_SIGNER_SHA256, LOTL_URL, pivotsAfter, readLotl, readNationalList, statusAt, trustedLists, type Service } from '../src/trustedlist.ts';
 
 const LOTL = new Uint8Array(readFileSync(new URL('./fixtures/eu-lotl-399.xml', import.meta.url)));
 const TSR = new Uint8Array(readFileSync(new URL('./fixtures/sectigo-qualified-probe.tsr', import.meta.url)));
@@ -53,7 +54,7 @@ describe('EU list of trusted lists', () => {
   });
 
   it('is refused when none of its keys is in the Official Journal list', () => {
-    assert.throws(() => readLotl(LOTL, false, ['0'.repeat(64)]), /needs an update/u);
+    assert.throws(() => readLotl(LOTL, {}, ['0'.repeat(64)]), /needs an update/u);
     assert.equal(LOTL_SIGNER_SHA256.length, 6);
   });
 
@@ -166,6 +167,25 @@ describe('qualification record', () => {
     assert.equal(qualifiedLevel({ outcome: 'not-granted' }, true, true), 'stated-by-authority');
     assert.equal(qualifiedLevel({ outcome: 'unavailable' }, false, true), 'stated-by-user');
     assert.equal(qualifiedLevel(undefined, false, false), 'no');
+    // An out-of-date list never counts as verified.
+    assert.equal(qualifiedLevel({ outcome: 'list-expired' }, true, false), 'stated-by-authority');
+  });
+
+  it('marks a list past its NextUpdate as expired, with fetch and check times', () => {
+    const fresh = readLotl(LOTL, { now: new Date('2026-12-13T10:00:00Z'), fetchedAt: '2026-12-13T09:00:00.000Z' }).info;
+    assert.equal(fresh.expired, false);
+    assert.equal(fresh.nextUpdate, '2027-05-26T11:50:51Z');
+    assert.equal(fresh.fetchedAt, '2026-12-13T09:00:00.000Z');
+    assert.equal(fresh.checkedAt, '2026-12-13T10:00:00.000Z');
+    assert.equal(readLotl(LOTL, { now: new Date('2027-06-01T00:00:00Z') }).info.expired, true);
+  });
+
+  it('states the date of the built-in anchor and of its last check', async () => {
+    const { genTime } = await stampChain();
+    const record = qualificationRecord({ genTime, serial: 'ab', root: 'r', qualifiedStatement: false, authority: 'a' }, { outcome: 'unavailable' }, false, new Date());
+    const list = record['trustedList'] as Record<string, unknown>;
+    assert.equal(list['anchorPublished'], '2026-04-15');
+    assert.match(String(list['anchorCheckedAt']), /^\d{4}-\d{2}-\d{2}$/u);
   });
 
   it('fits the published schema, with and without a list check', async () => {
@@ -175,8 +195,8 @@ describe('qualification record', () => {
       stamp,
       {
         outcome: 'granted',
-        lotl: { territory: 'EU', sequence: 399, issued: 'x', url: LOTL_URL, signer: 'EC', stale: false },
-        list: { territory: 'ES', sequence: 1, issued: 'x', url: 'https://example.org', signer: 'S', stale: false },
+        lotl: { territory: 'EU', sequence: 399, issued: 'x', nextUpdate: 'y', url: LOTL_URL, signer: 'EC', stale: false, fetchedAt: 'z', checkedAt: 'z', expired: false },
+        list: { territory: 'ES', sequence: 1, issued: 'x', url: 'https://example.org', signer: 'S', stale: false, checkedAt: 'z', expired: false },
         provider: 'P',
         service: 'S',
         status: GRANTED,
@@ -189,5 +209,54 @@ describe('qualification record', () => {
     assert.equal(full['qualified'], 'verified-by-trusted-list');
     const { anchor: _anchor, ...withoutAnchor } = stamp;
     assert.deepEqual(checkSchema(qualificationRecord(withoutAnchor, undefined, true, new Date()), SCHEMA), []);
+  });
+});
+
+/** Keys announced by pivot 341 (the set before the current one). */
+const KEYS_341 = [
+  'd2064fdd70f6982dcc516b86d9d5c56aea939417c624b2e478c0b29de54f8474',
+  'e0a620fbb6747362bb933ac44169d676a553444716cf5f31605f12a22b8396b1',
+  '87905c2c9051ce2d45ddbe3822838fa705bf3a3a607364933b8d1f7a701553de',
+  'd3238ed284dc478f862c285b005f72e9be61e076d077aec513dac9a2bfb69341',
+  '9c012783969247ad302f0584797e1743ed2305ef76bdb7a8311c5fef6387a0ed',
+  'df7e29360c34b2b8d6d5f40325c1d4d12c9922cecd33b7407674a74b2b3ca1e5',
+  'b63d416744e7098bf9ec2caa596a93bc2468e37f8284ba65ecc061711bcbaa18',
+];
+const PIVOT_378 = new Uint8Array(gunzipSync(readFileSync(new URL('./fixtures/eu-lotl-pivot-378.xml.gz', import.meta.url))));
+const PIVOT_URL_378 = 'https://ec.europa.eu/tools/lotl/eu-lotl-pivot-378.xml';
+
+describe('key changes of the Commission (pivot LOTLs)', () => {
+  it('lists only newer pivots at the Commission address, oldest first', () => {
+    assert.deepEqual(pivotsAfter(LOTL, 300).map((p) => p.sequence), [335, 341, 378]);
+    assert.deepEqual(pivotsAfter(LOTL, 378), []);
+  });
+
+  it('walks from the older keys to the keys of the Official Journal', async () => {
+    const fetched: string[] = [];
+    const walk = await followPivots(LOTL, (url) => (fetched.push(url), url === PIVOT_URL_378 ? Promise.resolve(PIVOT_378) : Promise.reject(new Error('x'))), KEYS_341, 341);
+    assert.deepEqual(fetched, [PIVOT_URL_378]);
+    assert.deepEqual(walk.pivots, [378]);
+    assert.deepEqual([...walk.keys].sort(), [...LOTL_SIGNER_SHA256].sort());
+  });
+
+  it('stops at a changed pivot, a pivot signed by other keys or a wrong sequence number', async () => {
+    const original = new TextDecoder().decode(PIVOT_378);
+    const changed = original.replace('<Name xml:lang="en">European Commission</Name>', '<Name xml:lang="en">European Commissiom</Name>');
+    assert.notEqual(changed, original);
+    const forged = new TextEncoder().encode(changed);
+    await assert.rejects(followPivots(LOTL, () => Promise.resolve(forged), KEYS_341, 341), /digest does not match/u);
+    await assert.rejects(followPivots(LOTL, () => Promise.resolve(PIVOT_378), ['0'.repeat(64)], 341), /trusted key/u);
+    const renamed = new TextEncoder().encode(new TextDecoder().decode(LOTL).replace('eu-lotl-pivot-378.xml', 'eu-lotl-pivot-390.xml'));
+    await assert.rejects(followPivots(renamed, () => Promise.resolve(PIVOT_378), KEYS_341, 341), /another sequence number/u);
+  });
+});
+
+describe('matching by key identifier', () => {
+  it('finds a service the list names only by its key identifier', async () => {
+    const { chain } = await stampChain();
+    const id = computedKeyId(chain[1] as X509Certificate) as string;
+    const services: Service[] = [{ provider: 'P', name: 'S', certificates: [], keyIds: [id], periods: [{ type: QTST, status: GRANTED, from: new Date('2021-01-01T00:00:00Z') }] }];
+    assert.equal(statusAt(services, chain, new Date('2026-12-13T00:00:00Z')).outcome, 'granted');
+    assert.equal(statusAt([{ ...services[0] as Service, keyIds: ['00'.repeat(20)] }], chain, new Date('2026-12-13T00:00:00Z')).outcome, 'not-listed');
   });
 });

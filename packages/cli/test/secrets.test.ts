@@ -106,6 +106,22 @@ describe('reading secrets', () => {
     await assert.rejects(readSecret({ source: 'env', name: 'TSA_TOKEN' }, { TSA_TOKEN: '' }), SecretError);
   });
 
+  it('reads the Windows Credential Manager (simulated) without putting the name into the script', async () => {
+    let seen: { command: string; args: readonly string[]; target?: string } | undefined;
+    const tool: ProgramRunner = (command, args, env) => {
+      seen = { command, args, ...(env?.['PRINT_TO_PDF_CRED_TARGET'] === undefined ? {} : { target: env['PRINT_TO_PDF_CRED_TARGET'] }) };
+      return Promise.resolve(env?.['PRINT_TO_PDF_CRED_TARGET'] === 'Example TSA' ? { code: 0, stdout: `alice\n${SECRET}`, stderr: '' } : { code: 44, stdout: '', stderr: '' });
+    };
+    const name = 'Example TSA"; Remove-Item x; "';
+    await assert.rejects(readSecret({ source: 'wincred', name }, {}, tool, 'win32'), (e: unknown) => e instanceof SecretError && e.reason === 'not-found');
+    assert.equal(seen?.command, 'powershell.exe');
+    assert.equal(seen?.target, name);
+    assert.ok(!seen?.args.join(' ').includes('Remove-Item'));
+    assert.deepEqual(await readSecret({ source: 'wincred', name: 'Example TSA' }, {}, tool, 'win32'), { value: SECRET, account: 'alice' });
+    await assert.rejects(readSecret({ source: 'wincred', name: 'x' }, {}, tool, 'darwin'), (e: unknown) => e instanceof SecretError && e.reason === 'unsupported');
+    assert.deepEqual(parseSecretRef('wincred:My TSA'), { source: 'wincred', name: 'My TSA' });
+  });
+
   it('builds Basic and Bearer headers', async () => {
     const basic = await resolveCredentials({ kind: 'basic', secret: { source: 'keychain', name: 'Example TSA' } }, {}, fakeKeychain, 'darwin');
     assert.equal(basic.kind, 'header');

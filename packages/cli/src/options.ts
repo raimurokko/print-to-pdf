@@ -144,7 +144,9 @@ export function parseAuthSpec(
     if (values.user !== undefined) throw new OptionError('tsa-auth');
     return { kind, secret };
   }
-  if (values.user === undefined && secret.source !== 'keychain') throw new OptionError('tsa-auth');
+  // The keychain and the Windows Credential Manager store a user name with
+  // the secret; other sources need --tsa-user.
+  if (values.user === undefined && secret.source !== 'keychain' && secret.source !== 'wincred') throw new OptionError('tsa-auth');
   return values.user === undefined ? { kind, secret } : { kind, secret, user: values.user };
 }
 

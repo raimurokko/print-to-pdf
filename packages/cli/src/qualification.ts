@@ -14,7 +14,26 @@
  */
 import { TOOL_NAME, TOOL_VERSION, TIMESTAMP_NAME } from '@print-to-pdf/core';
 import type { StampResult } from './timestamp.ts';
-import { LOTL_ANCHOR, type ListCheck } from './trustedlist.ts';
+import { loadReferences } from './references.ts';
+import { LOTL_ANCHOR, type ListCheck, type ListInfo } from './trustedlist.ts';
+
+/**
+ * What: The dates of a list for the record: issued, next update, fetched,
+ *   checked, and whether it was out of date.
+ * Why: Shows on which state of the list the result rests (see the
+ *   currency rules for reference data).
+ * Security/quality: Pure; only public list data.
+ */
+function listDates(info: ListInfo): Record<string, unknown> {
+  return {
+    issued: info.issued,
+    ...(info.nextUpdate === undefined ? {} : { nextUpdate: info.nextUpdate }),
+    ...(info.fetchedAt === undefined ? {} : { fetchedAt: info.fetchedAt }),
+    checkedAt: info.checkedAt,
+    expired: info.expired,
+    stale: info.stale,
+  };
+}
 
 /** How well "qualified" is backed, strongest first. */
 export type QualifiedLevel = 'verified-by-trusted-list' | 'stated-by-authority' | 'stated-by-user' | 'no';
@@ -27,6 +46,18 @@ export const TIMESTAMP_CHECK_SCHEMA_VERSION = 1;
  * Why: One rule for saving and for later checks.
  * Security/quality: Pure; the trusted list wins only with "granted".
  */
+/**
+ * What: Publication date of the trust anchor and when it was last checked
+ *   against the Official Journal, from references.json.
+ * Why: The anchor is compiled into the tool; its age matters.
+ * Security/quality: Left out if the file is not available.
+ */
+function anchorDates(): Record<string, string> {
+  const anchor = loadReferences().find((r) => r.id === 'eu-lotl-anchor');
+  if (anchor === undefined) return {};
+  return { ...(anchor.asOf === undefined ? {} : { anchorPublished: anchor.asOf }), anchorCheckedAt: anchor.checkedAt };
+}
+
 export function qualifiedLevel(list: ListCheck | undefined, authorityStatement: boolean, userStatement: boolean): QualifiedLevel {
   if (list?.outcome === 'granted') return 'verified-by-trusted-list';
   if (authorityStatement) return 'stated-by-authority';
@@ -77,10 +108,11 @@ export function qualificationRecord(
             checked: true,
             outcome: list.outcome,
             anchor: LOTL_ANCHOR,
-            ...(list.lotl === undefined ? {} : { lotl: { sequence: list.lotl.sequence, issued: list.lotl.issued, url: list.lotl.url, stale: list.lotl.stale } }),
+            ...anchorDates(),
+            ...(list.lotl === undefined ? {} : { lotl: { sequence: list.lotl.sequence, url: list.lotl.url, ...listDates(list.lotl) } }),
             ...(list.list === undefined
               ? {}
-              : { list: { territory: list.list.territory, sequence: list.list.sequence, issued: list.list.issued, url: list.list.url, signer: list.list.signer, stale: list.list.stale } }),
+              : { list: { territory: list.list.territory, sequence: list.list.sequence, url: list.list.url, signer: list.list.signer, ...listDates(list.list) } }),
             ...(list.provider === undefined ? {} : { provider: list.provider }),
             ...(list.service === undefined ? {} : { service: list.service }),
             ...(list.status === undefined ? {} : { status: list.status }),

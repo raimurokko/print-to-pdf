@@ -1,0 +1,146 @@
+{
+  "schema": "print-to-pdf/references",
+  "schemaVersion": 1,
+  "description": "Outside data this tool relies on, with when its content was issued (asOf), when this copy or value was last changed (updatedAt), when it was last confirmed against the source (checkedAt) and, where the source states it, until when it is valid (validUntil). Values must equal the constants in the code (a test checks this). \"npm run refs:check\" checks everything live and updates checkedAt; changed values are reported, never taken over automatically.",
+  "references": [
+    {
+      "id": "eu-lotl-anchor",
+      "name": "Keys that may sign the EU list of trusted lists (SHA-256 of the certificates)",
+      "nameDe": "Schlüssel, die die EU-Liste der Vertrauenslisten signieren dürfen (SHA-256 der Zertifikate)",
+      "source": "https://eur-lex.europa.eu/eli/C/2026/1944/oj",
+      "value": {
+        "publication": "OJ C/2026/1944",
+        "sha256": [
+          "c0641c4f7d56c431b1c924742db7fce9c1eef7d7fd212113a2768486b3abcdc5",
+          "e0a620fbb6747362bb933ac44169d676a553444716cf5f31605f12a22b8396b1",
+          "df7e29360c34b2b8d6d5f40325c1d4d12c9922cecd33b7407674a74b2b3ca1e5",
+          "b63d416744e7098bf9ec2caa596a93bc2468e37f8284ba65ecc061711bcbaa18",
+          "236103f03a8031ae8f47f9059bf8de38564cdbfebedde4a597d50f8980aa653b",
+          "d2064fdd70f6982dcc516b86d9d5c56aea939417c624b2e478c0b29de54f8474"
+        ]
+      },
+      "asOf": "2026-04-15",
+      "updatedAt": "2026-12-13",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 30
+    },
+    {
+      "id": "eu-lotl",
+      "name": "EU list of trusted lists (loaded at run time, cached for one day)",
+      "nameDe": "EU-Liste der Vertrauenslisten (beim Lauf geladen, einen Tag zwischengespeichert)",
+      "source": "https://ec.europa.eu/tools/lotl/eu-lotl.xml",
+      "value": {
+        "sequence": 399
+      },
+      "asOf": "2026-12-01",
+      "validUntil": "2027-05-26",
+      "updatedAt": "2026-12-13",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 30
+    },
+    {
+      "id": "verapdf-image",
+      "name": "veraPDF container image (PDF/A check), pinned by digest",
+      "nameDe": "veraPDF-Container-Image (PDF/A-Prüfung), per Digest festgelegt",
+      "source": "https://hub.docker.com/r/verapdf/cli",
+      "value": {
+        "image": "verapdf/cli@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733",
+        "version": "1.30.4"
+      },
+      "updatedAt": "2026-12-12",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 90
+    },
+    {
+      "id": "tsa-default",
+      "name": "Built-in free time-stamp authorities (not qualified)",
+      "nameDe": "Eingebaute kostenlose Zeitstempelstellen (nicht qualifiziert)",
+      "source": "http://timestamp.digicert.com",
+      "value": [
+        {
+          "name": "DigiCert",
+          "url": "http://timestamp.digicert.com"
+        },
+        {
+          "name": "Sectigo",
+          "url": "https://timestamp.sectigo.com"
+        }
+      ],
+      "updatedAt": "2026-12-12",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 30
+    },
+    {
+      "id": "time-sources",
+      "name": "Built-in NTS time servers",
+      "nameDe": "Eingebaute NTS-Zeitserver",
+      "source": "https://www.ptb.de/",
+      "value": {
+        "de": [
+          "ptbtime1.ptb.de",
+          "ptbtime2.ptb.de",
+          "ptbtime3.ptb.de",
+          "ptbtime4.ptb.de"
+        ],
+        "at": [
+          "bevtime1.metrologie.at",
+          "bevtime2.metrologie.at"
+        ],
+        "se": [
+          "nts.netnod.se"
+        ],
+        "nl": [
+          "nts.time.nl"
+        ]
+      },
+      "updatedAt": "2026-12-12",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 30
+    },
+    {
+      "id": "filter-lists",
+      "name": "Ad and tracker filter lists (loaded at run time, cached for a week)",
+      "nameDe": "Werbe- und Trackerfilterlisten (beim Lauf geladen, eine Woche zwischengespeichert)",
+      "source": "https://github.com/ghostery/adblocker",
+      "value": {
+        "base": "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/",
+        "version": "master (no fixed version yet)",
+        "lists": [
+          "easylist/easylist.txt",
+          "easylist/easyprivacy.txt",
+          "easylist/easylist-cookie.txt",
+          "peter-lowe/serverlist.txt",
+          "ublock-origin/badware.txt",
+          "ublock-origin/filters.txt",
+          "ublock-origin/filters-2020.txt",
+          "ublock-origin/filters-2021.txt",
+          "ublock-origin/filters-2022.txt",
+          "ublock-origin/filters-2023.txt",
+          "ublock-origin/filters-2024.txt",
+          "ublock-origin/privacy.txt",
+          "ublock-origin/quick-fixes.txt",
+          "ublock-origin/resource-abuse.txt",
+          "ublock-origin/unbreak.txt",
+          "ublock-origin/annoyances-cookies.txt"
+        ]
+      },
+      "updatedAt": "2026-12-12",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 30
+    },
+    {
+      "id": "media-list",
+      "name": "Checked media list",
+      "nameDe": "Geprüfte Medienliste",
+      "source": "sites/media.json",
+      "value": {
+        "sources": 117
+      },
+      "asOf": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "checkedAt": "2026-12-13",
+      "note": "oldest source check 2026-12-13",
+      "checkEveryDays": 31
+    }
+  ]
+}

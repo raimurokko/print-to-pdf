@@ -23,6 +23,7 @@ import { describeRef, resolveCredentials, SecretError, type Credentials } from '
 import { DEFAULT_AUTHORITIES, stampBytes } from './timestamp.ts';
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
+import { loadReferences, overdue } from './references.ts';
 import { cliMessages } from './messages.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
 import { packBundle, rebuildIndex, saveBundle } from './writer.ts';
@@ -113,7 +114,10 @@ function countIds(capture: Capture): number {
  */
 function listDetail(list: ListCheck | undefined): string {
   if (list === undefined) return '';
-  if (list.outcome === 'granted') return `${list.list?.territory ?? ''} ${list.list?.sequence ?? ''}: ${list.provider ?? ''} – ${list.service ?? ''}`.trim();
+  if (list.outcome === 'granted') {
+    const stale = list.list?.stale === true || list.lotl?.stale === true ? ' – older copy of the list (download failed)' : '';
+    return `${list.list?.territory ?? ''} ${list.list?.sequence ?? ''}: ${list.provider ?? ''} – ${list.service ?? ''}${stale}`.trim();
+  }
   return list.problem ?? list.outcome;
 }
 
@@ -168,6 +172,11 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
   if (options.version) {
     io.out(`${TOOL_NAME} ${TOOL_VERSION}`);
+    const refs = loadReferences();
+    if (refs.length > 0) {
+      io.out(m.referencesHeader);
+      for (const r of refs) io.out(m.referenceLine(options.locale === 'de' ? (r.nameDe ?? r.name) : r.name, r.asOf, r.checkedAt));
+    }
     return EXIT.ok;
   }
   const indexLists = trustedLists();
@@ -316,6 +325,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     else io.out(m.clockSynced(clock.method, `${TIME_SOURCES[options.timeSource]?.label ?? ''} ${clock.server ?? ''}`.trim(), clockOffsetMs));
   }
   const now = (): Date => new Date(Date.now() - clockOffsetMs);
+  // Built-in keys, addresses and lists may be out of date in an old copy of
+  // the tool; say so before saving, without stopping.
+  const late = overdue(loadReferences());
+  if (late.length > 0) io.err(m.referencesOverdue(late.map((r) => `${options.locale === 'de' ? (r.nameDe ?? r.name) : r.name} (${r.checkedAt})`)));
   const authorities = options.tsa === undefined ? DEFAULT_AUTHORITIES : [options.tsa];
   // Trusted lists are only loaded for the user's own authority, and only
   // when a time-stamp needs them.
