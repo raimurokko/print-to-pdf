@@ -19,7 +19,7 @@
         "words": 561,
         "removedBlocks": 13,
         "tables": 0,
-        "published": false,
+        "published": true,
         "status": "ok"
       }
     },
@@ -119,7 +119,7 @@
         "words": 433,
         "removedBlocks": 0,
         "tables": 0,
-        "published": false,
+        "published": true,
         "status": "ok"
       }
     },
@@ -215,7 +215,7 @@
         "words": 175,
         "removedBlocks": 0,
         "tables": 0,
-        "published": false,
+        "published": true,
         "status": "ok"
       }
     },
@@ -444,7 +444,7 @@
         "words": 256,
         "removedBlocks": 0,
         "tables": 2,
-        "published": false,
+        "published": true,
         "status": "ok"
       }
     },
@@ -1296,7 +1296,7 @@
         "words": 1535,
         "removedBlocks": 3,
         "tables": 0,
-        "published": false,
+        "published": true,
         "status": "ok"
       }
     },
@@ -1614,10 +1614,10 @@
         "date": "2026-12-13",
         "tool": "0.6.0",
         "rules": 3,
-        "words": 684,
+        "words": 366,
         "removedBlocks": 0,
         "tables": 0,
-        "published": false,
+        "published": true,
         "status": "ok"
       }
     },
@@ -1746,7 +1746,7 @@
         "words": 444,
         "removedBlocks": 1,
         "tables": 0,
-        "published": false,
+        "published": true,
         "status": "ok"
       }
     },
@@ -2151,7 +2151,7 @@
         "words": 356,
         "removedBlocks": 1,
         "tables": 0,
-        "published": false,
+        "published": true,
         "status": "ok"
       },
       "feed": "https://www.alchourouk.com/rss"

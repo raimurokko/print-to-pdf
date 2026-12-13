@@ -20,7 +20,8 @@
           "description": "Date or date and time as the page states it, in ISO 8601 form; the time zone is kept as stated and may be missing",
           "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:\\d{2})?)?$"
         },
-        "origin": { "$ref": "#/$defs/origin" }
+        "origin": { "$ref": "#/$defs/origin" },
+        "confidence": { "enum": ["low"], "description": "low: read from the visible text by pattern (origin text-pattern…), because the page gives no machine-readable date; check it in the PDF" }
       }
     }
   },

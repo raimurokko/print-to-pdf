@@ -225,7 +225,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.6.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.6.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -343,14 +343,14 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.6.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.6.1", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
 
 - `url` – angefragte Adresse; `finalUrl` – Adresse nach Weiterleitungen
 - `retrieval.retrievedAt` – Abrufzeit mit Zeitzone; `clock` sagt, woher die Uhrzeit stammt: `nts` = geschützt von einem Zeitserver, `ntp` = ungeschützt von einem Zeitserver, `system` = nur die Uhr des Rechners. `offsetMs` ist die Abweichung der Rechneruhr in Millisekunden; sie ist in `retrievedAt` bereits ausgeglichen
-- `page` – was die Seite **über sich selbst** sagt: Veröffentlichungs- und Änderungsdatum (`published`, `modified`, jeweils mit Fundstelle in `origin`, z. B. `json-ld` oder `meta:article:published_time`), Autorinnen und Autoren, Herausgeber, Sprache, kanonische Adresse, Beschreibung, Schlagwörter und die Links aus dem Artikeltext. Diese Angaben stammen von der Seite und sind **nicht geprüft**
+- `page` – was die Seite **über sich selbst** sagt: Veröffentlichungs- und Änderungsdatum (`published`, `modified`, jeweils mit Fundstelle in `origin`, z. B. `json-ld` oder `meta:article:published_time`; steht das Datum nur als Text auf der Seite, etwa „Datum 10.08.2022“, wird es aus dem Text gelesen: `origin` ist dann `text-pattern` bzw. `text-pattern:first-date` (ohne Beschriftung, erstes Datum am Textanfang) und `"confidence": "low"` – bitte im PDF nachsehen), Autorinnen und Autoren, Herausgeber, Sprache, kanonische Adresse, Beschreibung, Schlagwörter und die Links aus dem Artikeltext. Diese Angaben stammen von der Seite und sind **nicht geprüft**
 - `page.identifiers` – **Kennungen**, nach festen Regeln im sichtbaren Artikeltext gefunden: CVE- und CWE-Nummern, MITRE-ATT&CK-Kennungen, Prüfsummen (MD5, SHA-1, SHA-256), IP-Adressen und Domains. Es sind **Kandidaten** (eine Versionsnummer kann wie eine IP-Adresse aussehen). Adressen und Domains sind **entschärft** geschrieben (`evil[.]example`), damit sie nicht versehentlich anklickbar sind
 - `files` – die Dateien mit **tatsächlichem** Namen und Prüfsumme; die Textfassung ist mit `"derived": true` als abgeleitet markiert; bei PDFs unter `pdfa` die PDF/A-Stufe und ob sie geprüft wurde (siehe unten)
 - `marking.tlp` – Weitergabe-Kennzeichen nach [TLP 2.0](https://www.first.org/tlp/): wer den Beleg erhalten darf (Standard `TLP:CLEAR` = ohne Einschränkung). Das Kennzeichen steht auch oben und unten auf **jeder Seite** des PDFs, in den Farben von TLP 2.0 auf schwarzem Grund

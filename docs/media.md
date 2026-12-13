@@ -8,17 +8,17 @@ The command line runs without sign-in and without cookies. "consent wall" and "p
 
 | Country | Source | Kind | Lang | Last check | Result | Words | Removed | Tables | Date found | Note |
 |---|---|---|---|---|---|---|---|---|---|---|
-| AT | [CERT.at](https://www.cert.at/) | authority | de | 2026-12-13 | ✅ ok | 561 | 13 | 0 | no |  |
+| AT | [CERT.at](https://www.cert.at/) | authority | de | 2026-12-13 | ✅ ok | 561 | 13 | 0 | yes |  |
 | AT | [ORF.at](https://orf.at/) | news | de | 2026-12-13 | ✅ ok | 803 | 0 | 0 | yes |  |
 | AT | [DER STANDARD](https://www.derstandard.at/) | news | de | 2026-12-13 | 🔒 consent wall | 140 | 0 | 0 | no | sent to a consent page – use the extension |
 | AT | [futurezone.at](https://futurezone.at/) | tech-press | de | 2026-12-13 | ✅ ok | 3475 | 15 | 0 | yes |  |
 | AT | [Die Presse](https://www.diepresse.com/) | news | de | 2026-12-13 | ✅ ok | 473 | 0 | 0 | yes |  |
-| CH | [Bundesamt für Cybersicherheit (BACS)](https://www.ncsc.admin.ch/ncsc/de/home.html) | authority | de | 2026-12-13 | ✅ ok | 433 | 0 | 0 | no |  |
+| CH | [Bundesamt für Cybersicherheit (BACS)](https://www.ncsc.admin.ch/ncsc/de/home.html) | authority | de | 2026-12-13 | ✅ ok | 433 | 0 | 0 | yes |  |
 | CH | [Neue Zürcher Zeitung](https://www.nzz.ch/) | news | de | 2026-12-13 | ✅ ok | 1000 | 1 | 0 | yes |  |
 | CH | [SRF News](https://www.srf.ch/news) | news | de | 2026-12-13 | ✅ ok | 622 | 2 | 0 | yes |  |
 | CH | [inside-it.ch](https://www.inside-it.ch/) | tech-press | de | 2026-12-13 | ✅ ok | 286 | 2 | 0 | yes |  |
 | CH | [RTS Info](https://www.rts.ch/info/) | news | fr | 2026-12-13 | ❔ no feed or sitemap | – | – | – | – | feed: HTTP 406 |
-| DE | [BSI](https://www.bsi.bund.de/) | authority | de | 2026-12-13 | ✅ ok | 175 | 0 | 0 | no |  |
+| DE | [BSI](https://www.bsi.bund.de/) | authority | de | 2026-12-13 | ✅ ok | 175 | 0 | 0 | yes |  |
 | DE | [heise security](https://www.heise.de/security/) | security-press | de | 2026-12-13 | ✅ ok | 311 | 0 | 0 | yes |  |
 | DE | [Golem.de](https://www.golem.de/) | tech-press | de | 2026-12-13 | 🔒 consent wall | 234 | 0 | 0 | no | sent to a consent page – use the extension |
 | DE | [netzpolitik.org](https://netzpolitik.org/) | news | de | 2026-12-13 | ✅ ok | 966 | 2 | 0 | yes |  |
@@ -30,7 +30,7 @@ The command line runs without sign-in and without cookies. "consent wall" and "p
 | EU | [Europol](https://www.europol.europa.eu/) | authority | en | 2026-12-13 | ✅ ok | 381 | 0 | 0 | yes |  |
 | EU | [Euractiv](https://www.euractiv.com/) | news | en | 2026-12-13 | ⛔ blocked | – | – | – | – | The server answered with status 403 |
 | EU | [POLITICO Europe](https://www.politico.eu/) | news | en | 2026-12-13 | ⛔ blocked | – | – | – | – | The server answered with status 403 |
-| FR | [CERT-FR (ANSSI)](https://www.cert.ssi.gouv.fr/) | authority | fr | 2026-12-13 | ✅ ok | 256 | 0 | 2 | no |  |
+| FR | [CERT-FR (ANSSI)](https://www.cert.ssi.gouv.fr/) | authority | fr | 2026-12-13 | ✅ ok | 256 | 0 | 2 | yes |  |
 | FR | [Le Monde](https://www.lemonde.fr/) | news | fr | 2026-12-13 | ⛔ blocked | 76 | 0 | 0 | no | bot check page (CAPTCHA) – use the extension |
 | FR | [franceinfo](https://www.francetvinfo.fr/) | news | fr | 2026-12-13 | ✅ ok | 269 | 1 | 0 | yes |  |
 | FR | [LeMagIT](https://www.lemagit.fr/) | security-press | fr | 2026-12-13 | ✅ ok | 385 | 0 | 0 | yes |  |
@@ -85,7 +85,7 @@ The command line runs without sign-in and without cookies. "consent wall" and "p
 | US | [BleepingComputer](https://www.bleepingcomputer.com/) | security-press | en | 2026-12-13 | ⛔ blocked | – | – | – | – | The server answered with status 403 |
 | US | [The Record](https://therecord.media/) | security-press | en | 2026-12-13 | ✅ ok | 481 | 2 | 0 | yes |  |
 | US | [SecurityWeek](https://www.securityweek.com/) | security-press | en | 2026-12-13 | ✅ ok | 449 | 0 | 0 | yes |  |
-| US | [Krebs on Security](https://krebsonsecurity.com/) | security-press | en | 2026-12-13 | ✅ ok | 1535 | 3 | 0 | no |  |
+| US | [Krebs on Security](https://krebsonsecurity.com/) | security-press | en | 2026-12-13 | ✅ ok | 1535 | 3 | 0 | yes |  |
 | US | [Dark Reading](https://www.darkreading.com/) | security-press | en | 2026-12-13 | ⛔ blocked | – | – | – | – | The server answered with status 403 |
 | US | [CNN](https://edition.cnn.com/) | news | en | 2026-12-13 | ❔ no feed or sitemap | – | – | – | – | feed: HTTP 404 |
 | US | [The New York Times](https://www.nytimes.com/) | news | en | 2026-12-13 | ⛔ blocked | – | – | – | – | The server answered with status 403 |
@@ -112,14 +112,14 @@ The command line runs without sign-in and without cookies. "consent wall" and "p
 | CN | [新华网 (Xinhua)](https://www.news.cn/) | news | zh | 2026-12-13 | ✅ ok | 215 | 2 | 0 | no |  |
 | CN | [人民网 (People's Daily)](http://www.people.com.cn/) | news | zh | 2026-12-13 | ❔ no feed or sitemap | – | – | – | – | feed: HTTP 404 |
 | CN | [China Daily](https://www.chinadaily.com.cn/) | news | en | 2026-12-13 | ❔ no feed or sitemap | – | – | – | – | feed: HTTP 404 |
-| CN | [Global Times](https://www.globaltimes.cn/) | news | en | 2026-12-13 | ✅ ok | 684 | 0 | 0 | no |  |
+| CN | [Global Times](https://www.globaltimes.cn/) | news | en | 2026-12-13 | ✅ ok | 366 | 0 | 0 | yes |  |
 | CN | [澎湃新闻 (The Paper)](https://www.thepaper.cn/) | news | zh | 2026-12-13 | ❔ no feed or sitemap | – | – | – | – | feed: HTTP 404 |
 | CN | [CNCERT/CC](https://www.cert.org.cn/) | authority | zh | 2026-12-13 | ❔ no feed or sitemap | – | – | – | – | feed: HTTP 404 |
 | HK | [South China Morning Post](https://www.scmp.com/) | news | en | 2026-12-13 | ⛔ blocked | – | – | – | – | The server answered with status 403 |
 | IN | [The Hindu](https://www.thehindu.com/) | news | en | 2026-12-13 | ✅ ok | 444 | 1 | 0 | yes |  |
 | IN | [The Times of India](https://timesofindia.indiatimes.com/) | news | en | 2026-12-13 | ✅ ok | 1046 | 0 | 0 | yes |  |
 | IN | [MediaNama](https://www.medianama.com/) | tech-press | en | 2026-12-13 | ✅ ok | 437 | 0 | 0 | yes |  |
-| JP | [JPCERT/CC](https://www.jpcert.or.jp/english/) | authority | en | 2026-12-13 | ✅ ok | 444 | 1 | 0 | no |  |
+| JP | [JPCERT/CC](https://www.jpcert.or.jp/english/) | authority | en | 2026-12-13 | ✅ ok | 444 | 1 | 0 | yes |  |
 | JP | [The Japan Times](https://www.japantimes.co.jp/) | news | en | 2026-12-13 | ✅ ok | 130 | 0 | 0 | yes |  |
 | JP | [NHK WORLD-JAPAN](https://www3.nhk.or.jp/nhkworld/) | news | en | 2026-12-13 | ❔ no feed or sitemap | – | – | – | – | feed: HTTP 404 |
 | KR | [The Korea Herald](https://www.koreaherald.com/) | news | en | 2026-12-13 | ✅ ok | 224 | 0 | 0 | yes |  |
@@ -146,7 +146,7 @@ The command line runs without sign-in and without cookies. "consent wall" and "p
 | NG | [Premium Times](https://www.premiumtimesng.com/) | news | en | 2026-12-13 | ✅ ok | 200 | 1 | 1 | yes |  |
 | TN | [Business News (Tunisie)](https://www.businessnews.com.tn/) | news | fr | 2026-12-13 | ✅ ok | 329 | 0 | 0 | yes |  |
 | TN | [Webdo](https://www.webdo.tn/) | news | fr | 2026-12-13 | ✅ ok | 557 | 0 | 0 | yes |  |
-| TN | [الشروق (Al Chourouk)](https://www.alchourouk.com/) | news | ar | 2026-12-13 | ✅ ok | 356 | 1 | 0 | no |  |
+| TN | [الشروق (Al Chourouk)](https://www.alchourouk.com/) | news | ar | 2026-12-13 | ✅ ok | 356 | 1 | 0 | yes |  |
 | ZA | [MyBroadband](https://mybroadband.co.za/) | tech-press | en | 2026-12-13 | ❔ no feed or sitemap | – | – | – | – | feed: HTTP 403 |
 | ZA | [ITWeb](https://www.itweb.co.za/) | tech-press | en | 2026-12-13 | ✅ ok | 1061 | 1 | 0 | yes |  |
 | ZA | [News24](https://www.news24.com/) | news | en | 2026-12-13 | ⚠️ short text | 94 | 0 | 0 | yes | very short text – check by hand |

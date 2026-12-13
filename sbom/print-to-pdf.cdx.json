@@ -1,14 +1,14 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:1b50ac3e-c285-561a-a249-12205ec97342",
+  "serialNumber": "urn:uuid:d6095456-b228-5b96-a5e4-dbff025ecfef",
   "version": 1,
   "metadata": {
     "component": {
       "type": "application",
       "bom-ref": "print-to-pdf",
       "name": "print-to-pdf",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "licenses": [
         {
           "license": {

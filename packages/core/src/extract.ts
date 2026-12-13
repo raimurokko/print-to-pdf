@@ -15,6 +15,7 @@
  *   scripts or load resources. A failure never stops a capture: the reason
  *   is returned instead.
  */
+import { datesFromText } from './textdate.ts';
 import { cleanText, parseWebUrl, redactUrl } from './text.ts';
 import { CLEANING_RULES_VERSION, cleanMarkdown } from './mdclean.ts';
 import { stripSiteSuffix } from './filename.ts';
@@ -28,6 +29,11 @@ export interface DatedValue {
   readonly value: string;
   /** For example "json-ld", "meta:article:published_time", "time-element". */
   readonly origin: string;
+  /**
+   * "low" when the date was read from the visible text by pattern (the page
+   * gives no machine-readable date); missing for dates the page states as data.
+   */
+  readonly confidence?: 'low';
 }
 
 /** A link from the article text. */
@@ -80,6 +86,7 @@ interface RawPage {
   times?: unknown;
   timePublished?: unknown;
   timeModified?: unknown;
+  dateText?: unknown;
   markdown?: unknown;
   text?: unknown;
   links?: unknown;
@@ -122,6 +129,26 @@ function pageScript(Readability: any, TurndownService: any, doc: any): unknown {
   // articles in a side bar, and a wrong date is worse than none.
   out.timePublished = doc.querySelector('time[itemprop="datePublished" i][datetime]')?.getAttribute('datetime') ?? '';
   out.timeModified = doc.querySelector('time[itemprop="dateModified" i][datetime]')?.getAttribute('datetime') ?? '';
+  // The start of the visible text, for pages that state their date only as
+  // words ("Datum 10.08.2022"). Navigation, side bars and footers are left
+  // out; text nodes are joined with spaces so that words do not run together.
+  try {
+    const part = scope?.cloneNode(true);
+    for (const el of Array.from(part?.querySelectorAll('script, style, noscript, template, nav, aside, footer, form, button, select') ?? []) as any[]) el.remove();
+    const pieces: string[] = [];
+    let length = 0;
+    const walker = doc.createTreeWalker(part, 4);
+    for (let node = walker.nextNode(); node !== null && length < 4000; node = walker.nextNode()) {
+      const text = String(node.nodeValue ?? '').trim();
+      if (text !== '') {
+        pieces.push(text);
+        length += text.length + 1;
+      }
+    }
+    out.dateText = pieces.join(' ').slice(0, 4000);
+  } catch (error) {
+    errors.push(`date text: ${(error as Error).message}`);
+  }
   let html = '';
   try {
     // Pre-cleaning on the copy: players, adverts, share, newsletter,
@@ -431,6 +458,11 @@ export function pageFacts(raw: RawPage, pageUrl: string): PageFacts {
     ['meta:dateModified', meta('datemodified')],
     ['time-element:dateModified', raw.timeModified],
   ]);
+  // Last resort: a date written in the visible text, marked low confidence.
+  const fromText = published === undefined || modified === undefined ? datesFromText(typeof raw.dateText === 'string' ? raw.dateText : '') : {};
+  const publishedFinal: DatedValue | undefined =
+    published ?? (fromText.published === undefined ? undefined : { value: fromText.published.value, origin: fromText.published.labelled ? 'text-pattern' : 'text-pattern:first-date', confidence: 'low' });
+  const modifiedFinal: DatedValue | undefined = modified ?? (fromText.modified === undefined ? undefined : { value: fromText.modified.value, origin: 'text-pattern', confidence: 'low' });
   let authors = names(ld['author']);
   if (authors.length === 0) authors = [meta('author'), meta('article:author'), meta('parsely-author')].map(field).filter((a): a is string => a !== undefined && !/^https?:/iu.test(a));
   const publisher = names(ld['publisher'])[0] ?? field(meta('og:site_name'));
@@ -456,8 +488,8 @@ export function pageFacts(raw: RawPage, pageUrl: string): PageFacts {
     }
   }
   return {
-    ...(published === undefined ? {} : { published }),
-    ...(modified === undefined ? {} : { modified }),
+    ...(publishedFinal === undefined ? {} : { published: publishedFinal }),
+    ...(modifiedFinal === undefined ? {} : { modified: modifiedFinal }),
     ...(authors.length === 0 ? {} : { authors: [...new Set(authors)].slice(0, MAX_LIST) }),
     ...(publisher === undefined ? {} : { publisher }),
     ...(section === undefined ? {} : { section }),
@@ -563,7 +595,11 @@ export function articleMarkdown(header: ArticleHeader, body: string): string {
     ...(header.finalUrl === header.url ? [] : [`finalUrl: ${q(header.finalUrl)}`]),
     `retrievedAt: ${q(header.retrievedAt)}`,
     ...(header.facts.published === undefined ? [] : [`published: ${q(header.facts.published.value)}`]),
+    // A date read from the page text by pattern is flagged, so that a reader
+    // or a language model does not take it as a stated fact.
+    ...(header.facts.published?.confidence === 'low' ? ['publishedConfidence: "low (read from page text)"'] : []),
     ...(header.facts.modified === undefined ? [] : [`modified: ${q(header.facts.modified.value)}`]),
+    ...(header.facts.modified?.confidence === 'low' ? ['modifiedConfidence: "low (read from page text)"'] : []),
     ...(header.facts.authors === undefined ? [] : [`authors: [${header.facts.authors.map(q).join(', ')}]`]),
     ...(header.facts.publisher === undefined ? [] : [`publisher: ${q(header.facts.publisher)}`]),
     ...(header.facts.language === undefined ? [] : [`language: ${q(header.facts.language)}`]),

@@ -223,7 +223,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.6.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.6.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -341,14 +341,14 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.6.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.6.1", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
 
 - `url` – requested address; `finalUrl` – address after redirects
 - `retrieval.retrievedAt` – time of retrieval with time zone; `clock` says where the time came from: `nts` = protected, from a time server; `ntp` = not protected, from a time server; `system` = the computer's clock only. `offsetMs` is how far the computer clock was off, in milliseconds; `retrievedAt` is already corrected
-- `page` – what the page says **about itself**: date published and date changed (`published`, `modified`, each with where it was found in `origin`, e.g. `json-ld` or `meta:article:published_time`), authors, publisher, language, canonical address, description, keywords and the links in the article text. These come from the page and are **not checked**
+- `page` – what the page says **about itself**: date published and date changed (`published`, `modified`, each with where it was found in `origin`, e.g. `json-ld` or `meta:article:published_time`; if the page gives the date only as text, such as "Published on 11 December 2026", it is read from the text: `origin` is then `text-pattern` or `text-pattern:first-date` (no label, first date at the start of the text) and `"confidence": "low"` – please check it in the PDF), authors, publisher, language, canonical address, description, keywords and the links in the article text. These come from the page and are **not checked**
 - `page.identifiers` – **identifiers** found by fixed rules in the visible article text: CVE and CWE numbers, MITRE ATT&CK IDs, checksums (MD5, SHA-1, SHA-256), IP addresses and domains. They are **candidates** (a version number can look like an IP address). Addresses and domains are written **defanged** (`evil[.]example`), so they cannot be clicked by accident
 - `files` – the files with their **real** names and checksums; the text version is marked as derived with `"derived": true`; for PDFs, `pdfa` gives the PDF/A level and whether it was checked (see below)
 - `marking.tlp` – sharing label according to [TLP 2.0](https://www.first.org/tlp/): who may receive the capture (default `TLP:CLEAR` = no limits). The label is also printed at the top and bottom of **every page** of the PDF, in the TLP 2.0 colors on black
