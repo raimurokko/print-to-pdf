@@ -73,6 +73,8 @@ export interface CliMessages {
   readonly badCollector: string;
   readonly badWaczKey: string;
   readonly badProfile: string;
+  readonly syncedFolder: (service: string, where: string, refused: boolean) => string;
+  readonly spotlightAdvice: string;
   readonly profileInfo: (level: ProtectionLevel, planned: readonly PlannedProtection[]) => string;
   readonly waczKeyWritten: (file: string, publicKey: string, sha256: string) => string;
   readonly waczKeyProblem: (reason: string) => string;
@@ -152,6 +154,8 @@ const de: CliMessages = {
     '  --lang <de|en>        Sprache für Ausgabe und PDF (Standard: aus LANG)',
     '  --profile <Stufe>     Schutzstufe: standard, elevated (erhöht), high-risk (hochrisiko);',
     '                        auch über PRINT_TO_PDF_PROFILE (Standard: standard)',
+    '  --allow-synced-folder auch in einen Cloud-Ordner speichern (iCloud, OneDrive …),',
+    '                        den die Stufe sonst ablehnt',
     '  --out, -o <Ordner>    Zielordner (Standard: ~/Downloads;',
     '                        auch über die Variable PRINT_TO_PDF_OUT)',
     '  --no-adblock          Werbung nicht herausfiltern (Seite wie geliefert)',
@@ -321,6 +325,11 @@ const de: CliMessages = {
   badTag: 'Ein Schlagwort hat 1 bis 64 Zeichen: Buchstaben, Ziffern, Leerzeichen und . _ -',
   badCollector:
     'Angaben zur erfassenden Person: --collector und --persona höchstens 100 Zeichen ohne Steuerzeichen. --collector-name und --collector-ip (gültige IP) nur zusammen mit --private-record.',
+  syncedFolder: (service, where, refused) =>
+    refused
+      ? `Der Zielordner wird von ${service} abgeglichen (${where}). Belege würden auf fremde Server kopiert. Diese Schutzstufe speichert dort nicht. Bitte einen anderen Ordner wählen, oder bewusst --allow-synced-folder angeben.`
+      : `Hinweis: Der Zielordner wird von ${service} abgeglichen (${where}). Alle Belege werden damit auch auf dessen Server kopiert.`,
+  spotlightAdvice: 'Hinweis: Spotlight nimmt die Belege in seinen Suchindex auf. Ein Zielordner, dessen Name auf „.noindex“ endet (z. B. Belege.noindex), wird nicht erfasst.',
   badProfile: 'Schutzstufe unbekannt. Möglich sind: standard, elevated (erhöht) oder high-risk (hochrisiko).',
   profileInfo: (level, planned) => {
     const name = { standard: 'Standard', elevated: 'Erhöht', 'high-risk': 'Hochrisiko' }[level];
@@ -401,6 +410,8 @@ const en: CliMessages = {
     '  --lang <de|en>        Language for output and PDF (default: from LANG)',
     '  --profile <level>     protection level: standard, elevated, high-risk;',
     '                        also via PRINT_TO_PDF_PROFILE (default: standard)',
+    '  --allow-synced-folder save into a cloud folder (iCloud, OneDrive …) even',
+    '                        where the level refuses it',
     '  --out, -o <folder>    Output folder (default: ~/Downloads;',
     '                        also set by the variable PRINT_TO_PDF_OUT)',
     '  --no-adblock          Do not filter out adverts (page as delivered)',
@@ -569,6 +580,11 @@ const en: CliMessages = {
   badTag: 'A tag has 1 to 64 characters: letters, digits, spaces and . _ -',
   badCollector:
     'Collector details: --collector and --persona at most 100 characters without control characters. --collector-name and --collector-ip (a valid IP) only together with --private-record.',
+  syncedFolder: (service, where, refused) =>
+    refused
+      ? `The output folder is kept in step by ${service} (${where}). Captures would be copied to outside servers. This protection level does not save there. Please choose another folder, or knowingly add --allow-synced-folder.`
+      : `Note: the output folder is kept in step by ${service} (${where}). Every capture is copied to its servers too.`,
+  spotlightAdvice: 'Note: Spotlight adds the captures to its search index. An output folder whose name ends in ".noindex" (for example Evidence.noindex) is left out.',
   badProfile: 'Unknown protection level. Use standard, elevated or high-risk.',
   profileInfo: (level, planned) => {
     const name = { standard: 'standard', elevated: 'elevated', 'high-risk': 'high-risk' }[level];

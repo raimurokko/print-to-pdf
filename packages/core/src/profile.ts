@@ -41,6 +41,10 @@ export type PlannedProtection =
 export interface LevelDefaults {
   /** Ask every time-stamp authority, not only the first. */
   readonly timestampAll: boolean;
+  /** Refuse an output folder kept in step by a cloud or sync service (else warn). */
+  readonly refuseSyncedFolders: boolean;
+  /** Advise keeping captures out of the macOS Spotlight index. */
+  readonly spotlightAdvice: boolean;
 }
 
 /** What a level means. */
@@ -52,16 +56,16 @@ export interface LevelProfile {
 }
 
 const PROFILES: Readonly<Record<ProtectionLevel, LevelProfile>> = {
-  standard: { level: 'standard', defaults: { timestampAll: false }, planned: [] },
+  standard: { level: 'standard', defaults: { timestampAll: false, refuseSyncedFolders: false, spotlightAdvice: false }, planned: [] },
   elevated: {
     level: 'elevated',
-    defaults: { timestampAll: true },
-    planned: ['encrypted-case', 'refuse-synced-folders', 'encrypted-private-record'],
+    defaults: { timestampAll: true, refuseSyncedFolders: true, spotlightAdvice: true },
+    planned: ['encrypted-case', 'encrypted-private-record'],
   },
   'high-risk': {
     level: 'high-risk',
-    defaults: { timestampAll: true },
-    planned: ['encrypted-case', 'capture-into-case', 'neutral-names', 'refuse-synced-folders', 'no-outside-traces', 'hardware-token', 'encrypted-private-record'],
+    defaults: { timestampAll: true, refuseSyncedFolders: true, spotlightAdvice: true },
+    planned: ['encrypted-case', 'capture-into-case', 'neutral-names', 'no-outside-traces', 'hardware-token', 'encrypted-private-record'],
   },
 };
 

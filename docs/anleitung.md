@@ -325,15 +325,26 @@ Menschen, die Belege sichern, sind sehr verschieden gefährdet. Eine Kanzlei in 
 | Stufe | Für wen typisch | Was sie heute schaltet |
 |---|---|---|
 | `standard` | Kanzlei, Behörde, Recherche in der EU | wie bisher |
-| `elevated` (erhöht) | Redaktion, heikle Themen | Zeitstempel von allen Stellen (`--timestamp-all`) |
-| `high-risk` (hochrisiko) | Arbeit in oder für Länder mit Verfolgung | Zeitstempel von allen Stellen |
+| `elevated` (erhöht) | Redaktion, heikle Themen | Zeitstempel von allen Stellen (`--timestamp-all`); **lehnt Cloud-Ordner ab**; Hinweis zu Spotlight |
+| `high-risk` (hochrisiko) | Arbeit in oder für Länder mit Verfolgung | wie `elevated` |
 
-**Wichtig:** Die Stufen `elevated` und `high-risk` sehen weiteren Schutz vor, den das Werkzeug **noch nicht** bietet: eine verschlüsselte Akte, Erfassung direkt in diese Akte, neutrale Namen, Ablehnung von Cloud-Ordnern, keine Spuren außerhalb der Akte und Schlüssel auf einem Hardware-Token. Das Werkzeug sagt das bei jedem Start deutlich. Bis dahin gilt:
+**Wichtig:** Die Stufen `elevated` und `high-risk` sehen weiteren Schutz vor, den das Werkzeug **noch nicht** bietet: eine verschlüsselte Akte, Erfassung direkt in diese Akte, neutrale Namen, keine Spuren außerhalb der Akte und Schlüssel auf einem Hardware-Token. Das Werkzeug sagt das bei jedem Start deutlich. Bis dahin gilt:
 - Legen Sie den Zielordner in einen **verschlüsselten Bereich** (z. B. einen verschlüsselten Container oder ein verschlüsseltes Laufwerk) und **nicht** in einen Ordner, den iCloud, OneDrive oder Dropbox abgleicht.
 - Die **versiegelte Aufzeichnung** (`--private-record`) schaltet keine Stufe ein, denn sie läge sonst unverschlüsselt neben dem Beleg. Nutzen Sie sie nur in einem verschlüsselten Bereich.
 - Einzelne Schalter gehen der Stufe vor, z. B. `--profile elevated --no-timestamp-all`.
 
 Die Stufe steht im Erfassungsprotokoll (`settings.protectionLevel`).
+
+**Cloud-Ordner:** Liegt der Zielordner in einem Ordner, den iCloud Drive (auch „Schreibtisch und Dokumente“), OneDrive, Dropbox, Google Drive, Box, Nextcloud/ownCloud oder Syncthing abgleicht, werden alle Belege auch auf fremde Server oder Geräte kopiert. In der Stufe `standard` gibt es dazu einen Hinweis; ab `elevated` speichert das Werkzeug dort **nicht** und legt auch keinen Ordner an. Wer es trotzdem bewusst will: `--allow-synced-folder`. Die Erkennung sucht bekannte Orte und Merkmal-Dateien dieser Dienste; ein Dienst, der keine Spuren hinterlässt, wird nicht erkannt.
+
+**Spotlight (macOS):** Spotlight nimmt die Texte der Belege in seinen Suchindex auf. Ordner, deren Name auf `.noindex` endet (z. B. `~/Belege.noindex`), lässt Spotlight aus. Ab `elevated` weist das Werkzeug darauf hin.
+
+**Spuren außerhalb des Beleg-Ordners** – was das Werkzeug heute hinterlässt, damit Sie es selbst schützen können:
+- Ordner- und Dateinamen mit Datum, Uhrzeit und Seitentitel;
+- `index.jsonl` im Zielordner sowie `<Beleg>_custody.jsonl`, `<Beleg>_custody/` und `<Beleg>_private.json` neben den Beleg-Ordnern;
+- ein Zwischenspeicher für Werbefilter- und Vertrauenslisten (`~/Library/Caches/print-to-pdf` bzw. `~/.cache/print-to-pdf`); er zeigt nur, *dass* das Werkzeug benutzt wurde;
+- Ihre Linklisten und der Verlauf Ihrer Kommandozeile (Adressen, die Sie eingegeben haben);
+- Systemdienste: Vorschaubilder, „Zuletzt benutzt“, Backups (z. B. Time Machine).
 
 ## 4. Was gespeichert wird
 
