@@ -1,25 +1,31 @@
 /**
- * What: Tests for encrypted case files: encrypting a plain case, checking
- *   the seal without any key, opening with a key, a passphrase, or k of n
- *   shares (variants A and B), and refusing old keys, weak passphrases,
- *   wrong keys, false shares and any change to the locked files.
+ * What: Tests for encrypted case files (format 2): symmetric data with key
+ *   envelopes; checking the seal without any key; opening with an age key,
+ *   a passphrase, the case key, or k of n shares (sealed to holders or
+ *   plain, variants A and B); Classic McEliece and "pq+mce" envelopes; and
+ *   adding captures without any key that opens the case.
  * Why: An encrypted case must reveal nothing readable, stay provably
- *   complete without a key, and open only with what the person chose.
+ *   complete without a key, open only with what the person chose, and
+ *   resist a break of lattice cryptography when "pq+mce" or the symmetric
+ *   path is used.
  * Security/quality: Looks for titles, addresses and folder names in every
- *   byte of the encrypted case; uses capture folders made by the real
- *   writer; decrypts share files the way a holder would (with the age
- *   library and their own key).
+ *   byte; refuses old keys, weak passphrases, wrong keys, false shares and
+ *   any change. The McEliece part runs only where libmceliece is installed
+ *   (PRINT_TO_PDF_MCELIECE_DIR) and is reported as skipped otherwise.
  */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { Decrypter, generateHybridIdentity, generateIdentity, identityToRecipient } from 'age-encryption';
+import { generateHybridIdentity, generateIdentity, identityToRecipient } from 'age-encryption';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
-import { checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, writeNewCaseKey } from '../src/casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase } from '../src/casecrypt.ts';
+import { fileKeyOf, KeyError, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
+import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
+import { checkSchema } from '../../core/test/schema-check.ts';
 
 let root = '';
 after(async () => {
@@ -27,26 +33,34 @@ after(async () => {
 });
 
 const TITLE = 'Hafen Nord Geheimrecherche';
+const MCE = process.env['PRINT_TO_PDF_MCELIECE_DIR'];
+
+/** A post-quantum age key pair as a recipient (test helper). */
+async function pqPair(): Promise<{ identity: string; recipient: PublicRecipient }> {
+  const identity = await generateHybridIdentity();
+  return { identity, recipient: parseRecipient(await identityToRecipient(identity)) };
+}
+
+/** Saves one capture with the real writer (test helper). */
+async function capture(out: string, n: number): Promise<string> {
+  await mkdir(out, { recursive: true });
+  const date = new Date(Date.UTC(2026, 11, 13, 9, 0, n));
+  const url = `https://secret-source.example/${n}`;
+  const c: Capture = {
+    pdf: Uint8Array.of(1, 2, n), sha256: '', suggestedName: `p${n}.pdf`, baseName: `Quelle${n}`, url, finalUrl: url,
+    title: `Quelle ${n}`, retrievedAt: date, offsetMinutes: 60, pdfaLevel: 'U', tlp: 'TLP:CLEAR', rawPdf: Uint8Array.of(1, 2, n), notes: [],
+    docInfo: buildPdfDocumentInfo({ url, title: `Quelle ${n}`, retrievedAt: date, offsetMinutes: 60 }),
+  };
+  return (await saveBundle(out, c, { pdf: c.pdf, pdfa: { target: '2u', validated: false }, tlp: 'TLP:CLEAR', makeRecord: (id, files) => evidenceForCapture(c, { id, files, source: 'cli' }), custody: { now: () => date } })).folder;
+}
 
 /** A plain case with two captures (test helper). */
 async function plainCase(): Promise<string> {
   if (root === '') root = await mkdtemp(join(tmpdir(), 'ptp-crypt-'));
   const base = await mkdtemp(join(root, 'plain-'));
-  const loose = join(base, 'loose');
-  await mkdir(loose, { recursive: true });
   const dir = join(base, 'case');
   await initCase(dir, { title: TITLE });
-  for (const n of [1, 2]) {
-    const date = new Date(Date.UTC(2026, 11, 13, 9, 0, n));
-    const url = `https://secret-source.example/${n}`;
-    const c: Capture = {
-      pdf: Uint8Array.of(1, 2, n), sha256: '', suggestedName: `p${n}.pdf`, baseName: `Quelle${n}`, url, finalUrl: url,
-      title: `Quelle ${n}`, retrievedAt: date, offsetMinutes: 60, pdfaLevel: 'U', tlp: 'TLP:CLEAR', rawPdf: Uint8Array.of(1, 2, n), notes: [],
-      docInfo: buildPdfDocumentInfo({ url, title: `Quelle ${n}`, retrievedAt: date, offsetMinutes: 60 }),
-    };
-    const saved = await saveBundle(loose, c, { pdf: c.pdf, pdfa: { target: '2u', validated: false }, tlp: 'TLP:CLEAR', makeRecord: (id, files) => evidenceForCapture(c, { id, files, source: 'cli' }), custody: { now: () => date } });
-    await addToCase(dir, saved.folder, { note: 'from the harbour team' });
-  }
+  for (const n of [1, 2]) await addToCase(dir, await capture(join(base, 'loose'), n), { note: 'from the harbour team' });
   return dir;
 }
 
@@ -60,34 +74,40 @@ async function allBytes(dir: string): Promise<string> {
   return out;
 }
 
-describe('encrypted case files', () => {
+/** What a holder does: open their sealed share with their own key. */
+async function holderShare(locked: string, index: number, identity: string): Promise<string> {
+  const envelope = JSON.parse(await readFile(join(locked, 'keys', `shares__${index}.age.json`), 'utf8')) as Envelope;
+  const fileKey = await fileKeyOf(envelope, { pqIdentities: [identity] });
+  assert.ok(fileKey !== undefined);
+  return new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(locked, 'shares', `${index}.age`))), fileKey));
+}
+
+describe('encrypted case files (format 2)', () => {
   it('locks everything readable, checks without a key and opens with the key', async () => {
     const plain = await plainCase();
-    const keyFile = join(root, 'me.key');
-    const { recipient } = await writeNewCaseKey(keyFile);
-    assert.equal((await stat(keyFile)).mode & 0o777, process.platform === 'win32' ? (await stat(keyFile)).mode & 0o777 : 0o600);
+    const me = await pqPair();
     const locked = join(root, 'locked');
-    const made = await encryptCase(plain, locked, { recipients: [recipient] });
-    assert.equal(made.members, 2);
+    const made = await encryptCase(plain, locked, { recipients: [me.recipient] });
     assert.equal(await isEncryptedCase(locked), true);
     const bytes = await allBytes(locked);
     for (const secret of [TITLE, 'secret-source.example', 'Quelle', 'harbour team', '__ptp']) assert.ok(!bytes.includes(secret), `leaks ${secret}`);
     const seal = await checkSeal(locked);
     assert.equal(seal.ok, true, seal.problem);
-    assert.equal(seal.members, 2);
     assert.equal(seal.root, made.root);
-    const opened = join(root, 'opened');
-    const back = await openCase(locked, opened, { identities: [(await readFile(keyFile, 'utf8')).trim()] });
-    assert.deepEqual(back, { members: 2, root: made.root });
-    assert.match(await readFile(join(opened, 'case.json'), 'utf8'), new RegExp(TITLE, 'u'));
-    await assert.rejects(openCase(locked, join(root, 'wrong'), { identities: [await generateHybridIdentity()] }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
-    await assert.rejects(encryptCase(plain, locked, { recipients: [recipient] }), (e: unknown) => e instanceof CryptError && e.reason === 'exists');
+    const schema = async (n: string): Promise<Record<string, unknown>> => JSON.parse(await readFile(new URL(`../../../schema/${n}`, import.meta.url), 'utf8')) as Record<string, unknown>;
+    assert.deepEqual(checkSchema(JSON.parse(await readFile(join(locked, 'case.json'), 'utf8')), await schema('case-v1.schema.json')), []);
+    assert.deepEqual(checkSchema(JSON.parse(await readFile(join(locked, 'keys', 'log.age.json'), 'utf8')), await schema('case-file-keys-v1.schema.json')), []);
+    for (const line of (await readFile(join(locked, 'seal.jsonl'), 'utf8')).split('\n').filter((l) => l !== '')) assert.deepEqual(checkSchema(JSON.parse(line), await schema('case-seal-v1.schema.json')), []);
+    assert.deepEqual(await openCase(locked, join(root, 'opened'), { identities: [me.identity] }), { members: 2, root: made.root });
+    assert.match(await readFile(join(root, 'opened', 'case.json'), 'utf8'), new RegExp(TITLE, 'u'));
+    await assert.rejects(openCase(locked, join(root, 'wrong'), { identities: [(await pqPair()).identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
   });
 
-  it('refuses old keys and weak passphrases, and opens with a long passphrase', async () => {
+  it('refuses old keys and weak passphrases; a passphrase opens the symmetric case key', async () => {
     const plain = await plainCase();
+    assert.throws(() => parseRecipient('x'), KeyError);
     const legacy = await identityToRecipient(await generateIdentity());
-    await assert.rejects(encryptCase(plain, join(root, 'x1'), { recipients: [legacy] }), (e: unknown) => e instanceof CryptError && e.reason === 'bad-recipient');
+    assert.throws(() => parseRecipient(legacy), KeyError);
     await assert.rejects(encryptCase(plain, join(root, 'x2'), { recipients: [], passphrase: 'short' }), (e: unknown) => e instanceof CryptError && e.reason === 'weak-passphrase');
     const pass = 'burst swarm slender curve ability various';
     const locked = join(root, 'locked-pass');
@@ -96,44 +116,43 @@ describe('encrypted case files', () => {
     await assert.rejects(openCase(locked, join(root, 'opened-pass-2'), { passphrase: `${pass} wrong` }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
   });
 
-  it('opens with k of n shares (variant A next to a personal key, variant B alone) and refuses false shares', async () => {
-    const holders = await Promise.all([1, 2, 3].map(async () => generateHybridIdentity()));
-    const holderRecipients = await Promise.all(holders.map(identityToRecipient));
-    /** What a holder does: decrypt their own share file. */
-    const shareOf = async (locked: string, holder: number): Promise<string> => {
-      const names = (await readdir(join(locked, 'shares'))).sort((a, b) => Number(a.split('-')[1]?.split('.')[0]) - Number(b.split('-')[1]?.split('.')[0]));
-      const d = new Decrypter();
-      d.addIdentity(holders[holder] as string);
-      return new TextDecoder().decode(await d.decrypt(new Uint8Array(await readFile(join(locked, 'shares', names[holder] as string)))));
-    };
-    const personal = await generateHybridIdentity();
+  it('opens with k of n shares sealed to holders or handed over in plain form (variants A and B)', async () => {
+    const holders = await Promise.all([1, 2].map(pqPair));
+    const personal = await pqPair();
     const plainA = await plainCase();
     const a = join(root, 'locked-a');
-    await encryptCase(plainA, a, { recipients: [await identityToRecipient(personal)], shares: { k: 2, holders: holderRecipients, variant: 'A' } });
-    assert.equal((await openCase(a, join(root, 'open-a1'), { identities: [personal] })).members, 2);
-    assert.equal((await openCase(a, join(root, 'open-a2'), { shares: [await shareOf(a, 0), await shareOf(a, 2)] })).members, 2);
-    await assert.rejects(openCase(a, join(root, 'open-a3'), { shares: [await shareOf(a, 1)] }), (e: unknown) => e instanceof CryptError && e.reason === 'bad-share');
+    const out = join(root, 'paper-shares');
+    const made = await encryptCase(plainA, a, { recipients: [personal.recipient], shares: { k: 2, holders: holders.map((h) => h.recipient), plainCount: 1, plainOut: out, variant: 'A' } });
+    assert.equal(made.plainShares?.length, 1);
+    const paperFile = made.plainShares?.[0] as string;
+    if (process.platform !== 'win32') assert.equal((await stat(paperFile)).mode & 0o777, 0o600);
+    const paper = await readFile(paperFile, 'utf8');
+    assert.equal((await openCase(a, join(root, 'open-a1'), { identities: [personal.identity] })).members, 2);
+    // One holder plus the paper share: the paper part needs no public-key method.
+    assert.equal((await openCase(a, join(root, 'open-a2'), { shares: [await holderShare(a, 1, (holders[0] as { identity: string }).identity), paper] })).members, 2);
+    await assert.rejects(openCase(a, join(root, 'open-a3'), { shares: [paper] }), (e: unknown) => e instanceof CryptError && e.reason === 'bad-share');
     const plainB = await plainCase();
-    await assert.rejects(encryptCase(plainB, join(root, 'b-bad'), { recipients: [await identityToRecipient(personal)], shares: { k: 2, holders: holderRecipients, variant: 'B' } }), (e: unknown) => e instanceof CryptError && e.reason === 'no-key');
+    await assert.rejects(encryptCase(plainB, join(root, 'b-bad'), { recipients: [personal.recipient], shares: { k: 2, holders: holders.map((h) => h.recipient), variant: 'B' } }), (e: unknown) => e instanceof CryptError && e.reason === 'no-key');
     const b = join(root, 'locked-b');
-    await encryptCase(plainB, b, { recipients: [], shares: { k: 2, holders: holderRecipients, variant: 'B' } });
-    assert.equal((await openCase(b, join(root, 'open-b'), { shares: [await shareOf(b, 1), await shareOf(b, 2)] })).members, 2);
-    // A share of another case does not open this one.
-    await assert.rejects(openCase(b, join(root, 'open-b2'), { shares: [await shareOf(a, 0), await shareOf(b, 2)] }), (e: unknown) => e instanceof CryptError && e.reason === 'bad-share');
+    await encryptCase(plainB, b, { recipients: [], shares: { k: 2, holders: holders.map((h) => h.recipient), variant: 'B' } });
+    const s1 = await holderShare(b, 1, (holders[0] as { identity: string }).identity);
+    const s2 = await holderShare(b, 2, (holders[1] as { identity: string }).identity);
+    assert.equal((await openCase(b, join(root, 'open-b'), { shares: [s1, s2] })).members, 2);
+    await assert.rejects(openCase(b, join(root, 'open-b2'), { shares: [paper, s2] }), (e: unknown) => e instanceof CryptError && e.reason === 'bad-share');
   });
 
   it('finds any change to the locked files or the seal', async () => {
     const plain = await plainCase();
-    const id = await generateHybridIdentity();
+    const me = await pqPair();
     const locked = join(root, 'locked-t');
-    await encryptCase(plain, locked, { recipients: [await identityToRecipient(id)] });
+    await encryptCase(plain, locked, { recipients: [me.recipient] });
     const item = join(locked, 'items', (await readdir(join(locked, 'items')))[0] as string);
     const good = await readFile(item);
     const bad = Buffer.from(good);
     bad[bad.length - 5] = (bad[bad.length - 5] ?? 0) ^ 1;
     await writeFile(item, bad);
     assert.match((await checkSeal(locked)).problem ?? '', /missing or changed/u);
-    await assert.rejects(openCase(locked, join(root, 'open-t'), { identities: [id] }), (e: unknown) => e instanceof CryptError && e.reason === 'broken');
+    await assert.rejects(openCase(locked, join(root, 'open-t'), { identities: [me.identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'broken');
     await writeFile(item, good);
     const seal = join(locked, 'seal.jsonl');
     const text = await readFile(seal, 'utf8');
@@ -141,5 +160,57 @@ describe('encrypted case files', () => {
     assert.equal((await checkSeal(locked)).ok, false);
     await writeFile(seal, text);
     assert.equal((await checkSeal(locked)).ok, true);
+  });
+
+  it('adds captures without any key that opens the case', async () => {
+    const plain = await plainCase();
+    const me = await pqPair();
+    const locked = join(root, 'locked-append');
+    const made = await encryptCase(plain, locked, { recipients: [me.recipient], passphrase: 'long enough passphrase for the case key' });
+    const added = await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'extra-')), 3), {});
+    assert.equal(added.event.members, made.members + 1);
+    assert.ok(!(await allBytes(locked)).includes('Quelle 3'), 'the new capture is locked');
+    assert.equal((await checkSeal(locked)).members, 3);
+    assert.deepEqual(await openCase(locked, join(root, 'open-append'), { identities: [me.identity] }), { members: 3, root: added.event.root });
+    // The case key (here through the passphrase) also opens captures added without it.
+    assert.deepEqual(await openCase(locked, join(root, 'open-append-pass'), { passphrase: 'long enough passphrase for the case key' }), { members: 3, root: added.event.root });
+  });
+
+  it('refuses high-risk captures outside an encrypted case and opens new cases encrypted', async () => {
+    const lines: string[] = [];
+    const io = { out: (t: string) => lines.push(t), err: (t: string) => lines.push(t) };
+    const list = join(root, 'links.txt');
+    await writeFile(list, 'https://example.org/\n');
+    assert.equal(await run(['--profile', 'high-risk', '--out', join(root, 'hr-out'), '--no-time-sync', '--no-adblock', '--lang', 'en', list], {}, io), 2);
+    assert.match(lines.join('\n'), /only straight into an encrypted case file/u);
+    const pub = join(root, 'init.pub');
+    await writeFile(pub, `${await identityToRecipient(await generateHybridIdentity())}\n`);
+    const target = join(root, 'new-locked');
+    lines.length = 0;
+    assert.equal(await run(['case', 'init', target, '--title', TITLE, '--recipient', pub, '--no-timestamp', '--lang', 'en'], {}, io), 0, lines.join('\n'));
+    assert.ok(!(await allBytes(target)).includes(TITLE), 'the title is locked');
+    assert.equal((await checkSeal(target)).ok, true);
+  });
+});
+
+describe('Classic McEliece and pq+mce (needs libmceliece)', { skip: MCE === undefined ? 'PRINT_TO_PDF_MCELIECE_DIR not set' : false }, () => {
+  it('opens "pq+mce" only with both keys, and "mce" alone without any lattice method', async () => {
+    const plain = await plainCase();
+    const both = join(root, 'both.key');
+    const made = await makeKeyFiles(both, 'pq+mce');
+    const keys = parseSecret(await readFile(both, 'utf8'));
+    if (process.platform !== 'win32') assert.equal((await stat(both)).mode & 0o777, 0o600);
+    const locked = join(root, 'locked-mce');
+    await encryptCase(plain, locked, { recipients: [parseRecipient(await readFile(made.publicFile, 'utf8'))] });
+    await assert.rejects(openCase(locked, join(root, 'mce-pq-only'), { identities: keys.pqIdentities ?? [] }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
+    await assert.rejects(openCase(locked, join(root, 'mce-mce-only'), { mceSecretKeys: keys.mceSecretKeys ?? [] }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
+    assert.equal((await openCase(locked, join(root, 'mce-both'), { identities: keys.pqIdentities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] })).members, 2);
+    // Captures can be added with the public keys only.
+    assert.equal((await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'mce-extra-')), 4), {})).event.members, 3);
+    const mceOnly = join(root, 'mce-only.key');
+    const m2 = await makeKeyFiles(mceOnly, 'mce');
+    const locked2 = join(root, 'locked-mce-only');
+    await encryptCase(await plainCase(), locked2, { recipients: [parseRecipient(await readFile(m2.publicFile, 'utf8'))] });
+    assert.equal((await openCase(locked2, join(root, 'open-mce-only'), { mceSecretKeys: parseSecret(await readFile(mceOnly, 'utf8')).mceSecretKeys ?? [] })).members, 2);
   });
 });

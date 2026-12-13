@@ -92,7 +92,10 @@ export interface CliOptions {
     /** For encrypt: recipients (strings or files holding them), passphrase reference, k of n. */
     readonly recipients?: readonly string[];
     readonly passphrase?: SecretRef;
-    readonly shares?: { readonly k: number; readonly holders: readonly string[]; readonly variant: 'A' | 'B' };
+    readonly shares?: { readonly k: number; readonly holders: readonly string[]; readonly variant: 'A' | 'B'; readonly plainCount?: number; readonly plainOut?: string };
+    /** For keygen: kind of key; for open: secret key files. */
+    readonly kind?: 'pq' | 'mce' | 'pq+mce';
+    readonly keyFiles?: readonly string[];
     /** For open: identity references, plain share files, identity files for the age program. */
     readonly identities?: readonly SecretRef[];
     readonly shareFiles?: readonly string[];
@@ -295,6 +298,10 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       passphrase: { type: 'string' },
       share: { type: 'string', multiple: true },
       'age-identity': { type: 'string', multiple: true },
+      'key-file': { type: 'string', multiple: true },
+      kind: { type: 'string' },
+      'plain-shares': { type: 'string' },
+      'shares-out': { type: 'string' },
       title: { type: 'string' },
       event: { type: 'string' },
       'wacz-key': { type: 'string' },
@@ -388,7 +395,11 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const variant = (values.variant ?? 'A').toUpperCase();
     const k = values.shares === undefined ? undefined : Number(values.shares);
     if (variant !== 'A' && variant !== 'B') throw new OptionError('case');
-    if (k !== undefined && (!Number.isInteger(k) || k < 2 || (values.holder ?? []).length < k)) throw new OptionError('case');
+    const plainCount = values['plain-shares'] === undefined ? undefined : Number(values['plain-shares']);
+    if (plainCount !== undefined && (!Number.isInteger(plainCount) || plainCount < 1 || plainCount > 255 || values['shares-out'] === undefined)) throw new OptionError('case');
+    if (k !== undefined && (!Number.isInteger(k) || k < 2 || (values.holder ?? []).length + (plainCount ?? 0) < k)) throw new OptionError('case');
+    const kind = values.kind ?? 'pq+mce';
+    if (kind !== 'pq' && kind !== 'mce' && kind !== 'pq+mce') throw new OptionError('case');
     const event = values.event === undefined ? undefined : Number(values.event);
     if (event !== undefined && (!Number.isInteger(event) || event < 1)) throw new OptionError('case');
     const text = (v: string | undefined): string | undefined => {
@@ -405,7 +416,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       args: sub === 'add' || sub === 'verify-proof' || sub === 'encrypt' || sub === 'open' ? args.map((a) => resolveOutDir(a, cwd)) : args,
       ...((values.recipient ?? []).length === 0 ? {} : { recipients: values.recipient }),
       ...(passphrase === undefined ? {} : { passphrase }),
-      ...(k === undefined ? {} : { shares: { k, holders: values.holder ?? [], variant: variant as 'A' | 'B' } }),
+      ...(k === undefined ? {} : { shares: { k, holders: values.holder ?? [], variant: variant as 'A' | 'B', ...(plainCount === undefined ? {} : { plainCount }), ...(values['shares-out'] === undefined ? {} : { plainOut: resolveOutDir(values['shares-out'], cwd) }) } }),
+      kind,
+      ...((values['key-file'] ?? []).length === 0 ? {} : { keyFiles: (values['key-file'] ?? []).map((f) => resolveOutDir(f, cwd)) }),
       ...(identities.length === 0 ? {} : { identities }),
       ...((values.share ?? []).length === 0 ? {} : { shareFiles: (values.share ?? []).map((f) => resolveOutDir(f, cwd)) }),
       ...((values['age-identity'] ?? []).length === 0 ? {} : { ageIdentityFiles: (values['age-identity'] ?? []).map((f) => resolveOutDir(f, cwd)) }),

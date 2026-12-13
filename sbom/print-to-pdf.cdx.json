@@ -1,7 +1,7 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.6",
-  "serialNumber": "urn:uuid:d5dd7cbc-8971-551a-addd-ef348ef9fc58",
+  "serialNumber": "urn:uuid:a269ea52-dfdc-5e72-a802-72d86806b9a9",
   "version": 1,
   "metadata": {
     "component": {
@@ -19,6 +19,78 @@
     }
   },
   "components": [
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/libcpucycles@20260901?download_url=https%3A%2F%2Fcpucycles.cr.yp.to%2Flibcpucycles-20260901.tar.gz",
+      "name": "libcpucycles",
+      "version": "20260901",
+      "purl": "pkg:generic/libcpucycles@20260901?download_url=https%3A%2F%2Fcpucycles.cr.yp.to%2Flibcpucycles-20260901.tar.gz",
+      "licenses": [
+        {
+          "expression": "LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://cpucycles.cr.yp.to/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "mceliece-tools"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/libmceliece@20260622?download_url=https%3A%2F%2Flib.mceliece.org%2Flibmceliece-20260622.tar.gz",
+      "name": "libmceliece",
+      "version": "20260622",
+      "purl": "pkg:generic/libmceliece@20260622?download_url=https%3A%2F%2Flib.mceliece.org%2Flibmceliece-20260622.tar.gz",
+      "licenses": [
+        {
+          "expression": "LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://lib.mceliece.org/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "mceliece-tools"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:generic/librandombytes@20240318?download_url=https%3A%2F%2Frandombytes.cr.yp.to%2Flibrandombytes-20240318.tar.gz",
+      "name": "librandombytes",
+      "version": "20240318",
+      "purl": "pkg:generic/librandombytes@20240318?download_url=https%3A%2F%2Frandombytes.cr.yp.to%2Flibrandombytes-20240318.tar.gz",
+      "licenses": [
+        {
+          "expression": "LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://randombytes.cr.yp.to/"
+        }
+      ],
+      "properties": [
+        {
+          "name": "print-to-pdf:usedBy",
+          "value": "mceliece-tools"
+        }
+      ]
+    },
     {
       "type": "library",
       "bom-ref": "pkg:npm/%40ghostery/adblocker-content@2.20.3",
@@ -1267,6 +1339,18 @@
     }
   ],
   "dependencies": [
+    {
+      "ref": "pkg:generic/libcpucycles@20260901?download_url=https%3A%2F%2Fcpucycles.cr.yp.to%2Flibcpucycles-20260901.tar.gz",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/libmceliece@20260622?download_url=https%3A%2F%2Flib.mceliece.org%2Flibmceliece-20260622.tar.gz",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:generic/librandombytes@20240318?download_url=https%3A%2F%2Frandombytes.cr.yp.to%2Flibrandombytes-20240318.tar.gz",
+      "dependsOn": []
+    },
     {
       "ref": "pkg:npm/%40ghostery/adblocker-content@2.20.3",
       "dependsOn": [

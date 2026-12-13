@@ -375,21 +375,33 @@ The proof shows that this capture was part of the case at the time of the event 
 
 A case file can be encrypted, so nothing readable comes out if it is lost or seized: no titles, addresses, folder names, notes or people.
 
+**How strong?** The data itself is encrypted **only symmetrically** (ChaCha20-Poly1305 with 256-bit keys, one key per file). That is safe against quantum computers too and does not depend on lattice methods. You choose how the keys are reached:
+
+| Way | How | Depends on |
+|---|---|---|
+| **Case key with passphrase** | `--passphrase keychain:…` (at least 20 characters) | symmetric only |
+| **Key shares outside** | `--shares <k> --plain-shares <n> --shares-out <folder>`: shares as files you pass on on paper (QR) or a stick | symmetric only; fewer than k shares reveal nothing |
+| **`pq+mce`** (default of `case keygen`) | recipient from `case keygen` | both must be broken: post-quantum age (ML-KEM, lattices) **and** Classic McEliece (code-based, unbroken for almost 50 years) |
+| `mce` | `case keygen --kind mce` | Classic McEliece only – no lattices |
+| `pq` | `age1pq1…` or `case keygen --kind pq`; also hardware tokens `age1tagpq1…` | post-quantum age |
+
 ```bash
-print-to-pdf case keygen ~/key.txt                  # own key (post-quantum); then move it into your keychain
-print-to-pdf case encrypt ~/Cases/Harbour /Volumes/Stick/Harbour --recipient recipient.txt
-print-to-pdf case check /Volumes/Stick/Harbour      # check WITHOUT a key
-print-to-pdf case open /Volumes/Stick/Harbour ~/Work/Harbour --identity keychain:Harbour-key
+print-to-pdf case keygen ~/key.key                      # pq+mce; writes key.key (secret) and key.key.pub
+print-to-pdf case init /Volumes/Stick/Harbour --title "Harbour North" --recipient ~/key.key.pub \
+  --shares 2 --plain-shares 3 --shares-out ~/Shares      # plus 3 shares on paper/stick, any 2 suffice
+print-to-pdf --case /Volumes/Stick/Harbour --profile high-risk links.txt   # capture WITHOUT a key on the device
+print-to-pdf case check /Volumes/Stick/Harbour           # check WITHOUT a key
+print-to-pdf case open /Volumes/Stick/Harbour ~/Work/Harbour --key-file ~/key.key
+print-to-pdf case open /Volumes/Stick/Harbour ~/Work/Harbour --share part1.json --share part2.json
 ```
 
-- **Checkable without a key:** a public file `seal.jsonl` holds only random identifiers, the number of captures, the root and checksums. The case's time-stamps lie openly next to it. So `case check` confirms without a key that the encrypted case is complete and unchanged, and when its events happened.
-- **Readable without our tool:** every file is encrypted in the **age** format, only with post-quantum keys (`age1pq1…`, for hardware tokens `age1tagpq1…`) or a long passphrase (at least 20 characters). With the `age` program and your own key they can be opened without print-to-pdf.
-- **Several ways, your choice:** personal keys (`--recipient`, several times), a passphrase (`--passphrase keychain:…`), a hardware token (opened through the installed `age` with its plugin: `--age-identity <file>`).
-- **k of n:** with `--shares 3 --holder <recipient> …` a shared key is split into parts, one per holder, each encrypted to the holder's own key. To open, k holders decrypt their part (for example `age -d -i their-key.txt shares/….age > part.json`) and release it: `--share part1.json --share part2.json …`. The key is put together only in memory.
-  - **Variant A** (`--variant A`, default): in addition to personal keys – for emergencies, unsealing and deletion.
-  - **Variant B** (`--variant B`): opens **only** with parts – nobody can open the case alone.
-- Encrypting leaves the plain case unchanged; delete it yourself when it is no longer needed. Plain text cannot be deleted reliably on SSDs – so use your operating system's encryption (FileVault, BitLocker, LUKS) as the base layer.
-- Today you encrypt a case by hand with `case encrypt`. Having the protection levels do it automatically while capturing comes next.
+- **Checkable without a key:** `seal.jsonl` holds only random identifiers, the number of captures, roots and checksums; the time-stamps lie openly next to it. Whoever holds a single capture can tell from it whether it is in this case.
+- **Capturing without a key:** new captures are encrypted to the public recipients; the device needs nothing that opens the case. At the level `high-risk` this is the only way to save, and FileVault must be on.
+- **Variants with shares:** `--variant A` (default) next to personal keys – for emergencies, unsealing, deletion; `--variant B` **only** with shares – nobody can open the case alone. Shares can also be encrypted to holders' recipients (`--holder <recipient>`).
+- **Classic McEliece** needs three small libmceliece programs. They come with every release (`mceliece-tools-…-darwin-arm64.tar.gz`, `…-linux-x64.tar.gz`, with build provenance). Unpack and set `PRINT_TO_PDF_MCELIECE_DIR` to their `bin` folder. On Windows: through WSL. Build them yourself: `scripts/build-mceliece.sh` (pinned sources with checksums; on macOS with a small patch that is published alongside).
+- **Secret keys** (`*.key`) are too large for some keychains: keep them on an encrypted stick (`--key-file`). A plain age key or the case key also works through `--identity keychain:…`.
+- Case files from version 0.18 (format 1) stay readable and checkable.
+- Plain text cannot be deleted reliably on SSDs – use your operating system's encryption (FileVault, BitLocker, LUKS) as the base layer.
 
 ## 4. What is saved
 

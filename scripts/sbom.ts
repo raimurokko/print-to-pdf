@@ -232,6 +232,13 @@ function licenceList(version: string, components: Map<string, Component>): strin
 const tree = await npmTree();
 const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version as string;
 const { components } = collect(tree);
+// The Classic McEliece programs are built from pinned C sources for the
+// release archives (scripts/build-mceliece.sh); they are listed here with
+// a generic package URL, so the bill of materials stays complete.
+const mce = JSON.parse(readFileSync(join(root, 'third_party', 'mceliece', 'sources.json'), 'utf8')) as { sources: Array<{ name: string; version: string; url: string; license: string; homepage: string }> };
+for (const src of mce.sources) {
+  components.set(`pkg:generic/${src.name}@${src.version}?download_url=${encodeURIComponent(src.url)}`, { name: src.name, version: src.version, license: src.license, homepage: src.homepage, usedBy: new Set(['mceliece-tools']), dependsOn: new Set() });
+}
 const outputs: Array<[string, string]> = [
   ['THIRD-PARTY-LICENSES.md', licenceList(version, components)],
   ['sbom/print-to-pdf.cdx.json', cyclonedx(version, components)],

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-recipient-v1.schema.json",
+  "title": "print-to-pdf public recipient file (*.pub), version 1",
+  "description": "A public key to encrypt case files to: an age post-quantum recipient (pq), a Classic McEliece 6960119 public key (mce, Base64, 1,047,319 bytes), or both (pq+mce). Safe to pass on; the matching secret key file (*.key, schema print-to-pdf/case-key) must never be shared.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schemaVersion",
+    "kind"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "print-to-pdf/case-recipient"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "kind": {
+      "enum": [
+        "pq",
+        "mce",
+        "pq+mce"
+      ]
+    },
+    "pq": {
+      "type": "string",
+      "pattern": "^age1(tag)?pq1[0-9a-z]+$"
+    },
+    "mce": {
+      "type": "string"
+    }
+  }
+}
