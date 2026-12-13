@@ -200,6 +200,9 @@ export interface IndexEntry {
    * "stated-by-user" or "no".
    */
   readonly timestampQualified?: string;
+  /** Topics as "scheme:code" and tags, for finding captures by subject. */
+  readonly topics?: readonly string[];
+  readonly tags?: readonly string[];
 }
 
 /**
@@ -227,5 +230,7 @@ export const LEGACY_TIMESTAMP_NAME = 'manifest.json.tsr';
 export function indexLine(entry: IndexEntry): string {
   const stamp = entry.timestampedAt === undefined ? {} : { timestampedAt: entry.timestampedAt };
   const qualified = entry.timestampQualified === undefined ? {} : { timestampQualified: entry.timestampQualified };
-  return `${JSON.stringify({ id: entry.id, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp, ...stamp, ...qualified })}\n`;
+  const topics = entry.topics === undefined || entry.topics.length === 0 ? {} : { topics: entry.topics };
+  const tags = entry.tags === undefined || entry.tags.length === 0 ? {} : { tags: entry.tags };
+  return `${JSON.stringify({ id: entry.id, retrievedAt: entry.retrievedAt, url: entry.url, title: entry.title, tlp: entry.tlp, ...stamp, ...qualified, ...topics, ...tags })}\n`;
 }

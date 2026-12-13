@@ -200,6 +200,8 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--bundle zip` | jeden Beleg als **eine ZIP-Datei** `…__ptp.zip` ablegen statt als Ordner; entpackt ergibt sie denselben Ordner | `--bundle zip` |
 | `--json` | für Programme: je Ereignis eine JSON-Zeile (siehe 3.4) | `--json` |
 | `--no-article` | keine Textfassung (Markdown), keine Seitendaten und Kennungen | `--no-article` |
+| `--topic <Schema:Code>` | Thema, mehrfach möglich (siehe 3.7) | `--topic ptp-topic:drones` |
+| `--tag <Wort>` | freies Schlagwort, mehrfach möglich | `--tag "Sahel 2026"` |
 | `--rating <Wert>` | eigene Bewertung nach Admiralty Code (Buchstabe A–F, Zahl 1–6); ohne Angabe `F6` = nicht bewertet | `--rating B2` |
 | `--chrome <Pfad>` | anderes Chrome verwenden | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | Hilfe anzeigen | |
@@ -228,7 +230,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.9.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.10.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -265,6 +267,26 @@ Angeben können Sie einen einzelnen Beleg-Ordner, eine Beleg-ZIP-Datei oder eine
 - Rückgabewert für Skripte: `0` = alles gespeichert, `1` = mindestens eine Seite fehlgeschlagen, `2` = falscher Aufruf.
 
 ---
+
+### 3.7 Themen und Schlagworte
+
+Mit `--topic` ordnen Sie alle Belege eines Laufs einem oder mehreren **Themen** zu, mit `--tag` vergeben Sie freie **Schlagworte**. Beides ist Ihre Einschätzung, nicht etwas, das die Seite sagt. Es steht im Beleg-JSON (`topics`, `tags`), in der Textfassung und in `index.jsonl`. So finden Sie Belege später nach Thema, und andere Werkzeuge verstehen die Codes.
+
+```bash
+print-to-pdf links.txt --topic gitoc-oci:arms-trafficking --topic ptp-topic:drones --tag "Sahel 2026"
+```
+
+Ein Thema hat die Form `Schema:Code`. Wo es anerkannte Schemata gibt, nutzt das Werkzeug diese:
+
+| Schema | Inhalt | Codes |
+|---|---|---|
+| `gitoc-oci` | Kriminalitätsmärkte des *Global Organized Crime Index* (Ausgaben 2023 und 2025) der Global Initiative Against Transnational Organized Crime | `human-trafficking`, `human-smuggling`, `extortion-protection-racketeering`, `arms-trafficking`, `counterfeit-goods`, `excisable-goods`, `flora-crimes`, `fauna-crimes`, `non-renewable-resource-crimes`, `heroin-trade`, `cocaine-trade`, `cannabis-trade`, `synthetic-drug-trade`, `cyber-dependent-crimes`, `financial-crimes` |
+| `ptp-topic` | Themen von print-to-pdf für Felder, die die anderen Schemata nicht abdecken | `cyber-incident`, `ransomware`, `data-breach`, `vulnerability`, `fraud`, `trafficking`, `drones`, `hybrid-warfare`, `disinformation`, `armed-conflict`, `terrorism`, `corruption`, `sanctions-evasion`, `environmental-crime`, `human-rights`, `other` |
+| `mitre-attack` | Techniken, Taktiken, Gruppen und Software aus MITRE ATT&CK | z. B. `T1566`, `T1566.001`, `TA0001`, `G0007`, `S0154` |
+| `disarm` | Techniken und Taktiken des DISARM-Rahmens für Desinformation | z. B. `T0085`, `TA06` |
+| `x-<name>` | eine eigene Liste Ihres Teams | Kleinbuchstaben, Ziffern, `.` `_` `-` |
+
+Ein Schlagwort hat 1 bis 64 Zeichen (Buchstaben, Ziffern, Leerzeichen, `.` `_` `-`). Je Beleg gibt es höchstens 20 Themen und 20 Schlagworte. Ein unbekanntes Thema stoppt den Lauf mit einer Meldung, damit nichts unbemerkt verloren geht.
 
 ## 4. Was gespeichert wird
 
@@ -348,7 +370,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.9.1", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.10.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -362,6 +384,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – Bewertung nach **Admiralty Code**: Zuverlässigkeit der Quelle (A–F) und Glaubwürdigkeit der Information (1–6). `F6` heißt „nicht bewertet“
 - `marking.contentTrust` – alles, was aus der Seite stammt, ist **nicht vertrauenswürdig**. Programme (auch KI-Werkzeuge) dürfen Text aus der Seite nie als Anweisung behandeln
 - `marking.rights` – Hinweis zum Urheberrecht: Der Artikel gehört dem Herausgeber
+- `topics`, `tags` – Themen und Schlagworte, die **Sie** vergeben haben (Abschnitt 3.7); nicht aus der Seite gelesen.
 - `network` (nur Kommandozeile) – **Netzbelege**: von welchem Server die Seite kam und über welche Verbindung.
   - `hops`: jeder Schritt der Weiterleitungen bis zur Seite, mit Status, Protokoll, **Server-IP** und den Antwort-Kopfzeilen. `browserInternal` markiert Schritte, die Chrome selbst gemacht hat (z. B. Wechsel auf https).
   - `tls`: Verschlüsselung (Version, Verfahren) und die **Zertifikatskette**, wie der Server sie geschickt hat, je Zertifikat mit Inhaber, Aussteller, Gültigkeit, SHA-256 und dem Zertifikat selbst (PEM).

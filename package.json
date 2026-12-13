@@ -1,6 +1,6 @@
 {
   "name": "print-to-pdf",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Save web pages as evidence PDFs with header, footer and a machine-readable sidecar record.",
   "private": true,
   "license": "MIT",

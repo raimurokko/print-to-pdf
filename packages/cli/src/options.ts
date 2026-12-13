@@ -8,7 +8,7 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { localeFromTag, parseRating, parseTlp, type Locale, type Rating, type TlpLabel } from '@print-to-pdf/core';
+import { localeFromTag, parseRating, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
 import { parseSecretRef, type AuthKind, type AuthSpec } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
@@ -27,6 +27,10 @@ export interface CliOptions {
   readonly tlp: TlpLabel;
   /** Admiralty Code rating given by the user, if any. */
   readonly rating?: Rating;
+  /** Topics from named schemes for all captures of the run. */
+  readonly topics: readonly Topic[];
+  /** Free tags for all captures of the run. */
+  readonly tags: readonly string[];
   /** How to reach the PDF/A validator (default "auto"). */
   readonly pdfaCheck: PdfaCheck;
   /** Time source code or host name; undefined means "computer clock only". */
@@ -65,7 +69,7 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag';
 export class OptionError extends Error {
   readonly option: OptionName;
   constructor(option: OptionName) {
@@ -189,6 +193,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'tsa-cert': { type: 'string' },
       'no-trusted-list': { type: 'boolean', default: false },
       'no-network-evidence': { type: 'boolean', default: false },
+      topic: { type: 'string', multiple: true },
+      tag: { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -219,6 +225,20 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     cwd,
   );
   const tsa = plainTsa === undefined || auth === undefined ? plainTsa : { ...plainTsa, auth };
+  // Topics and tags: each value is checked; a wrong one stops the run
+  // rather than saving captures with a silently dropped label.
+  const topics: Topic[] = [];
+  for (const value of values.topic ?? []) {
+    const topic = parseTopic(value);
+    if (topic === undefined) throw new OptionError('topic');
+    topics.push(topic);
+  }
+  const tags: string[] = [];
+  for (const value of values.tag ?? []) {
+    const tag = parseTag(value);
+    if (tag === undefined) throw new OptionError('tag');
+    tags.push(tag);
+  }
   const bundle = (values.bundle ?? 'folder').toLowerCase() as 'folder' | 'zip';
   if (bundle !== 'folder' && bundle !== 'zip') throw new OptionError('bundle');
   const command = positionals[0] === 'index' ? 'index' : positionals[0] === 'validate' ? 'validate' : 'save';
@@ -242,6 +262,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     bundle,
     ...(tsa === undefined ? {} : { tsa }),
     ...(rating === undefined ? {} : { rating }),
+    topics: uniqueTopics(topics),
+    tags: uniqueTags(tags),
     command,
     ...(input === undefined ? {} : { input }),
     ...(values.chrome === undefined ? {} : { chromePath: values.chrome }),

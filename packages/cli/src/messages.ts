@@ -67,6 +67,8 @@ export interface CliMessages {
   readonly captureNote: (note: CaptureNote) => string;
   readonly waczEmpty: string;
   readonly badBundle: string;
+  readonly badTopic: string;
+  readonly badTag: string;
   readonly validating: (folders: number, pdfa: boolean) => string;
   readonly folderOk: (id: string, files: number, stampedAt: string | undefined) => string;
   readonly folderBad: (id: string) => string;
@@ -131,6 +133,10 @@ const de: CliMessages = {
     '  --no-adblock          Werbung nicht herausfiltern (Seite wie geliefert)',
     '  --tlp <Stufe>         TLP-Kennzeichen: clear, green, amber, amber+strict, red',
     '                        (Standard: clear)',
+    '  --topic <Schema:Code> Thema (mehrfach möglich), z. B. gitoc-oci:human-trafficking,',
+    '                        ptp-topic:drones, mitre-attack:T1566, disarm:T0085,',
+    '                        x-eigene-liste:code',
+    '  --tag <Wort>          freies Schlagwort (mehrfach möglich)',
     '  --rating <Wert>       eigene Bewertung nach Admiralty Code, z. B. B2',
     '                        (Standard: F6 = nicht bewertet)',
     '  --pdfa-check <Weg>    PDF/A mit veraPDF prüfen: auto, local, docker, podman, off',
@@ -262,6 +268,11 @@ const de: CliMessages = {
       : `      Hinweis: ${note.kind === 'mhtml-failed' ? 'MHTML' : 'Bildschirmfoto'} nicht möglich (${note.detail})`,
   waczEmpty: '      Hinweis: Web-Archiv leer, es wurde nichts mitgeschnitten',
   badBundle: 'Unbekannter Wert für --bundle. Erlaubt: folder, zip.',
+  badTopic:
+    'Unbekanntes Thema. Form: Schema:Code. Schemata: gitoc-oci (Kriminalitätsmärkte des Global Organized Crime Index), ' +
+    'ptp-topic (z. B. drones, hybrid-warfare, fraud, disinformation, ransomware), mitre-attack (z. B. T1566), disarm (z. B. T0085) ' +
+    'oder eine eigene Liste x-<name>:<code>. Alle Codes: Anleitung, Abschnitt „Themen und Schlagworte“.',
+  badTag: 'Ein Schlagwort hat 1 bis 64 Zeichen: Buchstaben, Ziffern, Leerzeichen und . _ -',
   validating: (n, pdfa) => `Prüfe ${n} Beleg-Ordner${pdfa ? ' (mit PDF/A-Prüfung, das dauert je PDF etwa 15 Sekunden)' : ''} …`,
   folderOk: (id, n, at) => `OK      ${id} – ${n} Dateien unverändert${at === undefined ? ', kein Zeitstempel (nur gegen das Manifest geprüft)' : `, Zeitstempel gültig (${at})`}`,
   folderBad: (id) => `FEHLER  ${id}`,
@@ -291,6 +302,10 @@ const en: CliMessages = {
     '  --no-adblock          Do not filter out adverts (page as delivered)',
     '  --tlp <level>         TLP label: clear, green, amber, amber+strict, red',
     '                        (default: clear)',
+    '  --topic <scheme:code> topic (can be repeated), e.g. gitoc-oci:human-trafficking,',
+    '                        ptp-topic:drones, mitre-attack:T1566, disarm:T0085,',
+    '                        x-own-list:code',
+    '  --tag <word>          free tag (can be repeated)',
     '  --rating <value>      your own Admiralty Code rating, e.g. B2',
     '                        (default: F6 = not assessed)',
     '  --pdfa-check <how>    check PDF/A with veraPDF: auto, local, docker, podman, off',
@@ -421,6 +436,11 @@ const en: CliMessages = {
       : `      Note: ${note.kind === 'mhtml-failed' ? 'MHTML' : 'screenshot'} not possible (${note.detail})`,
   waczEmpty: '      Note: web archive empty, nothing was recorded',
   badBundle: 'Unknown value for --bundle. Allowed: folder, zip.',
+  badTopic:
+    'Unknown topic. Form: scheme:code. Schemes: gitoc-oci (criminal markets of the Global Organized Crime Index), ' +
+    'ptp-topic (e.g. drones, hybrid-warfare, fraud, disinformation, ransomware), mitre-attack (e.g. T1566), disarm (e.g. T0085) ' +
+    'or an own list x-<name>:<code>. All codes: guide, section "Topics and tags".',
+  badTag: 'A tag has 1 to 64 characters: letters, digits, spaces and . _ -',
   validating: (n, pdfa) => `Checking ${n} capture folders${pdfa ? ' (with PDF/A check, about 15 seconds per PDF)' : ''} …`,
   folderOk: (id, n, at) => `OK      ${id} – ${n} files unchanged${at === undefined ? ', no time-stamp (checked against the manifest only)' : `, time-stamp valid (${at})`}`,
   folderBad: (id) => `ERROR   ${id}`,

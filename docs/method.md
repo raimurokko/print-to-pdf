@@ -2,7 +2,7 @@
 
 # Method: saving web pages as evidence
 
-- **Applies to:** print-to-pdf from version 0.9.0 (command line and Chrome extension)
+- **Applies to:** print-to-pdf from version 0.10.0 (command line and Chrome extension)
 - **As of:** 2026-12-13
 - **Status:** draft. A review by a lawyer is still pending. This document describes the method and its limits. It is not legal advice and no promise that a capture will be accepted in court.
 
@@ -275,5 +275,24 @@ Every release comes with a **test report** (`test-report.md`), with checksum in 
 | eIDAS (Regulation (EU) No 910/2014), Art. 41 | Legal effect of qualified electronic time-stamps. |
 | ETSI EN 319 422, ETSI TS 119 612 | "Qualified" statement in the time-stamp; structure of the trusted lists. |
 | TLP 2.0 (FIRST) | Marking for sharing. |
+| Berkeley Protocol on Digital Open Source Investigations (OHCHR, UC Berkeley 2022) | Guide for digital open source investigations; mapping below. |
 
 print-to-pdf makes **no** claim of certification under these standards. It uses them as a yardstick.
+
+### Relation to the Berkeley Protocol
+
+The **Berkeley Protocol on Digital Open Source Investigations** (Office of the UN High Commissioner for Human Rights and Human Rights Center, UC Berkeley, 2022) describes how digital, publicly available information is collected for investigations into human rights violations, international crimes and similar cases. It divides an investigation into phases. print-to-pdf covers part of them:
+
+| Phase in the Berkeley Protocol | Contribution of print-to-pdf |
+|---|---|
+| Online inquiry | none; finding the sources is up to you. |
+| Preliminary assessment | Topics and tags (`--topic`, `--tag`) and the marking (TLP, Admiralty Code) record the first assessment. |
+| **Collection** | The core of the tool: save the page with address, time, server, connection and method; capture log. |
+| **Preservation** | Checksums, manifest, time-stamp (qualified if wanted), PDF/A, web archive; capture folders that are never changed. |
+| Verification | Aids, no decision: network facts (server, certificate, DNS), page facts (date, authors, publisher), screen view. Checking whether the content is genuine remains your task. |
+| Investigative analysis | Text version and machine-readable data for your own analysis; no analysis by the tool. |
+
+The protocol also asks for complete documentation of how evidence is handled (chain of custody). For the capture, the capture log, manifest and time-stamp provide this. For later actions, a chain of custody of its own is planned (see section 7: what happened to the capture afterwards).
+
+On the **digital security of investigators**: the command line loads pages without sign-in and without cookies. It does not, however, hide your own IP address from the target site; that needs separate network paths.
+

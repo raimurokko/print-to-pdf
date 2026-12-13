@@ -198,6 +198,8 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--bundle zip` | save each capture as **one ZIP file** `…__ptp.zip` instead of a folder; unpacked it gives the same folder | `--bundle zip` |
 | `--json` | for programs: one JSON line per event (see 3.4) | `--json` |
 | `--no-article` | no text version (Markdown), no page facts and identifiers | `--no-article` |
+| `--topic <scheme:code>` | topic, can be repeated (see 3.7) | `--topic ptp-topic:drones` |
+| `--tag <word>` | free tag, can be repeated | `--tag "Sahel 2026"` |
 | `--rating <value>` | your own Admiralty Code rating (letter A–F, number 1–6); without it `F6` = not assessed | `--rating B2` |
 | `--chrome <path>` | use a different Chrome | `--chrome "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"` |
 | `--help` | show help | |
@@ -226,7 +228,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.9.1","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.10.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -263,6 +265,26 @@ You can give one capture folder, one capture ZIP file or a folder with many capt
 - Exit codes for scripts: `0` = everything saved, `1` = at least one page failed, `2` = wrong use.
 
 ---
+
+### 3.7 Topics and tags
+
+With `--topic` you assign all captures of a run to one or more **topics**; with `--tag` you add free **tags**. Both are your assessment, not something the page states. They are in the record (`topics`, `tags`), in the text version and in `index.jsonl`. This lets you find captures by subject later, and other tools understand the codes.
+
+```bash
+print-to-pdf links.txt --topic gitoc-oci:arms-trafficking --topic ptp-topic:drones --tag "Sahel 2026"
+```
+
+A topic has the form `scheme:code`. Where recognised schemes exist, the tool uses them:
+
+| Scheme | Content | Codes |
+|---|---|---|
+| `gitoc-oci` | Criminal markets of the *Global Organized Crime Index* (editions 2023 and 2025) of the Global Initiative Against Transnational Organized Crime | `human-trafficking`, `human-smuggling`, `extortion-protection-racketeering`, `arms-trafficking`, `counterfeit-goods`, `excisable-goods`, `flora-crimes`, `fauna-crimes`, `non-renewable-resource-crimes`, `heroin-trade`, `cocaine-trade`, `cannabis-trade`, `synthetic-drug-trade`, `cyber-dependent-crimes`, `financial-crimes` |
+| `ptp-topic` | print-to-pdf topics for fields the other schemes do not cover | `cyber-incident`, `ransomware`, `data-breach`, `vulnerability`, `fraud`, `trafficking`, `drones`, `hybrid-warfare`, `disinformation`, `armed-conflict`, `terrorism`, `corruption`, `sanctions-evasion`, `environmental-crime`, `human-rights`, `other` |
+| `mitre-attack` | Techniques, tactics, groups and software from MITRE ATT&CK | e.g. `T1566`, `T1566.001`, `TA0001`, `G0007`, `S0154` |
+| `disarm` | Techniques and tactics of the DISARM framework for disinformation | e.g. `T0085`, `TA06` |
+| `x-<name>` | an own list of your team | lower-case letters, digits, `.` `_` `-` |
+
+A tag has 1 to 64 characters (letters, digits, spaces, `.` `_` `-`). Each capture has at most 20 topics and 20 tags. An unknown topic stops the run with a message, so nothing is lost unnoticed.
 
 ## 4. What is saved
 
@@ -346,7 +368,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.9.1", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.10.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -360,6 +382,7 @@ node packages/cli/src/main.ts index ~/Downloads
 - `marking.rating` – **Admiralty Code** rating: reliability of the source (A–F) and credibility of the information (1–6). `F6` means "not assessed"
 - `marking.contentTrust` – everything taken from the page is **untrusted**. Programs (including AI tools) must never treat text from the page as instructions
 - `marking.rights` – copyright note: the article belongs to the publisher
+- `topics`, `tags` – topics and tags **you** assigned (section 3.7); not read from the page.
 - `network` (command line only) – **network facts**: which server sent the page and over which connection.
   - `hops`: every redirect step up to the page, with status, protocol, **server IP** and the response headers. `browserInternal` marks steps Chrome made itself (e.g. switching to https).
   - `tls`: encryption (version, method) and the **certificate chain** as the server sent it, each certificate with owner, issuer, validity, SHA-256 and the certificate itself (PEM).

@@ -14,6 +14,7 @@ import { DEFAULT_AUTHORITIES } from '../src/timestamp.ts';
 import { TIME_SOURCES } from '../src/timesync.ts';
 import { LOTL_ANCHOR, LOTL_SIGNER_SHA256, LOTL_URL } from '../src/trustedlist.ts';
 import { VERAPDF_IMAGE } from '../src/validate.ts';
+import { TOPIC_SCHEMES } from '@print-to-pdf/core';
 
 const refs = loadReferences();
 const get = (id: string): Reference => {
@@ -37,6 +38,10 @@ describe('references.json', () => {
     const filters = get('filter-lists').value as { base: string; lists: string[] };
     assert.equal(filters.base, LIST_BASE_URL);
     assert.deepEqual(filters.lists, [...FILTER_LISTS]);
+  });
+
+  it('lists the codes of the GI-TOC topic scheme exactly as the code uses them', () => {
+    assert.deepEqual((get('topic-gitoc-oci').value as { codes: string[] }).codes, Object.keys(TOPIC_SCHEMES['gitoc-oci']?.codes ?? {}));
   });
 
   it('has well-formed dates and check intervals', () => {

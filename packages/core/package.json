@@ -1,6 +1,6 @@
 {
   "name": "@print-to-pdf/core",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Shared core: file names, print settings, header and footer, evidence records.",
   "private": true,
   "license": "MIT",

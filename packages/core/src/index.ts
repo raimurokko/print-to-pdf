@@ -62,3 +62,6 @@ export {
   buildCaptureLog, CAPTURE_LOG_NAME, CAPTURE_LOG_SCHEMA, CAPTURE_LOG_SCHEMA_VERSION, StepLog,
   type CaptureLog, type LogEnvironment, type LogStep,
 } from './capturelog.ts';
+export {
+  MAX_TAGS, MAX_TOPICS, parseTag, parseTopic, TOPIC_SCHEMES, topicText, uniqueTags, uniqueTopics, type Topic,
+} from './classification.ts';

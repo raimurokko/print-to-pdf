@@ -18,6 +18,7 @@ import {
 } from './evidence.ts';
 import { DEFAULT_TLP, type Rating, type TlpLabel } from './marking.ts';
 import type { NetworkEvidence } from './network.ts';
+import type { Topic } from './classification.ts';
 import { baseNameFromUrl, filenameFromUrl } from './filename.ts';
 import type { Locale } from './messages.ts';
 import { buildPrintSettings } from './print-options.ts';
@@ -261,7 +262,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
  * Security/quality: See articleMarkdown; the TLP label and times are taken
  *   from the capture, like in the record.
  */
-export function articleFileFor(capture: Capture): Uint8Array | undefined {
+export function articleFileFor(capture: Capture, labels: { readonly topics?: readonly Topic[]; readonly tags?: readonly string[] } = {}): Uint8Array | undefined {
   if (capture.articleBody === undefined) return undefined;
   const text = articleMarkdown(
     {
@@ -272,6 +273,8 @@ export function articleFileFor(capture: Capture): Uint8Array | undefined {
       tlp: capture.tlp,
       facts: capture.page ?? {},
       ...(capture.articleCleanedBlocks === undefined ? {} : { cleanedBlocks: capture.articleCleanedBlocks }),
+      ...(labels.topics === undefined || labels.topics.length === 0 ? {} : { topics: labels.topics }),
+      ...(labels.tags === undefined || labels.tags.length === 0 ? {} : { tags: labels.tags }),
     },
     capture.articleBody,
   );
@@ -301,6 +304,8 @@ export function evidenceForCapture(
     readonly reloadedForArchive?: boolean;
     readonly webArchive?: WebArchiveInfo;
     readonly network?: NetworkEvidence;
+    readonly topics?: readonly Topic[];
+    readonly tags?: readonly string[];
   },
 ): EvidenceRecord {
   return buildEvidenceRecord({

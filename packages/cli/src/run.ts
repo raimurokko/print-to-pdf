@@ -137,6 +137,8 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'tsa': return m.badTsa;
     case 'tsa-auth': return m.badTsaAuth;
     case 'bundle': return m.badBundle;
+    case 'topic': return m.badTopic;
+    case 'tag': return m.badTag;
   }
 }
 
@@ -461,7 +463,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // written (see the network part of the record in core).
         const network = result.network === undefined ? undefined : buildNetworkEvidence(result.network);
         const main = await log.run('check-pdfa', () => settlePdfA2(capture, validator), (r) => `${r.status.target}: ${r.status.result ?? 'not checked'}`);
-        const article = articleFileFor(capture);
+        const article = articleFileFor(capture, { topics: options.topics, tags: options.tags });
         const extras: Array<{ role: 'mhtml' | 'screenshot' | 'wacz'; data: Uint8Array }> = [];
         if (capture.mhtml !== undefined) extras.push({ role: 'mhtml', data: capture.mhtml });
         if (capture.screenshot !== undefined) extras.push({ role: 'screenshot', data: capture.screenshot });
@@ -500,6 +502,8 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
                 : { webArchive: { answers: result.exchanges.length, skippedAnswers: result.skippedAnswers ?? 0, credentialsRemoved: false, redactedAddresses: 0 } }),
               ...(options.rating === undefined ? {} : { rating: options.rating }),
               ...(network === undefined ? {} : { network }),
+              ...(options.topics.length === 0 ? {} : { topics: options.topics }),
+              ...(options.tags.length === 0 ? {} : { tags: options.tags }),
             });
           },
           makeLog: (id) =>

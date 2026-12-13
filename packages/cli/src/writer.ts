@@ -18,7 +18,7 @@ import { verifyTimeStamp, type AnchorSource } from './timestamp.ts';
 import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
-  buildManifest, bundleFileName, CAPTURE_LOG_NAME, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
+  buildManifest, bundleFileName, CAPTURE_LOG_NAME, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
   mediaTypeOf, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
@@ -180,6 +180,8 @@ function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date, qualified?:
     tlp: record.marking.tlp,
     ...(timestampedAt === undefined ? {} : { timestampedAt: formatIsoWithOffset(timestampedAt, localOffsetMinutes(timestampedAt)) }),
     ...(timestampedAt === undefined || qualified === undefined ? {} : { timestampQualified: qualified }),
+    ...(record.topics === undefined ? {} : { topics: record.topics.map(topicText) }),
+    ...(record.tags === undefined ? {} : { tags: [...record.tags] }),
   };
 }
 

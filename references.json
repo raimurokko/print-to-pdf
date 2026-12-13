@@ -141,6 +141,36 @@
       "checkedAt": "2026-12-13",
       "note": "oldest source check 2026-12-13",
       "checkEveryDays": 31
+    },
+    {
+      "id": "topic-gitoc-oci",
+      "name": "Criminal markets of the GI-TOC Global Organized Crime Index (topic scheme gitoc-oci)",
+      "nameDe": "Kriminalitätsmärkte des GI-TOC Global Organized Crime Index (Themenschema gitoc-oci)",
+      "source": "https://ocindex.net/",
+      "value": {
+        "edition": "2025 (same 15 markets as 2023)",
+        "codes": [
+          "human-trafficking",
+          "human-smuggling",
+          "extortion-protection-racketeering",
+          "arms-trafficking",
+          "counterfeit-goods",
+          "excisable-goods",
+          "flora-crimes",
+          "fauna-crimes",
+          "non-renewable-resource-crimes",
+          "heroin-trade",
+          "cocaine-trade",
+          "cannabis-trade",
+          "synthetic-drug-trade",
+          "cyber-dependent-crimes",
+          "financial-crimes"
+        ]
+      },
+      "updatedAt": "2026-12-13",
+      "checkedAt": "2026-12-13",
+      "checkEveryDays": 180,
+      "note": "Checked against ocindex.net on 2026-12-13: editions 2019, 2021, 2023, 2025; the 2025 criminal markets match these codes. A new edition with new markets needs a code change."
     }
   ]
 }

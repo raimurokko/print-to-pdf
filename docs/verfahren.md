@@ -2,7 +2,7 @@
 
 # Verfahrensdokumentation: Webseiten als Beleg sichern
 
-- **Gilt für:** print-to-pdf ab Version 0.9.0 (Kommandozeile und Chrome-Erweiterung)
+- **Gilt für:** print-to-pdf ab Version 0.10.0 (Kommandozeile und Chrome-Erweiterung)
 - **Stand:** 2026-12-13
 - **Status:** Entwurf. Eine anwaltliche Durchsicht steht noch aus. Dieses Dokument beschreibt das Verfahren und seine Grenzen. Es ist keine Rechtsberatung und keine Zusage, dass ein Beleg vor Gericht anerkannt wird.
 
@@ -275,5 +275,24 @@ Jedem Release liegt ein **Testbericht** (`test-report.md`) bei, mit Prüfsumme i
 | eIDAS (VO (EU) Nr. 910/2014), Art. 41 | Rechtswirkung qualifizierter elektronischer Zeitstempel. |
 | ETSI EN 319 422, ETSI TS 119 612 | Erklärung „qualifiziert“ im Zeitstempel; Aufbau der Vertrauenslisten. |
 | TLP 2.0 (FIRST) | Kennzeichnung für die Weitergabe. |
+| Berkeley Protocol on Digital Open Source Investigations (OHCHR, UC Berkeley 2022) | Leitfaden für digitale Open-Source-Ermittlungen; Zuordnung unten. |
 
 print-to-pdf erhebt **keinen** Anspruch auf eine Zertifizierung nach diesen Normen. Es nutzt sie als Maßstab.
+
+### Bezug zum Berkeley Protocol
+
+Das **Berkeley Protocol on Digital Open Source Investigations** (Büro des UN-Hochkommissars für Menschenrechte und Human Rights Center der UC Berkeley, 2022) beschreibt, wie digitale, öffentlich zugängliche Informationen für Ermittlungen zu Menschenrechtsverletzungen, Völkerstrafrecht und ähnlichen Fällen erhoben werden. Es teilt eine Ermittlung in Phasen. print-to-pdf deckt einen Teil davon ab:
+
+| Phase im Berkeley Protocol | Beitrag von print-to-pdf |
+|---|---|
+| Online-Recherche (online inquiry) | keiner; das Finden der Quellen liegt bei Ihnen. |
+| Vorprüfung (preliminary assessment) | Themen und Schlagworte (`--topic`, `--tag`) und die Kennzeichnung (TLP, Admiralty Code) halten die erste Einschätzung fest. |
+| **Erhebung (collection)** | Kern des Werkzeugs: Seite mit Adresse, Zeit, Server, Verbindung und Verfahren sichern; Erfassungsprotokoll. |
+| **Sicherung (preservation)** | Prüfsummen, Manifest, Zeitstempel (auf Wunsch qualifiziert), PDF/A, Web-Archiv; Beleg-Ordner, die nie verändert werden. |
+| Überprüfung (verification) | Hilfen, keine Entscheidung: Netzbelege (Server, Zertifikat, DNS), Seitendaten (Datum, Autorinnen, Herausgeber), Bildschirmansicht. Die Prüfung auf Echtheit des Inhalts bleibt Ihre Aufgabe. |
+| Auswertung (investigative analysis) | Textfassung und maschinenlesbare Daten für Ihre eigene Auswertung; keine Auswertung durch das Werkzeug. |
+
+Das Protokoll verlangt außerdem, den Umgang mit Belegen lückenlos zu dokumentieren (Chain of Custody). Für die Erfassung leisten das Erfassungsprotokoll, Manifest und Zeitstempel. Für spätere Handlungen ist eine eigene Beweiskette geplant (siehe Abschnitt 7: was nach der Erfassung mit dem Beleg geschah).
+
+Zur **digitalen Sicherheit der Recherchierenden**: Die Kommandozeile lädt Seiten ohne Anmeldung und ohne Cookies. Sie verbirgt aber nicht die eigene IP-Adresse gegenüber der Zielseite; dafür sind eigene Netzwege nötig.
+

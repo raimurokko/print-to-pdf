@@ -229,6 +229,21 @@
         "redactions": { "type": "integer", "minimum": 0 }
       }
     },
+    "topics": {
+      "type": "array",
+      "description": "Topics given by the user (not read from the page), at most 20: gitoc-oci (criminal markets of the GI-TOC Global Organized Crime Index (editions 2023 and 2025)), ptp-topic (print-to-pdf topics such as drones, hybrid-warfare), mitre-attack, disarm, or an own list x-<name>",
+      "items": {
+        "type": "object",
+        "required": ["scheme", "code"],
+        "additionalProperties": false,
+        "properties": {
+          "scheme": { "type": "string", "pattern": "^(gitoc-oci|ptp-topic|mitre-attack|disarm|x-[a-z0-9][a-z0-9-]{0,30})$" },
+          "code": { "type": "string", "description": "Up to 64 characters" },
+          "label": { "type": "string" }
+        }
+      }
+    },
+    "tags": { "type": "array", "description": "Free tags of the user or team, at most 20, each up to 64 characters", "items": { "type": "string" } },
     "tool": {
       "type": "object",
       "required": ["name", "version", "source"],
