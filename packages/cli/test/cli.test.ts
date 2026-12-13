@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { after, describe, it } from 'node:test';
 import {
   buildPdfDocumentInfo, evidenceForCapture, sha256Hex, type Capture, type EvidenceFile, type EvidenceRecord, type Manifest,
@@ -43,17 +43,19 @@ describe('readOptions', () => {
     const o = readOptions(['--lang', 'de', '--timeout', '30', '--chrome', '/x/chrome', '-'], { LANG: 'en_US' });
     assert.deepEqual([o.locale, o.timeoutSeconds, o.chromePath, o.input], ['de', 30, '/x/chrome', '-']);
   });
+  // Expected paths go through resolve(), so the tests hold on Windows too
+  // (where "/data/env" becomes "D:\\data\\env").
   it('chooses the output folder: --out, then PRINT_TO_PDF_OUT, then ~/Downloads', () => {
     assert.equal(readOptions(['x'], {}).outDir, join(homedir(), 'Downloads'));
-    assert.equal(readOptions(['x'], { PRINT_TO_PDF_OUT: '/data/env' }).outDir, '/data/env');
-    assert.equal(readOptions(['--out', '/data/arg', 'x'], { PRINT_TO_PDF_OUT: '/data/env' }).outDir, '/data/arg');
-    assert.equal(readOptions(['-o', 'rel/dir', 'x'], {}, '/work').outDir, '/work/rel/dir');
+    assert.equal(readOptions(['x'], { PRINT_TO_PDF_OUT: '/data/env' }).outDir, resolve('/data/env'));
+    assert.equal(readOptions(['--out', '/data/arg', 'x'], { PRINT_TO_PDF_OUT: '/data/env' }).outDir, resolve('/data/arg'));
+    assert.equal(readOptions(['-o', 'rel/dir', 'x'], {}, '/work').outDir, resolve('/work', 'rel/dir'));
     assert.equal(readOptions(['x'], { PRINT_TO_PDF_OUT: '  ' }).outDir, join(homedir(), 'Downloads'));
   });
   it('expands ~ in folders', () => {
-    assert.equal(resolveOutDir('~/Belege', '/work', '/home-x'), '/home-x/Belege');
-    assert.equal(resolveOutDir('~', '/work', '/home-x'), '/home-x');
-    assert.equal(resolveOutDir('a/../b', '/work', '/home-x'), '/work/b');
+    assert.equal(resolveOutDir('~/Belege', '/work', '/home-x'), resolve('/home-x', 'Belege'));
+    assert.equal(resolveOutDir('~', '/work', '/home-x'), resolve('/home-x'));
+    assert.equal(resolveOutDir('a/../b', '/work', '/home-x'), resolve('/work', 'b'));
   });
   it('filters adverts by default and can be switched off', () => {
     assert.equal(readOptions(['x'], {}).adblock, true);
