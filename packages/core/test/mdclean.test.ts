@@ -53,6 +53,20 @@ describe('cleanMarkdown', () => {
     assert.equal(r.removed, 0);
   });
 
+  it('removes promotion texts, lone durations, link hints and a tiny last fragment', () => {
+    const r = cleanMarkdown([
+      'Google',
+      'Klicken Sie hier, um sich Artikel von WELT in der Google-Suche bevorzugt anzeigen zu lassen.',
+      '[Jetzt aktivieren](https://www.google.com/preferences/source?q=welt.de "Link wird in einem neuen Tab geöffnet")',
+      para,
+      '1:11',
+      'Player: videoMoritz Rödle, ARD Berlin, zur Diskussion',
+      'Siehe [T1190(link is external)](https://attack.mitre.org/t/T1190/ "Exploit") und [Quelle](https://x.example "Link wird in einem neuen Tab geöffnet").',
+      'lay',
+    ].join('\n\n'));
+    assert.equal(r.markdown, [para, 'Siehe [T1190](https://attack.mitre.org/t/T1190/ "Exploit") und [Quelle](https://x.example).'].join('\n\n'));
+  });
+
   it('leaves clean text unchanged', () => {
     assert.deepEqual(cleanMarkdown(`${para}\n\n## Zwischentitel\n\n${para}`), { markdown: `${para}\n\n## Zwischentitel\n\n${para}`, removed: 0 });
   });

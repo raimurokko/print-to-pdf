@@ -2,7 +2,9 @@
  * What: Removes leftover page noise from the article Markdown with fixed
  *   rules: advert markers, newsletter and subscription boxes, broken
  *   fragments, leading navigation link lists, paging links, the controls of
- *   embedded video players, decorative or advert images, and mail links.
+ *   embedded video players, decorative or advert images, mail links,
+ *   promotion texts found on many news sites, lone video durations, and
+ *   screen-reader hints such as "(link is external)" in links.
  * Why: Readability finds the article, but news pages often leave parts of
  *   adverts, players and boxes inside it. Clean text is what later readers
  *   and language models need. No language model is used: every rule is
@@ -22,7 +24,7 @@ export interface CleanResult {
 }
 
 /** Version of the rule set, written into the file so results can be traced. */
-export const CLEANING_RULES_VERSION = 1;
+export const CLEANING_RULES_VERSION = 2;
 
 /**
  * Whole blocks that are page furniture, not article text (German and
@@ -38,7 +40,24 @@ const BOILERPLATE = new Set([
   'comments', 'zu den kommentaren', 'back', 'zurück', 'weiter', 'next', 'next →', '← previous', 'previous', 'mehr anzeigen', 'mehr laden',
   'load more', 'show more', 'zum artikel', 'video abspielen', 'play video', 'audio abspielen', 'artikel anhören', 'listen to this article',
   'schließen', 'close', 'menü', 'menu', 'suche', 'search', 'anmelden', 'sign in', 'log in', 'registrieren',
+  // Call-to-action links standing alone.
+  'jetzt aktivieren', 'mehr erfahren', 'hier klicken', 'zum angebot', 'jetzt testen', 'jetzt lesen', 'weiterlesen', 'learn more',
+  'click here', 'sign up', 'try it now', 'get the app', 'app herunterladen', 'jetzt herunterladen',
 ]);
+
+/**
+ * Promotion and screen-reader texts that appear on many news sites, matched
+ * anywhere in a short block (for example "Klicken Sie hier, um sich Artikel
+ * von … in der Google-Suche bevorzugt anzeigen zu lassen").
+ */
+const PROMO_BLOCK = /(in der google-suche bevorzugt|als bevorzugte quelle|preferred source on google|add .{1,40} as a preferred source|^player: ?(video|audio)|^(video|audio)-?player\b|^lesedauer: ?\d+ ?min|^reading time: ?\d+ ?min)/iu;
+
+/** Lone time code (duration of an embedded video or audio). */
+const TIME_CODE = /^\d{1,2}:\d{2}(:\d{2})?$/u;
+
+/** Screen-reader hints inside link texts and link titles. */
+const LINK_HINT = /\s*\((link is external|external link|opens in a new (window|tab)|öffnet (sich )?in (einem )?neuen (fenster|tab)|externer link)\)/giu;
+const LINK_TITLE_HINT = /\s+"(link wird in einem neuen tab geöffnet|link öffnet in neuem fenster|opens in a new (window|tab)|external link|externer link)"\)/giu;
 
 /**
  * Headings that are form labels of newsletter or sign-in boxes. Only removed
@@ -160,6 +179,7 @@ export function cleanMarkdown(markdown: string): CleanResult {
     if (isProtected(block)) return;
     const text = plain(block);
     if (BOILERPLATE.has(text.replace(/[:.]$/u, '')) || BOILERPLATE.has(text) || isFragment(block) || isNoiseImageBlock(block)) keep[i] = false;
+    if ((text.length <= 200 && PROMO_BLOCK.test(text)) || TIME_CODE.test(text)) keep[i] = false;
     if (headingLevel(block) > 0 && BOILERPLATE_HEADINGS.has(text)) keep[i] = false;
   });
   // 2. Boxes: a heading such as "… abonnieren" and its content up to the
@@ -178,11 +198,13 @@ export function cleanMarkdown(markdown: string): CleanResult {
   //    controls (time codes, quality, speed). Short fragments alone are not
   //    enough: flattened data tables (for example lists of IP addresses or
   //    hashes) look just as short and must stay.
+  //    Blocks already removed by rule 1 (such as time codes) do not break
+  //    a run; they count as controls.
   for (let i = 0; i < input.length; ) {
     let j = i;
-    while (j < input.length && keep[j] !== false && isShortFragment(input[j] as string)) j += 1;
+    while (j < input.length && (keep[j] === false || isShortFragment(input[j] as string))) j += 1;
     const run = input.slice(i, j);
-    const controls = run.filter((block) => PLAYER_CONTROL.test(plain(block))).length;
+    const controls = run.filter((block, k) => keep[i + k] === false || PLAYER_CONTROL.test(plain(block))).length;
     if (run.length >= 3 && controls / run.length >= 0.6) for (let k = i; k < j; k += 1) keep[k] = false;
     i = Math.max(j, i + 1);
   }
@@ -196,8 +218,18 @@ export function cleanMarkdown(markdown: string): CleanResult {
     }
     if (headingLevel(block) === 0 && plain(block).length >= 80) break;
   }
+  // 5. A tiny fragment at the very end (for example "lay", left over from
+  //    a removed layer) is not article text.
+  for (let i = input.length - 1; i >= 0; i -= 1) {
+    if (keep[i] === false) continue;
+    const text = plain(input[i] as string);
+    if (!isProtected(input[i] as string) && text.length <= 4 && !/[.!?)"“”»]$/u.test(text)) keep[i] = false;
+    break;
+  }
   const kept = input.filter((_, i) => keep[i] !== false).map((block) =>
-    isProtected(block) ? block : block.replace(/\[([^\]]*)\]\(mailto:[^)]*\)/giu, '$1'),
+    isProtected(block)
+      ? block
+      : block.replace(/\[([^\]]*)\]\(mailto:[^)]*\)/giu, '$1').replace(LINK_HINT, '').replace(LINK_TITLE_HINT, ')'),
   );
   return { markdown: kept.join('\n\n'), removed: input.length - kept.length };
 }

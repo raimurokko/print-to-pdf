@@ -153,6 +153,24 @@ function pageScript(Readability: any, TurndownService: any, doc: any): unknown {
     try {
       const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced', bulletListMarker: '-', emDelimiter: '*' });
       turndown.remove(['script', 'style', 'noscript', 'iframe', 'object', 'embed', 'form', 'button']);
+      // Tables become Markdown tables (turndown alone flattens them into
+      // single lines, which loses the structure of, for example, lists of
+      // indicators). The first row is the header if there is no <th> row,
+      // because Markdown tables need one. Layout tables (one column or with
+      // nested tables) are left to the default handling.
+      turndown.addRule('evidenceTable', {
+        filter: (node: any) => node.nodeName === 'TABLE' && node.querySelector('table') === null,
+        replacement: (content: string, node: any) => {
+          const cell = (c: any) => String(turndown.turndown(c.innerHTML)).replace(/\s*\n+\s*/g, ' ').replace(/\|/g, '\\|').trim();
+          const rows: string[][] = (Array.from(node.rows) as any[]).map((tr: any) => (Array.from(tr.cells) as any[]).map(cell));
+          const width = rows.reduce((max: number, r: string[]) => Math.max(max, r.length), 0);
+          if (rows.length === 0 || width < 2) return content;
+          const line = (r: string[]) => `| ${[...r, ...new Array(width - r.length).fill('')].join(' | ')} |`;
+          const caption = node.caption ? String(node.caption.textContent ?? '').trim() : '';
+          const body = [line(rows[0] as string[]), `| ${new Array(width).fill('---').join(' | ')} |`, ...rows.slice(1).map(line)];
+          return `\n\n${caption === '' ? '' : `**${caption.replace(/\*/g, '')}**\n\n`}${body.join('\n')}\n\n`;
+        },
+      });
       // Text such as "&lt;script&gt;" must stay text: escape "<" so no
       // Markdown viewer turns page text into live HTML.
       const escapeText = turndown.escape.bind(turndown);
