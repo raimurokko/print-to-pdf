@@ -197,6 +197,7 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--no-screenshot` | kein Bildschirmfoto der ganzen Seite | `--no-screenshot` |
 | `--no-wacz` | kein Web-Archiv (WACZ) | `--no-wacz` |
 | `--no-network-evidence` | keine Netzbelege (Server-IP, Weiterleitungen, Kopfzeilen, TLS-Zertifikate, DNS-Abfrage) | `--no-network-evidence` |
+| `--no-tdm-check` | `tdmrep.json` und `robots.txt` des Servers nicht abrufen (Vorbehalt für Text und Data Mining; Kopfzeilen und Meta-Tags werden trotzdem gelesen) | `--no-tdm-check` |
 | `--bundle zip` | jeden Beleg als **eine ZIP-Datei** `…__ptp.zip` ablegen statt als Ordner; entpackt ergibt sie denselben Ordner | `--bundle zip` |
 | `--json` | für Programme: je Ereignis eine JSON-Zeile (siehe 3.4) | `--json` |
 | `--no-article` | keine Textfassung (Markdown), keine Seitendaten und Kennungen | `--no-article` |
@@ -422,6 +423,11 @@ node packages/cli/src/main.ts index ~/Downloads
   - `dns`: eine eigene Abfrage des Namens direkt nach dem Laden (A, AAAA, CNAME) und ob die Server-IP darunter ist. Chrome kann einen anderen DNS-Dienst nutzen; maßgeblich ist die Server-IP unter `hops`.
   - **Geschwärzt** wird, was etwas über Sie oder Ihr Netz verrät: Cookie-Werte (nur die Namen bleiben), Kopfzeilen mit Ihrer IP, IP-Adressen in anderen Kopfzeilen, Geheimnisse in Adressen. Eine Server-IP aus einem privaten Bereich (Proxy, Firmennetz) erscheint als `REDACTED-PRIVATE`, dazu `viaPrivateAddress: true`. Die Zahl steht unter `redactions`. Was Ihr Browser **sendet** (Anfrage-Kopfzeilen), wird nie erfasst.
   - Abschalten mit `--no-network-evidence`.
+- `tdm` – **Vorbehalt für Text und Data Mining**: Hat der Rechteinhaber maschinenlesbar erklärt, dass seine Inhalte nicht automatisch ausgewertet werden sollen (zum Beispiel zum Training von KI)? In der EU dürfen Rechteinhaber das vorbehalten (Art. 4 Abs. 3 der Richtlinie (EU) 2019/790, in Deutschland § 44b UrhG). Das Werkzeug **hält fest**, was es findet; ob eine Auswertung erlaubt ist, entscheidet es nicht.
+  - Quellen: das Protokoll **TDMRep** (Datei `/.well-known/tdmrep.json`, Kopfzeile `tdm-reservation`, Meta-Tag `tdm-reservation`) und Regeln in **`robots.txt`**, die bekannte KI-Crawler von der Seite fernhalten.
+  - `status`: `reserved` (vorbehalten), `not-reserved` (ausdrücklich nicht vorbehalten), `none-found` (nichts gefunden – **heißt nicht „erlaubt“**, denn ein Vorbehalt kann auch in den Nutzungsbedingungen stehen) oder `unknown` (nicht prüfbar).
+  - `findings` nennt jede Fundstelle, `checked` jede geprüfte Quelle mit Ergebnis, `checkedAt` den Zeitpunkt. Ob ein Eintrag in `robots.txt` rechtlich als Vorbehalt genügt, ist umstritten; deshalb steht die Quelle immer dabei.
+  - Der Hinweis steht auch im Kopf der Textfassung (`tdm:`) und im Bericht. Die Kommandozeile lädt dafür einmal je Server zwei kleine Dateien (abschalten mit `--no-tdm-check`); die Erweiterung liest nur das Meta-Tag.
 - `finalUrlRedacted` – `true`, wenn in der Seitenadresse Ihre **IP-Adresse** stand (das machen manche Bot-Abwehrseiten). Sie ist im ganzen Beleg durch `REDACTED-IP` ersetzt: im PDF-Kopf, im Dateinamen, in JSON und Textfassung. Nur ein Web-Archiv (WACZ) der Kommandozeile enthält die Originaladresse.
 - `privateViewCapture` – nur Erweiterung: `true`, wenn MHTML und Bildschirmfoto Ihrer eigenen Ansicht gespeichert wurden (Vollaufnahme, siehe 2.5)
 - `adBlocking.mode`: `filter-lists` = mit Werbefilter (Kommandozeile), `off` = ohne Filter (`--no-adblock`), `unavailable` = Filter gewünscht, aber Listen nicht ladbar, `browser` = so gedruckt, wie die Seite in Ihrem Chrome aussah (Erweiterung)

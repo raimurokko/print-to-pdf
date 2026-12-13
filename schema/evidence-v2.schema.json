@@ -233,6 +233,57 @@
         "redactions": { "type": "integer", "minimum": 0 }
       }
     },
+    "tdm": {
+      "type": "object",
+      "description": "Machine-readable reservations of text and data mining (TDM) rights found for the page: TDMRep (W3C Community Group report, 2024: /.well-known/tdmrep.json, HTTP header fields and HTML meta elements \"tdm-reservation\" and \"tdm-policy\") and robots.txt rules that keep known AI crawlers away from the page. The tool records; it does not decide what is allowed. \"none-found\" does not mean that mining is allowed, because a reservation may also be written in plain language. The command line fetches the two files from the page's server (switch off with --no-tdm-check); the extension reads only the meta elements.",
+      "required": ["status", "findings", "checked", "checkedAt"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "type": "string", "enum": ["reserved", "not-reserved", "none-found", "unknown"], "description": "reserved: the effective TDMRep value is 1 or robots.txt keeps AI crawlers away; not-reserved: the effective TDMRep value is 0 and robots.txt does not; none-found: sources were looked at, nothing found; unknown: nothing could be looked at." },
+        "tdmrep": {
+          "type": "object",
+          "description": "Effective TDMRep value: the file, then the header, then the meta element, each later one replacing an earlier value.",
+          "required": ["reservation", "from"],
+          "additionalProperties": false,
+          "properties": {
+            "reservation": { "enum": [0, 1] },
+            "policy": { "type": "string" },
+            "from": { "type": "string", "enum": ["tdmrep-file", "http-header", "html-meta"] }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source"],
+            "additionalProperties": false,
+            "properties": {
+              "source": { "type": "string", "enum": ["tdmrep-file", "http-header", "html-meta", "robots-txt"] },
+              "url": { "type": "string" },
+              "reservation": { "enum": [0, 1] },
+              "policy": { "type": "string" },
+              "location": { "type": "string", "description": "tdmrep.json: the location pattern of the rule that applied." },
+              "agents": { "type": "array", "items": { "type": "string" }, "description": "robots.txt: AI crawlers (lower-case product tokens) named in their own group and kept away from the page." },
+              "allCrawlers": { "const": true, "description": "robots.txt: the rules for all crawlers (\"*\") keep the page away." }
+            }
+          }
+        },
+        "checked": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["source", "outcome"],
+            "additionalProperties": false,
+            "properties": {
+              "source": { "type": "string", "enum": ["tdmrep-file", "http-header", "html-meta", "robots-txt"] },
+              "outcome": { "type": "string", "enum": ["found", "nothing", "missing", "failed", "off", "not-available"] },
+              "detail": { "type": "string" }
+            }
+          }
+        },
+        "checkedAt": { "type": "string" }
+      }
+    },
     "captureEffects": {
       "type": "array",
       "description": "Changes caused by capturing (print style, no backgrounds, header and footer, PDF/A metadata, ad blocking, scrolling, user view, reloading, redactions)",

@@ -55,6 +55,10 @@ export {
 } from './xml.ts';
 export { exclusiveC14n, type C14nOptions } from './c14n.ts';
 export {
+  MAX_ROBOTS_BYTES, MAX_TDMREP_BYTES, parseRobots, pathMatches, readTdmrepFile, reservationValue, robotsAllows, robotsFinding, summariseTdm, tdmFromHeaders, tdmFromMetas, tdmLine,
+  type RobotsGroup, type TdmCheck, type TdmCheckOutcome, type TdmClaim, type TdmEvidence, type TdmFinding, type TdmSourceKind, type TdmStatus,
+} from './tdm.ts';
+export {
   buildNetworkEvidence, isPrivateAddress, REDACTED_PRIVATE, redactResponseHeaders,
   type DnsInfo, type NetworkEvidence, type NetworkHop, type RawNetwork, type TlsCertificate, type TlsInfo,
 } from './network.ts';

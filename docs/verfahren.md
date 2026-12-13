@@ -84,6 +84,7 @@ Für jede Seite (die Namen entsprechen den Einträgen in `capture-log.json`):
 | `print-and-read-page` | Druck als PDF über Chromes eigene Druckfunktion: Druckansicht der Seite, ohne Hintergründe, A4, Kopf- und Fußzeile mit Titel, Adresse, Zeit und Seitenzahl. Dabei werden Text und Seitendaten aus einer Kopie der Seite gelesen; die Seite selbst sieht davon nichts. |
 | `record-web-archive` | Alle Antworten des Ladens werden für das Web-Archiv übernommen. |
 | `network-facts` | Weiterleitungen, Server-IP, Kopfzeilen, TLS-Kette und eine DNS-Abfrage werden zusammengestellt; persönliche Daten werden geschwärzt (Abschnitt 6). |
+| `check-tdm` | Vorbehalt für Text und Data Mining: Kopfzeile und Meta-Tag der Seite, dazu einmal je Server `tdmrep.json` und `robots.txt` (abschaltbar, Abschnitt 5). |
 | `check-pdfa` | Das PDF wird zu PDF/A-2 ergänzt und, falls verfügbar, mit veraPDF geprüft. |
 | `build-web-archive` | Das Web-Archiv (WACZ) wird gebaut. |
 | `write-record` | Das Beleg-JSON wird geschrieben (mit den Prüfsummen von PDF, Textfassung und Zusatzdateien). |
@@ -127,6 +128,8 @@ Im Beleg-JSON hat jede Datei die Angabe **`origin`**: `original` für das Web-Ar
 | `manifest.json` | Prüfsummen aller oben genannten Dateien. |
 | `manifest.tsr` | Zeitstempel über `manifest.json`. |
 | `manifest.tsr.json` | Nur bei eigener Zeitstempelstelle: Ergebnis der Qualifikationsprüfung. |
+
+**`tdm`** hält fest, ob der Rechteinhaber Text und Data Mining maschinenlesbar vorbehalten hat (TDMRep: Datei, Kopfzeile, Meta-Tag; dazu `robots.txt`-Regeln für KI-Crawler), mit Fundstelle, geprüften Quellen und Zeitpunkt. Bei TDMRep ersetzt die Kopfzeile die Datei und das Meta-Tag beide; ein einziger Vorbehalt aus irgendeiner Quelle ergibt `reserved`. Die Kommandozeile fragt dafür nur den Server der gedruckten Seite, einmal je Lauf (abschaltbar mit `--no-tdm-check`).
 
 Die genauen Felder beschreiben die JSON-Schemas im Ordner [`schema/`](../schema).
 
@@ -197,6 +200,7 @@ Die genauen Felder beschreiben die JSON-Schemas im Ordner [`schema/`](../schema)
 - **Inhalte hinter Schranken.** Zeigt die Seite ein Zustimmungsfenster, eine Bezahlschranke oder eine Bot-Abwehr, zeigt der Beleg genau das.
 - **sicher den Server hinter einem Dienst wie einem CDN.** Die Server-IP ist die Gegenstelle der Verbindung; bei Inhaltsnetzen oder Proxys ist das nicht der Ursprungsserver. Über einen Proxy im eigenen Netz steht dort `REDACTED-PRIVATE`.
 - **welche Adresse der Browser per DNS bekam.** Die DNS-Abfrage ist eine eigene, nachträgliche Abfrage; Chrome kann einen anderen DNS-Dienst nutzen.
+- **ob eine automatische Auswertung erlaubt ist.** `tdm` hält nur maschinenlesbare Vorbehalte fest (TDMRep, `robots.txt`). „Nichts gefunden“ heißt nicht „erlaubt“: Ein Vorbehalt kann auch in Nutzungsbedingungen stehen, und Ausnahmen etwa für die Forschung (§ 60d UrhG) hängen vom Zweck ab.
 - **eine rechtliche Bewertung.** Mit den Standardstellen (DigiCert, Sectigo) ist der Zeitstempel nicht qualifiziert. Nur ein qualifizierter Zeitstempel hat in der EU die gesetzliche Vermutung der Richtigkeit von Zeit und Unversehrtheit (eIDAS Art. 41 Abs. 2). Über die Beweiskraft entscheidet im Streitfall das Gericht.
 - **was nach der Erfassung mit dem Beleg geschah**, außer dem, was in der Verwahrkette steht. Kopien und Weitergaben ohne `print-to-pdf custody` sind nicht erfasst. Ereignisse, die samt ihren Zeitstempeln am Ende gelöscht wurden, zeigt die Kette allein nicht; dafür gibt es die Quittungen.
 - **ob eine Adresse undurchsichtige Kennungen trägt.** Bot-Abwehrseiten hängen manchmal kodierte Werte an; erkannte IP-Adressen werden geschwärzt, andere Kennungen nicht.

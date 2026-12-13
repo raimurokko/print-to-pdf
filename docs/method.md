@@ -84,6 +84,7 @@ For each page (names match the entries in `capture-log.json`):
 | `print-and-read-page` | Print as PDF with Chrome's own print function: the page's print view, without backgrounds, A4, header and footer with title, address, time and page number. Text and page facts are read from a copy of the page; the page itself does not see this. |
 | `record-web-archive` | All answers of loading are taken over for the web archive. |
 | `network-facts` | Redirects, server IP, headers, TLS chain and a DNS query are put together; personal data is blacked out (section 6). |
+| `check-tdm` | Text and data mining reservation: the page's header and meta element, plus `tdmrep.json` and `robots.txt` once per server (can be switched off, section 5). |
 | `check-pdfa` | The PDF is completed as PDF/A-2 and, if available, checked with veraPDF. |
 | `build-web-archive` | The web archive (WACZ) is built. |
 | `write-record` | The record (JSON) is written (with the checksums of PDF, text version and extra files). |
@@ -127,6 +128,8 @@ In the record, every file has **`origin`**: `original` for the web archive with 
 | `manifest.json` | Checksums of all files above. |
 | `manifest.tsr` | Time-stamp over `manifest.json`. |
 | `manifest.tsr.json` | Only with your own authority: result of the qualification check. |
+
+**`tdm`** records whether the rights holder reserved text and data mining in a machine-readable way (TDMRep: file, header, meta element; plus `robots.txt` rules for AI crawlers), with where it was found, the sources looked at and the time. For TDMRep, the header replaces the file and the meta element replaces both; a single reservation from any source gives `reserved`. For this, the command line asks only the printed page's server, once per run (switch off with `--no-tdm-check`).
 
 The exact fields are described by the JSON schemas in the folder [`schema/`](../schema).
 
@@ -197,6 +200,7 @@ The exact fields are described by the JSON schemas in the folder [`schema/`](../
 - **content behind barriers.** If the page shows a consent window, a paywall or a bot check, the capture shows exactly that.
 - **for sure the server behind a service such as a CDN.** The server IP is the other end of the connection; with content networks or proxies that is not the origin server. Through a proxy in your own network, it reads `REDACTED-PRIVATE`.
 - **which address the browser got from DNS.** The DNS query is a separate query afterwards; Chrome may use another DNS service.
+- **whether an automated analysis is allowed.** `tdm` records only machine-readable reservations (TDMRep, `robots.txt`). "None found" does not mean "allowed": a reservation may also be in the terms of use, and exceptions, for example for research (Art. 3 of Directive (EU) 2019/790), depend on the purpose.
 - **a legal assessment.** With the default authorities (DigiCert, Sectigo) the time-stamp is not qualified. Only a qualified time-stamp has, in the EU, the legal presumption of correct time and integrity (eIDAS Art. 41(2)). In a dispute, the court decides on the value as evidence.
 - **what happened to the capture afterwards**, except what is in the chain of custody. Copies and hand-overs without `print-to-pdf custody` are not recorded. Events deleted from the end together with their time-stamps do not show in the chain alone; receipts cover this.
 - **whether an address carries opaque identifiers.** Bot check pages sometimes add coded values; recognised IP addresses are blacked out, other identifiers are not.

@@ -10,7 +10,7 @@
  *   removes Chrome's yellow "debugging" bar. No data leaves the computer.
  */
 import {
-  articleFileFor, buildCaptureLog, buildManifest, buildWacz, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, captureEffectsFor, captureReport, NetworkRecorder, StepLog, redactUrlSecrets, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
+  articleFileFor, buildCaptureLog, buildManifest, buildWacz, CAPTURE_LOG_NAME, formatIsoWithOffset, summariseTdm, CAPTURE_REPORT_NAME, captureEffectsFor, captureReport, NetworkRecorder, StepLog, redactUrlSecrets, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
   MANIFEST_NAME, mediaTypeOf, TIMESTAMP_NAME, pdfa3Copy, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
@@ -247,7 +247,21 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   const pdfa: PdfAStatus = { target: capture.pdfaLevel === 'A' ? '2a' : capture.pdfaLevel === 'B' ? '2b' : '2u', validated: false };
   const { id, folderPath, pdf } = await claimFolder(capture, await loadSubfolder(), pdfa);
   const recordFiles: EvidenceFile[] = [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa }];
-  const articleBytes = articleFileFor(capture);
+  // The extension reads only the page's own TDMRep meta elements: it makes
+  // no extra requests, and header fields of the page are not available to
+  // it without broader permissions.
+  const tdmFindings = capture.tdmMeta === undefined ? [] : [{ source: 'html-meta' as const, url: capture.finalUrl, ...capture.tdmMeta }];
+  const tdm = summariseTdm(
+    tdmFindings,
+    [
+      { source: 'html-meta', outcome: capture.page === undefined ? 'not-available' : capture.tdmMeta === undefined ? 'nothing' : 'found' },
+      { source: 'http-header', outcome: 'not-available' },
+      { source: 'tdmrep-file', outcome: 'off' },
+      { source: 'robots-txt', outcome: 'off' },
+    ],
+    formatIsoWithOffset(capture.retrievedAt, capture.offsetMinutes),
+  );
+  const articleBytes = articleFileFor(capture, { tdm });
   const extra: BundleFile[] = [];
   if (articleBytes !== undefined) {
     const md = await download(folderPath, bundleFileName(capture.baseName, 'article-markdown'), 'article-markdown', articleBytes);
@@ -284,6 +298,7 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
       : { webArchive: { answers: exchanges.length, skippedAnswers: recorder.skipped, credentialsRemoved: true, redactedAddresses: recorder.redacted } }),
     source: 'extension',
     adBlocking: { mode: 'browser' },
+    tdm,
   });
   log.note('write-record', `${recordFiles.length} files listed`);
   const jsonBytes = new TextEncoder().encode(evidenceToJson(record));

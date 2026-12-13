@@ -13,6 +13,7 @@
 import type { PageFacts } from './extract.ts';
 import type { Identifiers } from './identifiers.ts';
 import type { NetworkEvidence } from './network.ts';
+import type { TdmEvidence } from './tdm.ts';
 import { uniqueTags, uniqueTopics, type Topic } from './classification.ts';
 import { mediaTypeOf, validateBundleFile, type FileRole } from './bundle.ts';
 import { buildMarking, type Marking, type Rating, type TlpLabel } from './marking.ts';
@@ -164,6 +165,8 @@ export interface EvidenceInput {
   readonly webArchive?: WebArchiveInfo;
   /** Redirects, server address, headers, TLS and DNS of the main page. */
   readonly network?: NetworkEvidence;
+  /** Machine-readable reservations of text and data mining (see tdm.ts). */
+  readonly tdm?: TdmEvidence;
   /** Topics from named schemes (see classification.ts), given by the user. */
   readonly topics?: readonly Topic[];
   /** Free tags of the user or team. */
@@ -236,6 +239,7 @@ export interface EvidenceRecord {
   readonly reloadedForArchive?: boolean;
   readonly webArchive?: WebArchiveInfo;
   readonly network?: NetworkEvidence;
+  readonly tdm?: TdmEvidence;
   readonly topics?: readonly Topic[];
   readonly tags?: readonly string[];
   readonly captureEffects?: readonly CaptureEffect[];
@@ -429,6 +433,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
     ...(input.reloadedForArchive === true ? { reloadedForArchive: true } : {}),
     ...(input.webArchive === undefined ? {} : { webArchive: Object.freeze({ ...input.webArchive }) }),
     ...(input.network === undefined ? {} : { network: input.network }),
+    ...(input.tdm === undefined ? {} : { tdm: Object.freeze({ ...input.tdm }) }),
     // Topics and tags are the user's assessment, kept apart from what the
     // page states; duplicates are dropped and the number is capped.
     ...(input.topics === undefined || input.topics.length === 0 ? {} : { topics: uniqueTopics(input.topics) }),

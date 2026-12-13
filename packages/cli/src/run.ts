@@ -25,6 +25,7 @@ import { describeRef, resolveCredentials, SecretError, type Credentials } from '
 import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts';
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
+import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
 import { addCustodyEvent, CustodyError, type LineStamper } from './custody.ts';
@@ -463,6 +464,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   });
   const timeoutMs = options.timeoutSeconds * 1000;
   const timedOut = m.timedOut(options.timeoutSeconds);
+  // The TDM check asks the page's server with the browser's own user-agent
+  // text, so it does not stand out; each server is asked once per run.
+  const userAgent = await browser.userAgent().catch(() => 'Mozilla/5.0');
+  const tdmCache: TdmCache = new Map();
   // Facts for every capture log of this run: where and how it ran. No user
   // or computer names, no folder paths.
   const environment = {
@@ -479,6 +484,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     screenshot: options.screenshot,
     wacz: options.wacz,
     networkEvidence: options.networkEvidence,
+    tdmCheck: options.tdmCheck,
     pdfaCheck: options.pdfaCheck === 'off' ? 'off' : validator.kind === 'none' ? 'none' : validator.label,
     clock: clock.method === 'system' ? 'system' : `${clock.method} ${clock.server ?? ''}`.trim(),
     timestamp: options.timestamp,
@@ -537,8 +543,25 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // Personal and internal data is removed here, before anything is
         // written (see the network part of the record in core).
         const network = result.network === undefined ? undefined : buildNetworkEvidence(result.network);
+        // Reservations of text and data mining: header and meta come with
+        // the page; the two well-known files are fetched once per server.
+        const tdm = await log.run(
+          'check-tdm',
+          () =>
+            checkTdm({
+              finalUrl: capture.finalUrl,
+              ...(result.mainHeaders === undefined ? {} : { headers: result.mainHeaders }),
+              ...(capture.tdmMeta === undefined ? {} : { meta: capture.tdmMeta }),
+              metaRead: capture.page !== undefined,
+              fetchFiles: options.tdmCheck,
+              userAgent,
+              checkedAt: ((at) => formatIsoWithOffset(at, localOffsetMinutes(at)))(now()),
+              cache: tdmCache,
+            }),
+          (t) => `${t.status}${t.findings.length === 0 ? '' : ` (${[...new Set(t.findings.map((f) => f.source))].join(', ')})`}`,
+        );
         const main = await log.run('check-pdfa', () => settlePdfA2(capture, validator), (r) => `${r.status.target}: ${r.status.result ?? 'not checked'}`);
-        const article = articleFileFor(capture, { topics: options.topics, tags: options.tags });
+        const article = articleFileFor(capture, { topics: options.topics, tags: options.tags, tdm });
         const extras: Array<{ role: 'mhtml' | 'screenshot' | 'wacz'; data: Uint8Array }> = [];
         if (capture.mhtml !== undefined) extras.push({ role: 'mhtml', data: capture.mhtml });
         if (capture.screenshot !== undefined) extras.push({ role: 'screenshot', data: capture.screenshot });
@@ -588,6 +611,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
                 : { webArchive: { answers: result.exchanges.length, skippedAnswers: result.skippedAnswers ?? 0, credentialsRemoved: false, redactedAddresses: 0 } }),
               ...(options.rating === undefined ? {} : { rating: options.rating }),
               ...(network === undefined ? {} : { network }),
+              tdm,
               ...(options.topics.length === 0 ? {} : { topics: options.topics }),
               ...(options.tags.length === 0 ? {} : { tags: options.tags }),
             });
@@ -686,6 +710,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           io.err(m.stampFailed(stampProblem));
         }
         if (network !== undefined) io.out(m.networkSaved(network));
+        io.out(m.tdmInfo(tdm));
         if (filters !== undefined) io.out(m.blockedCount(result.blockedRequests));
       } catch (error) {
         const why = error instanceof Error && error.name === 'PageChangedError' ? m.pageChanged : reason(error, timedOut);
