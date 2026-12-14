@@ -17,11 +17,7 @@
     }
   ],
   "checkedAt": "2026-12-14",
-  "checkStatus": "partly",
-  "checkNote": {
-    "en": "The EUR-Lex text could not be read automatically; the article numbers were checked against the UK copy of the same regulation.",
-    "de": "Der Text auf EUR-Lex ließ sich nicht automatisch lesen; die Artikelnummern wurden an der britischen Fassung derselben Verordnung geprüft."
-  },
+  "checkStatus": "confirmed",
   "checkEveryDays": 180,
   "maintainer": "print-to-pdf",
   "hints": [

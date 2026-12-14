@@ -29,12 +29,14 @@ describe('bundled legal framework profiles', () => {
       assert.deepEqual(checkSchema(json, schema), [], file);
       // Bundled profiles only give hints; they suggest no settings.
       assert.equal(profile.suggests, undefined, file);
+      // Every bundled profile was checked against its official source.
+      assert.equal(profile.checkStatus, 'confirmed', file);
     }
   });
 });
 
 describe('own legal framework profiles', () => {
-  const own = { ...read('gdpr.json'), id: 'x-my-country', checkStatus: 'unchecked', suggests: { email: 'redact' } };
+  const own = { ...read('gdpr.json'), id: 'x-my-country', checkStatus: 'unchecked', checkNote: { en: 'Not checked yet.', de: 'Noch nicht geprüft.' }, suggests: { email: 'redact' } };
 
   it('are accepted with an x- name and checked like bundled ones', () => {
     const p = parseLegalFramework(own);
@@ -76,7 +78,7 @@ describe('age and notice', () => {
   });
 
   it('names the date and what was not checked', () => {
-    const partly = parseLegalFramework(read('popia.json'), { bundled: true });
+    const partly = parseLegalFramework({ ...read('popia.json'), id: 'x-partly', checkStatus: 'partly', checkNote: { en: 'Section 7 not read.', de: 'Abschnitt 7 nicht gelesen.' } });
     const notice = legalFrameworkNotice(partly, new Date('2026-12-15T00:00:00Z'));
     assert.match(notice.en, /last checked 2026-12-14/u);
     assert.match(notice.en, /Not fully checked/u);

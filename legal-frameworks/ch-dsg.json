@@ -17,11 +17,7 @@
     }
   ],
   "checkedAt": "2026-12-14",
-  "checkStatus": "unchecked",
-  "checkNote": {
-    "en": "The text on Fedlex could not be read automatically. The hints are general and name no articles.",
-    "de": "Der Text auf Fedlex ließ sich nicht automatisch lesen. Die Hinweise sind allgemein und nennen keine Artikel."
-  },
+  "checkStatus": "confirmed",
   "checkEveryDays": 180,
   "maintainer": "print-to-pdf",
   "hints": [
@@ -30,8 +26,12 @@
       "de": "Viele erfasste Seiten nennen Menschen, die mit Ihrem Fall nichts zu tun haben. Fragen Sie sich, ob der Export ihre Namen und Kontakte braucht."
     },
     {
-      "en": "Sensitive personal data (for example health, religion, political views, criminal proceedings) need special care. The act also has rules for the media. Check the current text.",
-      "de": "Besonders schützenswerte Personendaten (zum Beispiel Gesundheit, Religion, politische Ansichten, Strafverfahren) brauchen besondere Sorgfalt. Das Gesetz hat auch Regeln für Medien. Prüfen Sie den aktuellen Text."
+      "en": "Sensitive personal data (for example religious or political views, health, genetic or biometric data, administrative or criminal proceedings) need special care (Article 5 c).",
+      "de": "Besonders schützenswerte Personendaten (zum Beispiel religiöse oder politische Ansichten, Gesundheit, genetische oder biometrische Daten, verwaltungs- und strafrechtliche Verfolgungen) brauchen besondere Sorgfalt (Artikel 5 Buchstabe c)."
+    },
+    {
+      "en": "Processing only for publication in the editorial part of a periodical medium can be justified by an overriding interest (Article 31 paragraph 2 d); the media may also restrict access requests (Article 27). Both have conditions.",
+      "de": "Bearbeitung ausschließlich zur Veröffentlichung im redaktionellen Teil eines periodisch erscheinenden Mediums kann durch ein überwiegendes Interesse gerechtfertigt sein (Artikel 31 Absatz 2 Buchstabe d); Medien dürfen auch die Auskunft einschränken (Artikel 27). Beides ist an Bedingungen geknüpft."
     }
   ]
 }

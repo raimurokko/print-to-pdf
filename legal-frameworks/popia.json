@@ -12,16 +12,16 @@
   },
   "sources": [
     {
+      "title": "Protection of Personal Information Act 4 of 2013, Government Gazette 37067 (Information Regulator)",
+      "url": "https://inforegulator.org.za/wp-content/uploads/2020/07/InfoRegSA-act-2013-004.pdf"
+    },
+    {
       "title": "Information Regulator South Africa, Acts",
       "url": "https://inforegulator.org.za/acts/"
     }
   ],
   "checkedAt": "2026-12-14",
-  "checkStatus": "partly",
-  "checkNote": {
-    "en": "The official page and the act were found; the text of the act could not be read automatically. The hints name no sections.",
-    "de": "Die amtliche Seite und das Gesetz wurden gefunden; der Gesetzestext ließ sich nicht automatisch lesen. Die Hinweise nennen keine Abschnitte."
-  },
+  "checkStatus": "confirmed",
   "checkEveryDays": 180,
   "maintainer": "print-to-pdf",
   "hints": [
@@ -30,8 +30,12 @@
       "de": "Viele erfasste Seiten nennen Menschen, die mit Ihrem Fall nichts zu tun haben. Fragen Sie sich, ob der Export ihre Namen und Kontakte braucht."
     },
     {
-      "en": "Special personal information (for example religion, health, political persuasion, criminal behaviour) has stricter rules. The act also has rules for journalistic purposes. Check the current text.",
-      "de": "Für besondere Personeninformationen (zum Beispiel Religion, Gesundheit, politische Überzeugung, strafbares Verhalten) gelten strengere Regeln. Das Gesetz hat auch Regeln für journalistische Zwecke. Prüfen Sie den aktuellen Text."
+      "en": "Special personal information (religious or philosophical beliefs, race or ethnic origin, trade union membership, political persuasion, health or sex life, biometric information, criminal behaviour) has stricter rules (section 26).",
+      "de": "Für besondere Personeninformationen (religiöse oder weltanschauliche Überzeugungen, Herkunft, Gewerkschaftszugehörigkeit, politische Überzeugung, Gesundheit oder Sexualleben, biometrische Daten, strafbares Verhalten) gelten strengere Regeln (Abschnitt 26)."
+    },
+    {
+      "en": "The act does not apply to processing solely for journalistic, literary or artistic expression, as far as this is needed to balance privacy with freedom of expression (section 7). It has conditions.",
+      "de": "Das Gesetz gilt nicht für Verarbeitung allein zu journalistischen, literarischen oder künstlerischen Zwecken, soweit das nötig ist, um Privatsphäre und Meinungsfreiheit abzuwägen (Abschnitt 7). Das ist an Bedingungen geknüpft."
     }
   ]
 }
