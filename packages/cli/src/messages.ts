@@ -82,6 +82,11 @@ export interface CliMessages {
   readonly highRiskNeedsCase: string;
   readonly diskEncryption: (state: 'off' | 'unknown') => string;
   readonly workLeft: (folder: string) => string;
+  readonly caseMismatch: string;
+  readonly sharesTogether: (k: number) => string;
+  readonly caseRecipientPq: string;
+  readonly plainLeftovers: (folders: string) => string;
+  readonly unlistedFiles: (names: string) => string;
   readonly caseEncrypted: (target: string, members: number, files: number, shares: string | undefined) => string;
   readonly caseOpenedPlain: (target: string, members: number) => string;
   readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
@@ -406,6 +411,11 @@ const de: CliMessages = {
       ? 'Schutzstufe Hochrisiko: Die Festplatte ist nicht verschlüsselt (FileVault aus). Belege liegen beim Erfassen kurz im Klartext, und auf SSDs lässt sich das nicht sicher löschen. Bitte erst FileVault einschalten.'
       : 'Hinweis: Ob die Festplatte verschlüsselt ist, lässt sich auf diesem System nicht prüfen. Bitte selbst sicherstellen (BitLocker, LUKS), denn Belege liegen beim Erfassen kurz im Klartext.',
   workLeft: (folder) => `Im Arbeitsordner der Akte liegen noch Belege, die nicht verschlüsselt werden konnten: ${folder}. Bitte prüfen und danach löschen.`,
+  caseMismatch: 'case.json passt nicht zum Ordner: Er enthält Dateien einer verschlüsselten Akte. Jemand könnte case.json geändert haben. Nichts wurde geschrieben.',
+  sharesTogether: (k) => `Achtung: In einem Ordner liegen ${k} oder mehr Teilschlüssel – zusammen öffnen sie die Akte. Bitte sofort verteilen (z. B. je einer auf einen eigenen Stick) und hier löschen. Gelöschte Dateien können in Sicherungen und Schnappschüssen bleiben.`,
+  caseRecipientPq: 'Hinweis: Die Programme für Classic McEliece fehlen. Belege, die ohne Schlüssel in diese Akte erfasst werden, sind darum bis zu „case reseal“ nur mit dem gitterbasierten Verfahren (ML-KEM) geschützt.',
+  plainLeftovers: (folders) => `Achtung: Von einem früheren, abgebrochenen Lauf liegen noch unverschlüsselte Arbeitsordner: ${folders}. Bitte prüfen und löschen.`,
+  unlistedFiles: (names) => `Hinweis: Diese Dateien deckt das Siegel nicht ab; sie werden beim Öffnen nicht beachtet (Rest eines abgebrochenen Laufs oder von außen hinzugefügt): ${names}`,
   caseEncrypted: (target, members, files, shares) =>
     `Verschlüsselte Akte in ${target}: ${members} Beleg(e), ${files} verschlüsselte Datei(en)${shares === undefined ? '' : `, Teilschlüssel ${shares}`}. Die Akte im Klartext bleibt unverändert; löschen Sie sie selbst, wenn sie nicht mehr gebraucht wird.`,
   caseOpenedPlain: (target, members) => `Akte geöffnet nach ${target}: ${members} Beleg(e), vollständig und unverändert. Dieser Ordner ist Klartext – bitte nur in einem geschützten Bereich nutzen.`,
@@ -763,6 +773,11 @@ const en: CliMessages = {
       ? 'Protection level high-risk: the disk is not encrypted (FileVault off). Captures are briefly plain text while they are made, and that cannot be wiped safely on SSDs. Please switch on FileVault first.'
       : 'Note: whether the disk is encrypted cannot be checked on this system. Please make sure yourself (BitLocker, LUKS), as captures are briefly plain text while they are made.',
   workLeft: (folder) => `The case's working folder still holds captures that could not be encrypted: ${folder}. Please check and then delete them.`,
+  caseMismatch: 'case.json does not match the folder: it holds files of an encrypted case. Someone may have changed case.json. Nothing was written.',
+  sharesTogether: (k) => `Warning: one folder holds ${k} or more key shares – together they open the case. Please hand them out right away (for example one per stick) and delete them here. Deleted files can stay in backups and snapshots.`,
+  caseRecipientPq: 'Note: the Classic McEliece programs are missing. Captures added to this case without a key are therefore protected only by the lattice-based method (ML-KEM) until "case reseal".',
+  plainLeftovers: (folders) => `Warning: unencrypted working folders from an earlier run that was cut short are still there: ${folders}. Please check and delete them.`,
+  unlistedFiles: (names) => `Note: the seal does not cover these files; they are ignored when opening (left by a run that was cut short, or added from outside): ${names}`,
   caseEncrypted: (target, members, files, shares) =>
     `Encrypted case in ${target}: ${members} capture(s), ${files} encrypted file(s)${shares === undefined ? '' : `, key shares ${shares}`}. The plain case is left unchanged; delete it yourself when it is no longer needed.`,
   caseOpenedPlain: (target, members) => `Case opened into ${target}: ${members} capture(s), complete and unchanged. This folder is plain text – please use it only in a protected place.`,

@@ -111,28 +111,46 @@ function mceProgram(name: 'keypair' | 'enc' | 'dec', env: NodeJS.ProcessEnv): st
 /**
  * What: Runs one libmceliece program with data on chosen file descriptors.
  * Why: The programs read and write keys only through numbered descriptors.
- * Security/quality: Fixed program and argument list (none), 60-second
- *   limit, outputs capped at the expected sizes.
+ * Security/quality:
+ *   - Fixed program and argument list (none), 60-second limit.
+ *   - Each output is capped at its expected size; a program that writes
+ *     more is stopped at once.
+ *   - The child gets a minimal environment (search path and library path
+ *     only), so secrets passed as environment references never reach it,
+ *     and runs in the root folder, so no library is picked up from the
+ *     current folder.
  */
-async function runFds(program: string, inputs: Readonly<Record<number, Uint8Array>>, outputs: readonly number[], env: NodeJS.ProcessEnv): Promise<Record<number, Uint8Array>> {
-  const top = Math.max(2, ...Object.keys(inputs).map(Number), ...outputs);
-  const stdio: Array<'pipe' | 'ignore'> = Array.from({ length: top + 1 }, (_, i) => (i in inputs || outputs.includes(i) || i === 2 ? 'pipe' : 'ignore'));
+async function runFds(program: string, inputs: Readonly<Record<number, Uint8Array>>, outputs: Readonly<Record<number, number>>, env: NodeJS.ProcessEnv): Promise<Record<number, Uint8Array>> {
+  const outFds = Object.keys(outputs).map(Number);
+  const top = Math.max(2, ...Object.keys(inputs).map(Number), ...outFds);
+  const stdio: Array<'pipe' | 'ignore'> = Array.from({ length: top + 1 }, (_, i) => (i in inputs || outFds.includes(i) || i === 2 ? 'pipe' : 'ignore'));
   return new Promise((resolve, reject) => {
     let child;
     try {
       // A locally built libmceliece keeps its library next to its programs.
       const dir = env['PRINT_TO_PDF_MCELIECE_DIR'];
       const lib = dir === undefined || dir === '' ? {} : { DYLD_LIBRARY_PATH: join(dir, '..', 'lib'), LD_LIBRARY_PATH: join(dir, '..', 'lib') };
-      child = spawn(program, [], { stdio, env: { ...env, ...lib }, timeout: 60_000 });
+      const base = env['PATH'] === undefined ? {} : { PATH: env['PATH'] };
+      child = spawn(program, [], { stdio, env: { ...base, ...lib }, cwd: '/', timeout: 60_000 });
     } catch {
       reject(new KeyError('no-mceliece', program));
       return;
     }
     const chunks: Record<number, Buffer[]> = {};
-    for (const fd of outputs) {
+    let tooMuch = false;
+    for (const fd of outFds) {
       chunks[fd] = [];
+      let size = 0;
       const stream = child.stdio[fd] as NodeJS.ReadableStream | null;
-      stream?.on('data', (c: Buffer) => (chunks[fd] as Buffer[]).push(c));
+      stream?.on('data', (c: Buffer) => {
+        size += c.length;
+        if (size > (outputs[fd] ?? 0)) {
+          tooMuch = true;
+          child.kill('SIGKILL');
+          return;
+        }
+        (chunks[fd] as Buffer[]).push(c);
+      });
     }
     child.stdio[2]?.on('data', () => undefined);
     // A missing or failing program closes its pipes; such stream errors are
@@ -146,15 +164,16 @@ async function runFds(program: string, inputs: Readonly<Record<number, Uint8Arra
     });
     child.on('error', (error: NodeJS.ErrnoException) => reject(new KeyError(error.code === 'ENOENT' ? 'no-mceliece' : 'mceliece-failed', program)));
     child.on('close', (code) => {
-      if (code !== 0) reject(new KeyError('mceliece-failed', `${program} exit ${String(code)}`));
-      else resolve(Object.fromEntries(outputs.map((fd) => [fd, new Uint8Array(Buffer.concat(chunks[fd] ?? []))])));
+      if (tooMuch) reject(new KeyError('mceliece-failed', `${program} wrote too much`));
+      else if (code !== 0) reject(new KeyError('mceliece-failed', `${program} exit ${String(code)}`));
+      else resolve(Object.fromEntries(outFds.map((fd) => [fd, new Uint8Array(Buffer.concat(chunks[fd] ?? []))])));
     });
   });
 }
 
 /** Makes a Classic McEliece key pair. */
 export async function mceKeypair(env: NodeJS.ProcessEnv = process.env): Promise<{ publicKey: Uint8Array; secretKey: Uint8Array }> {
-  const out = await runFds(mceProgram('keypair', env), {}, [5, 9], env);
+  const out = await runFds(mceProgram('keypair', env), {}, { 5: MCE_PUBLIC_BYTES, 9: MCE_SECRET_BYTES }, env);
   const publicKey = out[5] as Uint8Array;
   const secretKey = out[9] as Uint8Array;
   if (publicKey.length !== MCE_PUBLIC_BYTES || secretKey.length !== MCE_SECRET_BYTES) throw new KeyError('mceliece-failed', 'key sizes');
@@ -164,7 +183,7 @@ export async function mceKeypair(env: NodeJS.ProcessEnv = process.env): Promise<
 /** Encapsulates: a fresh session key and its ciphertext for a public key. */
 async function mceEnc(publicKey: Uint8Array, env: NodeJS.ProcessEnv): Promise<{ ct: Uint8Array; ss: Uint8Array }> {
   if (publicKey.length !== MCE_PUBLIC_BYTES) throw new KeyError('bad-key', 'McEliece public key size');
-  const out = await runFds(mceProgram('enc', env), { 4: publicKey }, [1, 7], env);
+  const out = await runFds(mceProgram('enc', env), { 4: publicKey }, { 1: MCE_CIPHERTEXT_BYTES, 7: 32 }, env);
   const ct = out[1] as Uint8Array;
   const ss = out[7] as Uint8Array;
   if (ct.length !== MCE_CIPHERTEXT_BYTES || ss.length !== 32) throw new KeyError('mceliece-failed', 'encapsulation sizes');
@@ -173,7 +192,10 @@ async function mceEnc(publicKey: Uint8Array, env: NodeJS.ProcessEnv): Promise<{ 
 
 /** Decapsulates a ciphertext with a secret key. */
 async function mceDec(ct: Uint8Array, secretKey: Uint8Array, env: NodeJS.ProcessEnv): Promise<Uint8Array> {
-  const out = await runFds(mceProgram('dec', env), { 0: ct, 8: secretKey }, [7], env);
+  // Sizes are checked before the secret key leaves this process.
+  if (ct.length !== MCE_CIPHERTEXT_BYTES) throw new KeyError('bad-key', 'McEliece ciphertext size');
+  if (secretKey.length !== MCE_SECRET_BYTES) throw new KeyError('bad-key', 'McEliece secret key size');
+  const out = await runFds(mceProgram('dec', env), { 0: ct, 8: secretKey }, { 7: 32 }, env);
   const ss = out[7] as Uint8Array;
   if (ss.length !== 32) throw new KeyError('mceliece-failed', 'decapsulation size');
   return ss;
@@ -388,7 +410,9 @@ export function parseSecret(text: string): OpeningKeys {
     throw new KeyError('bad-key', 'not a key');
   }
   if (f.schema !== 'print-to-pdf/case-key') throw new KeyError('bad-key', 'not a key file');
-  return { ...(f.pq === undefined ? {} : { pqIdentities: [f.pq] }), ...(f.mce === undefined ? {} : { mceSecretKeys: [unb64(f.mce)] }) };
+  const mce = f.mce === undefined ? undefined : unb64(f.mce);
+  if (mce !== undefined && mce.length !== MCE_SECRET_BYTES) throw new KeyError('bad-key', 'McEliece secret key size');
+  return { ...(f.pq === undefined ? {} : { pqIdentities: [f.pq] }), ...(mce === undefined ? {} : { mceSecretKeys: [mce] }) };
 }
 
 /** Joins several sets of opening keys. */

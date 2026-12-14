@@ -22,7 +22,8 @@ import { generateHybridIdentity, generateIdentity, identityToRecipient } from 'a
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase } from '../src/casecrypt.ts';
-import { fileKeyOf, KeyError, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
+import { fileKeyOf, KeyError, lockFile, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
+import { buildZip } from '@print-to-pdf/core';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
 import { checkSchema } from '../../core/test/schema-check.ts';
@@ -273,6 +274,81 @@ describe('encrypted case files (format 2)', () => {
     await rm(join(locked, '.work-test'), { recursive: true });
     assert.ok((await destroyCase(locked, { shares: [s1, paper] }, { confirm: made.caseId })).destroyed > 0);
     await assert.rejects(openCase(locked, join(root, 'open-destroyed-a'), { identities: [me.identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'destroyed');
+  });
+
+  it('keeps passphrase cases purely symmetric; reseal takes the own recipient out again', async () => {
+    const pass = 'long enough passphrase for the case key';
+    const locked = join(root, 'locked-symmetric');
+    await encryptCase(await plainCase(), locked, { recipients: [], passphrase: pass });
+    const envelopes = async (): Promise<Envelope[]> => Promise.all((await readdir(join(locked, 'keys'))).map(async (n) => JSON.parse(await readFile(join(locked, 'keys', n), 'utf8')) as Envelope));
+    for (const e of await envelopes()) assert.deepEqual(e.recipients, [], e.file);
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'sym-extra-')), 7), {});
+    assert.ok((await envelopes()).some((e) => e.recipients.length > 0 && e.caseKey === undefined));
+    await resealCase(locked, { passphrase: pass });
+    for (const e of await envelopes()) {
+      assert.deepEqual(e.recipients, [], e.file);
+      assert.ok(e.caseKey !== undefined, e.file);
+    }
+    assert.equal((await openCase(locked, join(root, 'open-symmetric'), { passphrase: pass })).members, 3);
+  });
+
+  it('ignores planted files, reports them, and survives an interrupted capture', async () => {
+    const me = await pqPair();
+    const locked = join(root, 'locked-planted');
+    await encryptCase(await plainCase(), locked, { recipients: [me.recipient] });
+    // A planted item sealed to the public recipient, not listed in the seal.
+    const zip = await buildZip([{ name: '2026-01-01_000000_x__ptp/forged.pdf', data: Uint8Array.of(9), deflate: false }], new Date(0));
+    const planted = await lockFile('items/ffffffff-0000-4000-8000-000000000000.age', zip, { recipients: [me.recipient] });
+    await writeFile(join(locked, 'items', 'ffffffff-0000-4000-8000-000000000000.age'), planted.cipher);
+    await writeFile(join(locked, 'keys', 'items__ffffffff-0000-4000-8000-000000000000.age.json'), JSON.stringify(planted.envelope));
+    const seal = await checkSeal(locked);
+    assert.equal(seal.ok, true, seal.problem);
+    assert.ok((seal.unlisted ?? []).includes('items/ffffffff-0000-4000-8000-000000000000.age'));
+    const opened = join(root, 'open-planted');
+    await openCase(locked, opened, { identities: [me.identity] });
+    assert.ok(!(await allBytes(opened)).includes('forged'));
+    assert.equal((await stat(opened)).mode & 0o777, 0o700);
+    // An append cut short before the seal: its files stay unlisted, the
+    // case still opens, and the next capture goes through.
+    const before = await readFile(join(locked, 'seal.jsonl'), 'utf8');
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'cut-')), 8), {});
+    await writeFile(join(locked, 'seal.jsonl'), before);
+    assert.ok(((await checkSeal(locked)).unlisted ?? []).some((n) => n.startsWith('log/')));
+    await openCase(locked, join(root, 'open-cut'), { identities: [me.identity] });
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'after-cut-')), 9), {});
+    assert.equal((await openCase(locked, join(root, 'open-after-cut'), { identities: [me.identity] })).members, 3);
+    // A stamp file for an event that was cut off is noticed.
+    await mkdir(join(locked, 'seal-stamps'), { recursive: true });
+    await writeFile(join(locked, 'seal-stamps', '99.tsr'), 'x');
+    assert.match((await checkSeal(locked)).problem ?? '', /missing seal line/u);
+  });
+
+  it('opens with holder keys, skips a damaged share and refuses a duplicate cleanly', async () => {
+    const holders = await Promise.all([1, 2, 3].map(pqPair));
+    const locked = join(root, 'locked-holders');
+    await encryptCase(await plainCase(), locked, { recipients: [], shares: { k: 2, holders: holders.map((h) => h.recipient), variant: 'B' } });
+    const ids = (hs: typeof holders): string[] => hs.map((h) => h.identity);
+    assert.equal((await openCase(locked, join(root, 'open-holders'), { identities: ids([holders[0], holders[2]] as typeof holders) })).members, 2);
+    await assert.rejects(openCase(locked, join(root, 'open-holders-one'), { identities: ids([holders[1]] as typeof holders) }));
+    const paperCase = join(root, 'locked-paper');
+    const made = await encryptCase(await plainCase(), paperCase, { recipients: [], shares: { k: 2, holders: [], plainCount: 3, plainOut: join(root, 'paper3'), variant: 'B' } });
+    const [p1, p2, p3] = await Promise.all((made.plainShares ?? []).map((f) => readFile(f, 'utf8')));
+    const damaged = (p2 as string).replace(/"share":"[^"]{4}/u, '"share":"AAAA');
+    assert.equal((await openCase(paperCase, join(root, 'open-damaged'), { shares: [p1 as string, damaged, p3 as string] })).members, 2);
+    const twice = (p1 as string).replace(/"index":1/u, '"index":3');
+    await assert.rejects(openCase(paperCase, join(root, 'open-twice'), { shares: [p1 as string, twice] }), (e: unknown) => e instanceof CryptError && e.reason === 'bad-share');
+  });
+
+  it('never loses a capture when a reseal runs at the same time', async () => {
+    const pass = 'long enough passphrase for the case key';
+    const me = await pqPair();
+    const locked = join(root, 'locked-race');
+    await encryptCase(await plainCase(), locked, { recipients: [me.recipient], passphrase: pass });
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'race-a-')), 10), {});
+    const [reseal, append] = await Promise.allSettled([resealCase(locked, { passphrase: pass }), appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'race-b-')), 11), {})]);
+    assert.ok(reseal.status === 'fulfilled' || append.status === 'fulfilled');
+    const opened = await openCase(locked, join(root, 'open-race'), { passphrase: pass });
+    assert.equal(opened.members, append.status === 'fulfilled' ? 4 : 3);
   });
 
   it('refuses high-risk captures outside an encrypted case and opens new cases encrypted', async () => {

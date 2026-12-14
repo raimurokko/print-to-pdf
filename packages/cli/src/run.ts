@@ -29,7 +29,8 @@ import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qual
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, readCase, recordCaptured, removeOrNote } from './case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase } from './casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, hasEncryptedFiles, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase } from './casecrypt.ts';
+import { removeOnSignal } from './cleanup.ts';
 import { joinKeys, KeyError, makeKeyFiles, parseRecipient, parseSecret, type PublicRecipient } from './casekeys.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
@@ -268,6 +269,33 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
   if (options.command === 'case') {
     const c = options.caseCommand as NonNullable<typeof options.caseCommand>;
+    // A folder with encrypted files is never handled as a plain case, even
+    // if its case.json says so (that file is not protected by any key).
+    if ((c.sub === 'add' || c.sub === 'remove' || c.sub === 'note' || c.sub === 'check' || c.sub === 'prove') && !(await isEncryptedCase(c.target)) && (await hasEncryptedFiles(c.target))) {
+      const text = m.cryptProblem('broken', m.caseMismatch);
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    }
+    // Plain key shares must never land in a folder that a cloud service copies.
+    const sharesOut = c.shares?.plainOut;
+    if (sharesOut !== undefined && !options.allowSyncedFolder) {
+      const synced = await findSyncService(sharesOut, homedir(), env);
+      if (synced !== undefined) {
+        const text = m.syncedFolder(synced.service, synced.where, true);
+        io.err(text);
+        emit('error', { code: 'usage', message: text });
+        return EXIT.usage;
+      }
+    }
+    // Shown after every encryption: where plain shares went, a warning if
+    // one folder holds enough of them to open the case, and a note when the
+    // case's own recipient could not use Classic McEliece.
+    const afterEncrypt = (made: { plainShares?: readonly string[]; caseRecipientKind?: string }): void => {
+      for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+      if (c.shares !== undefined && (made.plainShares ?? []).length >= c.shares.k) io.err(m.sharesTogether(c.shares.k));
+      if (made.caseRecipientKind === 'pq') io.err(m.caseRecipientPq);
+    };
     const lists = options.trustedList ? indexLists : undefined;
     const done = (r: { event: CaseEvent; stampedAt?: Date; stampFailed?: true }): void => {
       io.out(m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root));
@@ -290,6 +318,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           io.err(m.caseCheckDetail('log', r.problem ?? `${r.stamps.invalid}`));
           if (r.destroyed?.unfinished === true) io.err(m.destroyUnfinished);
         }
+        if (r.unlisted !== undefined) io.err(m.unlistedFiles(r.unlisted.join(', ')));
         emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ok: r.ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
         return r.ok ? EXIT.ok : EXIT.someFailed;
       }
@@ -351,7 +380,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           lists,
           env,
         );
-        for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+        afterEncrypt(made);
         io.out(m.caseRekeyed(c.target, c.args[0] as string, made.members));
         emit('case', { action: 'rekey', members: made.members, root: made.root, files: made.files });
         return EXIT.ok;
@@ -369,7 +398,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             lists,
             env,
           );
-          for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+          afterEncrypt(made);
           io.out(m.caseEncrypted(c.args[0] as string, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
           emit('case', { action: 'encrypt', members: made.members, root: made.root, files: made.files });
           return EXIT.ok;
@@ -440,6 +469,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // into the target and the plain start removed: the title never
         // stays in plain text.
         const staging = await mkdtemp(join(tmpdir(), 'ptp-case-'));
+        const forget = removeOnSignal(staging);
         try {
           const r = await initCase(join(staging, 'case'), { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }) });
           const made = await encryptCase(
@@ -453,13 +483,14 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             lists,
             env,
           );
-          for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+          afterEncrypt(made);
           io.out(m.caseOpened(c.target, r.caseId));
           io.out(m.caseEncrypted(c.target, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
           done(r);
           return EXIT.ok;
         } finally {
           await rm(staging, { recursive: true, force: true });
+          forget();
         }
       }
       if (c.sub === 'add') {
@@ -614,12 +645,16 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   if (options.caseDir !== undefined) {
     try {
       if (await isEncryptedCase(options.caseDir)) {
-        const seal = await checkSeal(options.caseDir);
+        const seal = await checkSeal(options.caseDir, options.trustedList ? indexLists : undefined);
         if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
         if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
         encryptedCase = true;
-        folder = join(options.caseDir, `.work-${randomUUID()}`);
-      } else await readCase(options.caseDir);
+        // The working folder is made later in the system's private
+        // temporary folder (on the system disk), never inside the case:
+        // the case may sit on a stick or in a synced folder.
+        folder = options.caseDir;
+      } else if (await hasEncryptedFiles(options.caseDir)) throw new CryptError('broken', m.caseMismatch);
+      else await readCase(options.caseDir);
     } catch (error) {
       const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : error instanceof CryptError ? m.cryptProblem(error.reason, error.message) : m.cannotRead(options.caseDir, reason(error, ''));
       io.err(text);
@@ -633,7 +668,11 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   // Saving into an encrypted case already gives the encrypted case, the
   // capture into it and the encrypted private record; a hardware token
   // counts when the case has a hardware recipient.
-  const hardware = encryptedCase && (await readFile(join(options.caseDir as string, 'case.json'), 'utf8').then((t) => t.includes('"tagpq"'), () => false));
+  let hardware = false;
+  if (encryptedCase) {
+    const dir = join(options.caseDir as string, 'recipients');
+    for (const n of await readdir(dir).catch(() => [] as string[])) if ((await readFile(join(dir, n), 'utf8').catch(() => '')).includes('age1tagpq1')) hardware = true;
+  }
   const missing = level.planned.filter((p) => !(encryptedCase && (p === 'encrypted-case' || p === 'capture-into-case' || p === 'encrypted-private-record')) && !(hardware && p === 'hardware-token'));
   (missing.length === 0 ? io.out : io.err)(m.profileInfo(level.level, missing));
   if (level.level === 'high-risk') {
@@ -667,8 +706,15 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     }
   }
   if (level.defaults.spotlightAdvice && process.platform === 'darwin' && !spotlightSkips(folder)) io.err(m.spotlightAdvice);
+  let forgetWork = (): void => undefined;
   try {
-    await mkdir(folder, { recursive: true });
+    if (encryptedCase) {
+      // Plain working folders left by an earlier run that was cut short.
+      const old = (await readdir(tmpdir()).catch(() => [] as string[])).filter((n) => n.startsWith('ptp-work-') || n.startsWith('ptp-rekey-') || n.startsWith('ptp-case-'));
+      if (old.length > 0) io.err(m.plainLeftovers(old.map((n) => join(tmpdir(), n)).join(', ')));
+      folder = await mkdtemp(join(tmpdir(), 'ptp-work-'));
+      forgetWork = removeOnSignal(folder);
+    } else await mkdir(folder, { recursive: true });
   } catch (error) {
     io.err(m.cannotCreateFolder(folder, reason(error, '')));
     emit('error', { code: 'usage', message: m.cannotCreateFolder(folder, reason(error, '')) });
@@ -829,6 +875,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   const references = loadReferences().map((r) => ({ id: r.id, ...(r.asOf === undefined ? {} : { asOf: r.asOf }), checkedAt: r.checkedAt }));
   const failures: Array<{ url: string; reason: string }> = [];
   let saved = 0;
+  let appendFailed = false;
   try {
     for (const [index, url] of list.urls.entries()) {
       io.out(m.saving(index + 1, list.urls.length, url));
@@ -1020,19 +1067,22 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             : {}),
         });
         saved += 1;
-        const zipPath = options.bundle === 'zip' ? await packBundle(bundle) : undefined;
+        // Inside an encrypted case each capture is packed and encrypted
+        // anyway; a plain ZIP first would only remove the folder it needs.
+        const zipPath = options.bundle === 'zip' && !encryptedCase ? await packBundle(bundle) : undefined;
         io.out(zipPath === undefined ? m.saved(`${bundle.id}/${bundle.pdfName}`) : m.saved(`${bundle.id}.zip`));
         if (options.caseDir !== undefined && encryptedCase) {
           // Locked into the encrypted case and removed from the working
           // folder at once; a failure is reported and the capture is kept.
           try {
-            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}) });
+            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}), ...(options.trustedList ? { lists: indexLists } : {}) });
             await rm(bundle.folder, { recursive: true, force: true });
             for (const n of await readdir(folder)) if (n.startsWith(`${bundle.id}_`)) await rm(join(folder, n), { recursive: true, force: true });
             io.out(`      ${m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root)}`);
             if (r.stampedAt !== undefined) io.out(m.caseStamped(r.event.seq, formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
             if (r.stampFailed === true) io.err(m.caseStampFailed(r.event.seq));
           } catch (error) {
+            appendFailed = true;
             io.err(error instanceof CryptError ? m.cryptProblem(error.reason, error.message) : reason(error, ''));
           }
         } else if (options.caseDir !== undefined) {
@@ -1100,9 +1150,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     // The working folder of an encrypted case is removed if it is empty of
     // captures; a capture that could not be locked stays and is reported.
     if (encryptedCase) {
-      const left = (await readdir(folder).catch(() => [] as string[])).filter((n) => n.endsWith('__ptp'));
-      if (left.length === 0) await rm(folder, { recursive: true, force: true });
+      const left = (await readdir(folder).catch(() => [] as string[])).filter((n) => n !== 'index.jsonl');
+      if (!appendFailed && left.length === 0) await rm(folder, { recursive: true, force: true });
       else io.err(m.workLeft(folder));
+      forgetWork();
     }
   }
 

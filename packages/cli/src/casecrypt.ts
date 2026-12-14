@@ -25,13 +25,15 @@
  */
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { Decrypter, identityToRecipient } from 'age-encryption';
 import { combine, split } from 'shamir-secret-sharing';
 import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, caseRoot, checkCaseLog, formatIsoWithOffset, isBundleFolderName, localOffsetMinutes, MANIFEST_NAME, nextCaseLineAfter, type CaseEvent, type CaseMember } from '@print-to-pdf/core';
 import { checkCase, readCase } from './case.ts';
 import { fileKeyOf, joinKeys, KeyError, lockFile, lockWithKey, makeKey, newKey, openWithKey, parseRecipient, parseSecret, publicFileOf, recipientId, type Envelope, type OpeningKeys, type PublicRecipient } from './casekeys.ts';
+import { removeOnSignal } from './cleanup.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
@@ -52,7 +54,7 @@ const CASE_RECIPIENT = 'casekey/case-recipient.age';
 /** Format name of encrypted cases with symmetric data and key envelopes. */
 export const FORMAT_V2 = 'print-to-pdf/case-v2';
 
-/** Smallest passphrase length accepted (about six random words). */
+/** Smallest passphrase length accepted (a floor only; the guide advises six or more random words). */
 export const MIN_PASSPHRASE = 20;
 
 /** Why an encryption step failed; messages name files or kinds, never secrets. */
@@ -205,11 +207,14 @@ const envelopeName = (name: string): string => `${KEYS}/${name.replace(/\//gu, '
  *     chosen; it is never written in plain form. Variant B allows neither
  *     personal recipients nor a passphrase: only k shares open the case.
  *   - Each file gets its own file key; envelopes hold it for the case key
- *     and each public recipient ("pq+mce" needs both kinds to open).
+ *     and each personal recipient ("pq+mce" needs both kinds to open). The
+ *     case's own recipient is kept only for captures added later without a
+ *     key, never in these envelopes, so a passphrase or shares case stays
+ *     purely symmetric.
  *   - Plain share files are written new with mode 0600 into the folder the
  *     user named; nothing is overwritten. The plain case stays as it is.
  */
-export async function encryptCase(plain: string, target: string, options: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<{ caseId: string; members: number; root: string; files: number; plainShares?: readonly string[] }> {
+export async function encryptCase(plain: string, target: string, options: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<{ caseId: string; members: number; root: string; files: number; plainShares?: readonly string[]; caseRecipientKind?: PublicRecipient['kind'] }> {
   if (options.passphrase !== undefined && options.passphrase.length < MIN_PASSPHRASE) throw new CryptError('weak-passphrase', String(MIN_PASSPHRASE));
   const sh = options.shares;
   const n = sh === undefined ? 0 : sh.holders.length + (sh.plainCount ?? 0);
@@ -229,6 +234,7 @@ export async function encryptCase(plain: string, target: string, options: Encryp
   // key (passphrase, shares) opens its secret half and so every capture.
   // "pq+mce" where Classic McEliece is installed, else "pq".
   let recipients = [...options.recipients];
+  let caseRecipientKind: PublicRecipient['kind'] | undefined;
   if (caseKey !== undefined) {
     let own: Awaited<ReturnType<typeof makeKey>>;
     try {
@@ -238,10 +244,11 @@ export async function encryptCase(plain: string, target: string, options: Encryp
       own = await makeKey('pq', env);
     }
     recipients = [...recipients, own.recipient];
+    caseRecipientKind = own.recipient.kind;
     written[CASE_RECIPIENT] = await lockWithKey(new TextEncoder().encode(own.secret), caseKey, true);
   }
   const put = async (name: string, data: Uint8Array): Promise<void> => {
-    const { cipher, envelope } = await lockFile(name, data, { ...(caseKey === undefined ? {} : { caseKey }), recipients }, env);
+    const { cipher, envelope } = await lockFile(name, data, { ...(caseKey === undefined ? {} : { caseKey }), recipients: options.recipients }, env);
     written[name] = cipher;
     written[envelopeName(name)] = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
   };
@@ -270,7 +277,9 @@ export async function encryptCase(plain: string, target: string, options: Encryp
       written[envelopeName(`${SHARES}/${i + 1}.age`)] = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
     }
     if ((sh.plainCount ?? 0) > 0 && sh.plainOut !== undefined) {
+      // The folder is made private even if it existed before.
       await mkdir(sh.plainOut, { recursive: true, mode: 0o700 });
+      await chmod(sh.plainOut, 0o700);
       for (let i = sh.holders.length; i < n; i += 1) {
         const file = join(sh.plainOut, `${state.info.caseId}-share-${i + 1}-of-${n}.json`);
         await writeFile(file, `${JSON.stringify(shareOf(i))}\n`, { flag: 'wx', mode: 0o600 });
@@ -312,7 +321,7 @@ export async function encryptCase(plain: string, target: string, options: Encryp
     },
   };
   await writeFile(join(target, CASE_FILE), `${JSON.stringify(info, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
-  return { caseId: state.info.caseId, members: last.members, root: last.root, files: Object.keys(allFiles).length, ...(plainShares.length === 0 ? {} : { plainShares }) };
+  return { caseId: state.info.caseId, members: last.members, root: last.root, files: Object.keys(allFiles).length, ...(plainShares.length === 0 ? {} : { plainShares }), ...(caseRecipientKind === undefined ? {} : { caseRecipientKind }) };
 }
 
 /** Result of checking an encrypted case without a key. */
@@ -326,6 +335,20 @@ export interface SealCheck {
   readonly problem?: string;
   /** Set if the case was destroyed by destroying its keys. */
   readonly destroyed?: { readonly at: string; readonly stampedAt?: Date; readonly unfinished?: true };
+  /** Encrypted files the seal does not cover (left by an interrupted capture, or planted); never opened. */
+  readonly unlisted?: readonly string[];
+}
+
+/**
+ * What: Tells whether a folder holds files that only an encrypted case has.
+ * Why: case.json alone decides nothing: someone could strip its
+ *   "encrypted" field so that later captures are written in plain text.
+ * Security/quality: Read-only; callers refuse plain-case work on such a
+ *   folder.
+ */
+export async function hasEncryptedFiles(dir: string): Promise<boolean> {
+  for (const name of [SEAL_FILE, INFO_AGE, LOG_AGE, KEYS, RECIPIENTS]) if (await stat(join(dir, name)).then(() => true, () => false)) return true;
+  return false;
 }
 
 /** True if the folder holds an encrypted case. */
@@ -434,9 +457,19 @@ export async function checkSeal(dir: string, lists?: TrustedLists): Promise<Seal
   }
   // A stamp file for a seal line that does not exist means lines were cut
   // off the end (for example to hide a destruction).
+  // The same holds for event stamps beyond the last event; other names do
+  // not belong there at all.
   for (const name of await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[])) {
-    const n = /^seal-(\d+)\.tsr$/u.exec(name);
-    if (n !== null && Number(n[1]) > lines.length) return { ...empty, ok: false, problem: `${SEAL_STAMPS}/${name}: time-stamp for a missing seal line` };
+    const sealStamp = /^seal-(\d+)\.tsr$/u.exec(name);
+    const eventStamp = /^(\d+)\.tsr$/u.exec(name);
+    if (sealStamp !== null ? Number(sealStamp[1]) > lines.length : eventStamp !== null ? Number(eventStamp[1]) > events.length : true) {
+      return { ...empty, ok: false, problem: `${SEAL_STAMPS}/${name}: time-stamp for a missing seal line` };
+    }
+  }
+  // Encrypted files the seal does not list are reported and never opened.
+  const unlisted: string[] = [];
+  for (const folder of [ITEMS, LOG_DIR, KEYS]) {
+    for (const n of await readdir(join(dir, folder)).catch(() => [] as string[])) if (locked.files[`${folder}/${n}`] === undefined) unlisted.push(`${folder}/${n}`);
   }
   // A destruction line may carry its own time-stamp over the exact line.
   let destroyedStampedAt: Date | undefined;
@@ -460,6 +493,7 @@ export async function checkSeal(dir: string, lists?: TrustedLists): Promise<Seal
     root: locked.root,
     stamps: { valid, invalid, ...(last === undefined ? {} : { last }) },
     ...(destroyedLine === undefined ? {} : { destroyed: { at: destroyedLine.at, ...(destroyedStampedAt === undefined ? {} : { stampedAt: destroyedStampedAt }), ...(unfinished === undefined ? {} : { unfinished: true as const }) } }),
+    ...(unlisted.length === 0 || destroyedLine !== undefined ? {} : { unlisted }),
   };
 }
 
@@ -502,15 +536,40 @@ async function sharedIdentity(caseId: string, shares: readonly string[], recorde
  * Security/quality: Shares must belong to this case and the same key, with
  *   distinct indexes; the result must have the recorded hash.
  */
-async function caseKeyFromShares(caseId: string, shares: readonly string[]): Promise<string> {
-  const parsed = shares.map((t) => JSON.parse(t) as CaseKeyShare);
+async function caseKeyFromShares(caseId: string, shares: readonly string[], expectedK?: number): Promise<string> {
+  let parsed: CaseKeyShare[];
+  try {
+    parsed = shares.map((t) => JSON.parse(t) as CaseKeyShare);
+  } catch {
+    throw new CryptError('bad-share', 'not a key share');
+  }
   const first = parsed[0];
   if (first === undefined) throw new CryptError('bad-share', 'none');
-  for (const x of parsed) if (x.schema !== 'print-to-pdf/case-key-share' || x.schemaVersion !== 2 || x.caseId !== caseId || x.caseKeySha256 !== first.caseKeySha256 || x.k !== first.k) throw new CryptError('bad-share', `${x.index}`);
-  if (new Set(parsed.map((x) => x.index)).size !== parsed.length || parsed.length < first.k) throw new CryptError('bad-share', `${parsed.length}/${first.k}`);
-  const key = new TextDecoder().decode(await combine(parsed.slice(0, first.k).map((x) => new Uint8Array(Buffer.from(x.share, 'base64')))));
-  if (!key.startsWith('ptp-ck1-') || sha(key) !== first.caseKeySha256) throw new CryptError('bad-share', 'combine');
-  return key;
+  const k = expectedK ?? first.k;
+  for (const x of parsed) if (x.schema !== 'print-to-pdf/case-key-share' || x.schemaVersion !== 2 || x.caseId !== caseId || x.caseKeySha256 !== first.caseKeySha256 || x.k !== k) throw new CryptError('bad-share', `${x.index}`);
+  // The same share given twice (under any index) counts once: the Shamir
+  // x-coordinate is the last byte of the share itself.
+  const byX = new Map<number, Uint8Array>();
+  for (const x of parsed) {
+    const bytes = new Uint8Array(Buffer.from(x.share, 'base64'));
+    if (bytes.length < 2) throw new CryptError('bad-share', `${x.index}`);
+    byX.set(bytes[bytes.length - 1] as number, bytes);
+  }
+  const distinct = [...byX.values()];
+  if (distinct.length < k) throw new CryptError('bad-share', `${distinct.length}/${k}`);
+  // A damaged share among the first k must not block opening when more
+  // shares were given: every k-subset is tried (bounded), and only a result
+  // with the recorded hash counts.
+  const subsets = (from: number, size: number): number[][] => (size === 0 ? [[]] : from >= distinct.length ? [] : [...subsets(from + 1, size - 1).map((s) => [from, ...s]), ...subsets(from + 1, size)]);
+  for (const pick of subsets(0, k).slice(0, 1000)) {
+    try {
+      const key = new TextDecoder().decode(await combine(pick.map((i) => distinct[i] as Uint8Array)));
+      if (key.startsWith('ptp-ck1-') && sha(key) === first.caseKeySha256) return key;
+    } catch {
+      // try the next subset
+    }
+  }
+  throw new CryptError('bad-share', 'combine');
 }
 
 /**
@@ -521,7 +580,37 @@ async function caseKeyFromShares(caseId: string, shares: readonly string[]): Pro
  * Security/quality: A wrong passphrase or case key is reported as such;
  *   keys stay in memory only.
  */
-async function openingKeys(dir: string, caseId: string, keys: CaseKeys, external?: (data: Uint8Array) => Promise<Uint8Array>): Promise<OpeningKeys> {
+async function openingKeys(dir: string, caseId: string, keys: CaseKeys, external?: (data: Uint8Array) => Promise<Uint8Array>, env: NodeJS.ProcessEnv = process.env): Promise<OpeningKeys> {
+  return (await openingKeysWithOwn(dir, caseId, keys, external, env)).opening;
+}
+
+/**
+ * What: Reads the key shares sealed to holders that the given personal keys
+ *   open (shares/<i>.age with their envelopes).
+ * Why: Holders of sealed shares pass their own key file; without this only
+ *   plain share files could be used.
+ * Security/quality: Only envelopes of the shares folder are tried; a share
+ *   that a key does not open is skipped silently.
+ */
+async function holderShares(dir: string, personal: OpeningKeys, env: NodeJS.ProcessEnv): Promise<string[]> {
+  if ((personal.pqIdentities ?? []).length === 0 && (personal.mceSecretKeys ?? []).length === 0 && personal.pqExternal === undefined) return [];
+  const found: string[] = [];
+  for (const n of (await readdir(join(dir, SHARES)).catch(() => [] as string[])).filter((x) => /^\d+\.age$/u.test(x))) {
+    const name = `${SHARES}/${n}`;
+    const envelope = await readFile(join(dir, envelopeName(name)), 'utf8').then((t) => JSON.parse(t) as Envelope, () => undefined);
+    if (envelope?.file !== name) continue;
+    const fileKey = await fileKeyOf(envelope, personal, env).catch((error: unknown) => {
+      if (error instanceof KeyError && error.reason === 'no-mceliece') throw error;
+      return undefined;
+    });
+    if (fileKey === undefined) continue;
+    found.push(new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, name))), fileKey)));
+  }
+  return found;
+}
+
+/** Like openingKeys, but also returns the case's own keys on their own. */
+async function openingKeysWithOwn(dir: string, caseId: string, keys: CaseKeys, external?: (data: Uint8Array) => Promise<Uint8Array>, env: NodeJS.ProcessEnv = process.env): Promise<{ opening: OpeningKeys; own: OpeningKeys }> {
   let caseKey: string | undefined = keys.caseKeys?.[0];
   if (keys.passphrase !== undefined) {
     try {
@@ -530,7 +619,12 @@ async function openingKeys(dir: string, caseId: string, keys: CaseKeys, external
       throw new CryptError('wrong-key', 'passphrase');
     }
   }
-  if ((keys.shares ?? []).length > 0) caseKey = await caseKeyFromShares(caseId, keys.shares ?? []);
+  const personal: OpeningKeys = joinKeys({ pqIdentities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] }, external === undefined ? {} : { pqExternal: external });
+  const info = await readFile(join(dir, CASE_FILE), 'utf8').then((t) => JSON.parse(t) as { encrypted?: { shares?: { k?: number } } }, () => undefined);
+  const k = info?.encrypted?.shares?.k;
+  const sealed = k === undefined ? [] : await holderShares(dir, personal, env);
+  const allShares = [...(keys.shares ?? []), ...sealed];
+  if ((keys.shares ?? []).length > 0 || (k !== undefined && sealed.length >= k)) caseKey = await caseKeyFromShares(caseId, allShares, k);
   let own: OpeningKeys = {};
   if (caseKey !== undefined) {
     const wrapped = await readFile(join(dir, CASE_RECIPIENT)).catch(() => undefined);
@@ -542,15 +636,20 @@ async function openingKeys(dir: string, caseId: string, keys: CaseKeys, external
       }
     }
   }
-  return joinKeys(own, caseKey === undefined ? {} : { caseKey }, { pqIdentities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] }, external === undefined ? {} : { pqExternal: external });
+  return { opening: joinKeys(own, caseKey === undefined ? {} : { caseKey }, personal), own };
 }
 
 /**
  * What: Opens an encrypted case into a new plain case folder and checks it.
  * Why: To work with a case again, or to hand it over in plain form.
- * Security/quality: The seal is checked first; each decrypted log line
- *   must have the hash in the seal; the opened case must pass the full case
- *   check. The target must be new or empty.
+ * Security/quality:
+ *   - The seal is checked first; only files the seal lists are opened
+ *     (files dropped in later are ignored); each decrypted log line must
+ *     have the hash in the seal; the opened case must pass the full case
+ *     check.
+ *   - The target must be new or empty; it is made private (0700), the
+ *     private record keeps mode 0600, and on any failure the target is
+ *     removed again, so no partial plain copy stays behind.
  */
 export async function openCase(dir: string, target: string, keys: CaseKeys, lists?: TrustedLists): Promise<{ members: number; root: string }> {
   const seal = await checkSeal(dir, lists);
@@ -611,36 +710,47 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
       throw new CryptError('wrong-key', dir);
     };
   }
-  await mkdir(target, { recursive: true });
+  await mkdir(target, { recursive: true, mode: 0o700 });
   if ((await readdir(target)).some((n) => !n.startsWith('.'))) throw new CryptError('exists', target);
+  await chmod(target, 0o700);
+  try {
+    return await openInto(dir, target, info.caseId, openFile, lists);
+  } catch (error) {
+    // The target was empty before; nothing of a failed opening stays.
+    for (const n of await readdir(target).catch(() => [] as string[])) if (!n.startsWith('.')) await rm(join(target, n), { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Second half of openCase: decrypts the listed files into the target. */
+async function openInto(dir: string, target: string, caseId: string, openFile: (name: string) => Promise<Uint8Array>, lists?: TrustedLists): Promise<{ members: number; root: string }> {
+  const allSeals = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as SealLine);
+  const listed = Object.keys([...allSeals].reverse().find((s) => s.action === 'locked')?.files ?? {});
   // The first lines are in log.age; lines appended later each have a file.
   const logLines = new TextDecoder().decode(await openFile(LOG_AGE)).split('\n').filter((l) => l !== '');
-  const later = (await readdir(join(dir, LOG_DIR)).catch(() => [] as string[])).filter((n) => /^\d+\.age$/u.test(n)).sort((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10));
-  for (const name of later) logLines.push(new TextDecoder().decode(await openFile(`${LOG_DIR}/${name}`)).trim());
+  const later = listed.filter((n) => new RegExp(`^${LOG_DIR}/\\d+\\.age$`, 'u').test(n)).sort((a, b) => Number.parseInt(a.slice(LOG_DIR.length + 1), 10) - Number.parseInt(b.slice(LOG_DIR.length + 1), 10));
+  for (const name of later) logLines.push(new TextDecoder().decode(await openFile(name)).trim());
   const log = new TextEncoder().encode(`${logLines.join('\n')}\n`);
-  const sealLines = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '').map((l) => JSON.parse(l) as SealLine).filter((s) => s.action === 'event');
+  const sealLines = allSeals.filter((s) => s.action === 'event');
   if (logLines.length !== sealLines.length || logLines.some((l, i) => sha(l) !== sealLines[i]?.eventSha256)) throw new CryptError('broken', 'log does not match the seal');
-  if (!(await checkCaseLog(logLines.join('\n'), info.caseId)).ok) throw new CryptError('broken', 'log');
+  if (!(await checkCaseLog(logLines.join('\n'), caseId)).ok) throw new CryptError('broken', 'log');
   await writeFile(join(target, CASE_FILE), await openFile(INFO_AGE), { flag: 'wx', mode: 0o644 });
   await writeFile(join(target, CASE_LOG_FILE), log, { flag: 'wx', mode: 0o644 });
   const stamps = await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[]);
   if (stamps.length > 0) await cp(join(dir, SEAL_STAMPS), join(target, CASE_STAMP_FOLDER), { recursive: true, errorOnExist: true, force: false });
-  for (const name of (await readdir(join(dir, ITEMS))).filter((n) => n.endsWith('.age')).sort()) {
-    const zip = openZip(await openFile(`${ITEMS}/${name}`));
+  for (const name of listed.filter((n) => n.startsWith(`${ITEMS}/`) && n.endsWith('.age')).sort()) {
+    const zip = openZip(await openFile(name));
     for (const entry of zip.names) {
       const top = entry.split('/')[0] as string;
       // Only capture folders and their side files may come out of an item.
       if (!isBundleFolderName(top) && !isBundleFolderName(top.replace(/_(custody(\.jsonl)?|private\.json)$/u, ''))) throw new CryptError('broken', `unexpected entry ${entry}`);
       const out = join(target, ...entry.split('/'));
       await mkdir(join(out, '..'), { recursive: true });
-      await writeFile(out, zip.read(entry) as Uint8Array, { flag: 'wx', mode: 0o644 });
+      await writeFile(out, zip.read(entry) as Uint8Array, { flag: 'wx', mode: top.endsWith('_private.json') ? 0o600 : 0o644 });
     }
   }
   const check = await checkCase(target, lists);
-  if (!check.ok) {
-    await rm(target, { recursive: true, force: true }).catch(() => undefined);
-    throw new CryptError('broken', 'opened case fails the case check');
-  }
+  if (!check.ok) throw new CryptError('broken', 'opened case fails the case check');
   return { members: check.members, root: check.root ?? '' };
 }
 
@@ -655,11 +765,13 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
  *   - The seal must be intact; the new line follows from its public data.
  *   - The capture must pass the folder check; it is packed with its chain
  *     of custody and private record (if next to it) and encrypted at once.
- *   - New files are created new; the seal gets an event line and a new
- *     "locked" line listing every file's hash.
+ *   - New files are created new; leftovers of an interrupted earlier run
+ *     (files the seal does not list) are removed first. The seal gets an
+ *     event line and a new "locked" line listing every file's hash; it is
+ *     replaced only if nobody changed it meanwhile.
  *   - The caller removes the plain capture afterwards.
  */
-export async function appendToEncryptedCase(
+async function appendUnlocked(
   dir: string,
   capture: string,
   options: { readonly actor?: string; readonly now?: Date; readonly stamp?: (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>; readonly lists?: TrustedLists },
@@ -715,20 +827,18 @@ export async function appendToEncryptedCase(
     newFiles[name] = cipher;
     newFiles[envelopeName(name)] = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
   }
+  // The time-stamp is fetched before anything is written, so a slow or
+  // interrupted request leaves the case untouched.
+  let stamp: { readonly response: Uint8Array; readonly genTime: Date } | undefined;
+  let stampFailed = false;
+  if (options.stamp !== undefined) {
+    stamp = await options.stamp(new TextEncoder().encode(next.line)).catch(() => undefined);
+    if (stamp === undefined) stampFailed = true;
+  }
+  for (const name of seal.unlisted ?? []) if (name === lineFile || name === envelopeName(lineFile)) await rm(join(dir, name), { force: true });
   for (const [name, data] of Object.entries(newFiles)) {
     await mkdir(join(dir, name, '..'), { recursive: true });
     await writeFile(join(dir, name), data, { flag: 'wx', mode: 0o644 });
-  }
-  let stampedAt: Date | undefined;
-  let stampFailed = false;
-  if (options.stamp !== undefined) {
-    const got = await options.stamp(new TextEncoder().encode(next.line));
-    if (got === undefined) stampFailed = true;
-    else {
-      await mkdir(join(dir, SEAL_STAMPS), { recursive: true });
-      await writeFile(join(dir, SEAL_STAMPS, `${event.seq}.tsr`), got.response, { flag: 'wx', mode: 0o644 });
-      stampedAt = got.genTime;
-    }
   }
   const previousFiles = [...seals].reverse().find((s) => s.action === 'locked')?.files ?? {};
   const out = [...lines];
@@ -738,10 +848,41 @@ export async function appendToEncryptedCase(
   push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at: event.at, action: 'event', eventSha256: sha(next.line), change: 'added', captureId, manifestSha256: sha(manifest), members: event.members, root: event.root });
   push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at: event.at, action: 'locked', reason: 'appended', members: event.members, root: event.root, files: { ...previousFiles, ...Object.fromEntries(Object.entries(newFiles).map(([name, data]) => [name, sha(data)])) } });
   // Written to a new file and then renamed, so a crash never leaves half a seal.
-  const tmp = join(dir, `${SEAL_FILE}.${randomUUID()}.tmp`);
-  await writeFile(tmp, `${out.join('\n')}\n`, { flag: 'wx', mode: 0o644 });
-  await rename(tmp, join(dir, SEAL_FILE));
+  await replaceSeal(dir, lines, out);
+  // The stamp file follows the seal, so it never points at a missing line.
+  let stampedAt: Date | undefined;
+  if (stamp !== undefined) {
+    try {
+      await mkdir(join(dir, SEAL_STAMPS), { recursive: true });
+      await writeFile(join(dir, SEAL_STAMPS, `${event.seq}.tsr`), stamp.response, { flag: 'w', mode: 0o644 });
+      stampedAt = stamp.genTime;
+    } catch {
+      stampFailed = true;
+    }
+  }
   return { event, ...(stampedAt === undefined ? {} : { stampedAt }), ...(stampFailed ? { stampFailed: true as const } : {}) };
+}
+
+/**
+ * What: Replaces the seal with new lines if it still holds the old ones.
+ * Why: Two runs on the same case (a capture and a reseal, say) must not
+ *   overwrite each other's lines.
+ * Security/quality: New file plus rename (never half a seal); the old
+ *   content is compared right before the rename and checked after it; a
+ *   change in between is reported, never silently lost. The small window
+ *   left between compare and rename is caught by the check afterwards.
+ */
+async function replaceSeal(dir: string, before: readonly string[], after: readonly string[]): Promise<void> {
+  const text = `${after.join('\n')}\n`;
+  const tmp = join(dir, `${SEAL_FILE}.${randomUUID()}.tmp`);
+  await writeFile(tmp, text, { flag: 'wx', mode: 0o644 });
+  const now = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '');
+  if (now.length !== before.length || now.some((l, i) => l !== before[i])) {
+    await rm(tmp, { force: true });
+    throw new CryptError('broken', 'the case changed meanwhile; please try again');
+  }
+  await rename(tmp, join(dir, SEAL_FILE));
+  if ((await readFile(join(dir, SEAL_FILE), 'utf8')) !== text) throw new CryptError('broken', 'the case changed meanwhile; please check it');
 }
 
 /**
@@ -750,20 +891,25 @@ export async function appendToEncryptedCase(
  *   method; the data files stay as they are.
  * Why: Captures added without a key are sealed only to public recipients
  *   (the case's own one included). Whoever holds the case key can make them
- *   purely symmetric again.
+ *   purely symmetric again: the case key is added and the case's own
+ *   recipient is taken out of every envelope.
  * Security/quality: The seal must be intact; every file key is checked by
- *   opening its file; envelopes are replaced through a new file and a
- *   rename; the seal gets a "locked" line with the new hashes and the
- *   reason "resealed". Key shares stay sealed to their holders only.
+ *   opening its file; a recipient counts as the case's own only if the
+ *   case's own key really opens it; envelopes are replaced through a new
+ *   file and a rename; the seal gets a "locked" line with the new hashes
+ *   and the reason "resealed". Key shares stay sealed to their holders
+ *   only; personal recipients stay.
  */
-export async function resealCase(dir: string, keys: CaseKeys, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<{ resealed: number }> {
+async function resealUnlocked(dir: string, keys: CaseKeys, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<{ resealed: number }> {
   const seal = await checkSeal(dir, lists);
   if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
   if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
   const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { format?: string } };
   if (info.encrypted?.format !== FORMAT_V2) throw new CryptError('not-encrypted', 'reseal needs format 2; use case rekey first');
-  const opening = await openingKeys(dir, info.caseId, keys);
+  const { opening, own } = await openingKeysWithOwn(dir, info.caseId, keys, undefined, env);
   if (opening.caseKey === undefined) throw new CryptError('no-key', 'reseal needs the case key (passphrase or shares)');
+  const isOwn = async (envelope: Envelope, stanza: Envelope['recipients'][number]): Promise<boolean> =>
+    (await fileKeyOf({ schema: envelope.schema, schemaVersion: envelope.schemaVersion, file: envelope.file, recipients: [stanza] }, own, env).catch(() => undefined)) !== undefined;
   const lines = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '');
   const seals = lines.map((l) => JSON.parse(l) as SealLine);
   const lastLocked = [...seals].reverse().find((x) => x.action === 'locked');
@@ -771,12 +917,14 @@ export async function resealCase(dir: string, keys: CaseKeys, lists?: TrustedLis
   let resealed = 0;
   for (const name of Object.keys(files).filter((n) => n.startsWith(`${KEYS}/`) && !n.startsWith(`${KEYS}/${SHARES}__`))) {
     const envelope = JSON.parse(await readFile(join(dir, name), 'utf8')) as Envelope;
-    if (envelope.caseKey !== undefined) continue;
+    const keep: Envelope['recipients'][number][] = [];
+    for (const stanza of envelope.recipients) if (!(await isOwn(envelope, stanza))) keep.push(stanza);
+    if (envelope.caseKey !== undefined && keep.length === envelope.recipients.length) continue;
     const fileKey = await fileKeyOf(envelope, opening, env);
     if (fileKey === undefined) throw new CryptError('wrong-key', envelope.file);
     // The key must really open its file before the new envelope is written.
     await openWithKey(new Uint8Array(await readFile(join(dir, envelope.file))), fileKey);
-    const updated: Envelope = { ...envelope, caseKey: Buffer.from(await lockWithKey(new TextEncoder().encode(fileKey), opening.caseKey, true)).toString('base64') };
+    const updated: Envelope = { ...envelope, caseKey: Buffer.from(await lockWithKey(new TextEncoder().encode(fileKey), opening.caseKey, true)).toString('base64'), recipients: keep };
     const data = new TextEncoder().encode(`${JSON.stringify(updated)}\n`);
     const tmp = join(dir, `${name}.${randomUUID()}.tmp`);
     await writeFile(tmp, data, { flag: 'wx', mode: 0o644 });
@@ -788,9 +936,7 @@ export async function resealCase(dir: string, keys: CaseKeys, lists?: TrustedLis
   const last = seals[seals.length - 1] as SealLine;
   const now = new Date();
   const body = { schema: 'print-to-pdf/case-seal' as const, schemaVersion: 1 as const, seq: lines.length + 1, caseId: info.caseId, at: formatIsoWithOffset(now, localOffsetMinutes(now)), action: 'locked' as const, reason: 'resealed' as const, members: last.members, root: last.root, files, prev: sha(lines[lines.length - 1] as string) };
-  const tmp = join(dir, `${SEAL_FILE}.${randomUUID()}.tmp`);
-  await writeFile(tmp, `${[...lines, sealLine(body)].join('\n')}\n`, { flag: 'wx', mode: 0o644 });
-  await rename(tmp, join(dir, SEAL_FILE));
+  await replaceSeal(dir, lines, [...lines, sealLine(body)]);
   return { resealed };
 }
 
@@ -803,18 +949,19 @@ export async function resealCase(dir: string, keys: CaseKeys, lists?: TrustedLis
  *   temporary folder, encrypted into the target and the temporary folder
  *   removed; the case log, its time-stamps and the case identity stay the
  *   same. The old case is left as it is (deleting it is the user's step).
- *   Plain text touches the disk briefly; the guide asks for disk
- *   encryption.
+ *   Plain text touches the disk while this runs (also removed on Ctrl+C
+ *   or a stop signal, but not after a crash or power loss); the guide asks
+ *   for disk encryption.
  */
 export async function rekeyCase(dir: string, target: string, keys: CaseKeys, next: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<Awaited<ReturnType<typeof encryptCase>>> {
-  const { mkdtemp } = await import('node:fs/promises');
-  const { tmpdir } = await import('node:os');
   const staging = await mkdtemp(join(tmpdir(), 'ptp-rekey-'));
+  const forget = removeOnSignal(staging);
   try {
     await openCase(dir, join(staging, 'case'), keys, lists);
     return await encryptCase(join(staging, 'case'), target, next, lists, env);
   } finally {
     await rm(staging, { recursive: true, force: true });
+    forget();
   }
 }
 
@@ -891,7 +1038,7 @@ async function shred(path: string): Promise<void> {
  *     second run finishes it.
  *   - The reason (note) is public: it stays readable without a key.
  */
-export async function destroyCase(
+async function destroyUnlocked(
   dir: string,
   keys: CaseKeys,
   options: { readonly confirm: string; readonly note?: string; readonly stamp?: (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>; readonly lists?: TrustedLists },
@@ -984,4 +1131,53 @@ export async function destroyCase(
   } catch {
     return { ...result, stampFailed: true };
   }
+}
+
+/** Name of the lock file of an encrypted case. */
+const LOCK_FILE = '.lock';
+/** A lock older than this is left over from a run that ended abruptly. */
+const STALE_LOCK_MS = 15 * 60 * 1000;
+
+/**
+ * What: Runs one change of an encrypted case while holding its lock file.
+ * Why: Adding a capture, resealing and destroying each rewrite envelopes
+ *   and the seal in several steps; two of them at once (for example a
+ *   capture device and a reseal on a shared drive) would overwrite each
+ *   other's work.
+ * Security/quality: The lock is created exclusively (it fails if it
+ *   exists) and always removed afterwards. A lock older than 15 minutes is
+ *   taken over, so a crash never blocks the case for good. The seal is
+ *   still compared before it is replaced, as a second guard.
+ */
+async function withCaseLock<T>(dir: string, work: () => Promise<T>): Promise<T> {
+  const lock = join(dir, LOCK_FILE);
+  const body = `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`;
+  try {
+    await writeFile(lock, body, { flag: 'wx', mode: 0o644 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    const age = await stat(lock).then((x) => Date.now() - x.mtimeMs, () => 0);
+    if (age < STALE_LOCK_MS) throw new CryptError('broken', 'another run is changing this case right now; please try again in a moment');
+    await writeFile(lock, body, { mode: 0o644 });
+  }
+  try {
+    return await work();
+  } finally {
+    await rm(lock, { force: true });
+  }
+}
+
+/** Adds one capture without a key (see appendUnlocked), under the case lock. */
+export async function appendToEncryptedCase(...args: Parameters<typeof appendUnlocked>): ReturnType<typeof appendUnlocked> {
+  return withCaseLock(args[0], () => appendUnlocked(...args));
+}
+
+/** Reseals with the case key (see resealUnlocked), under the case lock. */
+export async function resealCase(...args: Parameters<typeof resealUnlocked>): ReturnType<typeof resealUnlocked> {
+  return withCaseLock(args[0], () => resealUnlocked(...args));
+}
+
+/** Destroys the keys of a case (see destroyUnlocked), under the case lock. */
+export async function destroyCase(...args: Parameters<typeof destroyUnlocked>): ReturnType<typeof destroyUnlocked> {
+  return withCaseLock(args[0], () => destroyUnlocked(...args));
 }
