@@ -2,7 +2,7 @@
 
 # Verfahrensdokumentation: Webseiten als Beleg sichern
 
-- **Gilt für:** print-to-pdf ab Version 0.19.0 (Kommandozeile und Chrome-Erweiterung)
+- **Gilt für:** print-to-pdf ab Version 0.20.0 (Kommandozeile und Chrome-Erweiterung)
 - **Stand:** 2026-12-13
 - **Status:** Entwurf. Eine anwaltliche Durchsicht steht noch aus. Dieses Dokument beschreibt das Verfahren und seine Grenzen. Es ist keine Rechtsberatung und keine Zusage, dass ein Beleg vor Gericht anerkannt wird.
 
