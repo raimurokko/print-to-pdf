@@ -61,6 +61,14 @@ export interface CliOptions {
   readonly profile: ProtectionLevel;
   /** Save into a folder kept in step by a cloud service even where the level refuses it. */
   readonly allowSyncedFolder: boolean;
+  /** Fingerprint an encrypted case must have (given on another channel). */
+  readonly caseFingerprint?: string;
+  /** Replace this device's pin of the case with the fingerprint given. */
+  readonly replacePin: boolean;
+  /** case sign: give a case made before signatures its first signing key. */
+  readonly addSigningKey: boolean;
+  /** case destroy: destroy even when the signature cannot be trusted. */
+  readonly forceUnsigned: boolean;
   /** Where the key for signing WACZ files is kept (never the key itself). */
   readonly waczKey?: SecretRef;
   /** Save article text (Markdown), page facts and identifiers (default true). */
@@ -121,8 +129,8 @@ const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 
 export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case';
 
 /** Sub-commands of "case". */
-export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy';
-const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy'];
+export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign';
+const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign'];
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -293,6 +301,10 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-timestamp-all': { type: 'boolean' },
       profile: { type: 'string' },
       'allow-synced-folder': { type: 'boolean', default: false },
+      'case-fingerprint': { type: 'string' },
+      'replace-pin': { type: 'boolean', default: false },
+      'add-signing-key': { type: 'boolean', default: false },
+      'force-unsigned': { type: 'boolean', default: false },
       case: { type: 'string' },
       recipient: { type: 'string', multiple: true },
       holder: { type: 'string', multiple: true },
@@ -479,6 +491,10 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     timestampAll: values['no-timestamp-all'] === true ? false : (values['timestamp-all'] ?? levelProfile(profile).defaults.timestampAll),
     profile,
     allowSyncedFolder: values['allow-synced-folder'] === true,
+    ...(values['case-fingerprint'] === undefined ? {} : { caseFingerprint: values['case-fingerprint'] }),
+    replacePin: values['replace-pin'] === true,
+    addSigningKey: values['add-signing-key'] === true,
+    forceUnsigned: values['force-unsigned'] === true,
     ...(waczKey === undefined ? {} : { waczKey }),
     article: values['no-article'] !== true,
     mhtml: values['no-mhtml'] !== true,

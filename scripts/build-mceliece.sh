@@ -56,6 +56,28 @@ cp -P "$prefix"/lib/*.so* "$prefix"/lib/*.dylib "$pkg/lib/" 2>/dev/null || true
 # The OpenSSL variant of librandombytes is not used (the kernel source is the
 # default) and would only tie the archive to one OpenSSL installation.
 rm -f "$pkg"/lib/librandombytes-openssl*
+# On macOS the libraries carry bare names, which dyld also looks up in the
+# current folder: a planted library there would run inside the program that
+# receives the secret key. Point every reference at the archive itself and
+# re-sign (ad hoc) after the change.
+if [ "$os" = darwin ]; then
+  fix_refs() {
+    otool -L "$1" | tail -n +2 | awk '{print $1}' | while read -r dep; do
+      case "$dep" in */*) ;; *) install_name_tool -change "$dep" "$2/$dep" "$1" ;; esac
+    done
+  }
+  for lib in "$pkg"/lib/*.dylib; do
+    [ -L "$lib" ] && continue
+    install_name_tool -id "@loader_path/$(basename "$lib")" "$lib"
+    fix_refs "$lib" @loader_path
+    codesign -s - -f "$lib" 2>/dev/null
+  done
+  for prog in "$pkg"/bin/*; do
+    fix_refs "$prog" @executable_path/../lib
+    codesign -s - -f "$prog" 2>/dev/null
+  done
+  if otool -L "$pkg"/bin/* "$pkg"/lib/*.dylib | tail -n +1 | awk 'NF>1 && $1 !~ /^\// && $1 !~ /^@/ {print; bad=1} END {exit bad}'; then :; else echo "bare library names left" >&2; exit 1; fi
+fi
 cp "$here/third_party/mceliece/sources.json" "$here/third_party/mceliece/limits-macos.patch" "$pkg/"
 printf 'libmceliece, librandombytes, libcpucycles: placed into the public domain.\nSPDX-License-Identifier: LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT\n' > "$pkg/licenses/README.txt"
 printf 'Classic McEliece programs for print-to-pdf (%s-%s).\nSet PRINT_TO_PDF_MCELIECE_DIR to the bin folder of this archive.\n' "$os" "$arch" > "$pkg/README.txt"

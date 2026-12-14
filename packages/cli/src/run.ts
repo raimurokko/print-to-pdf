@@ -9,9 +9,9 @@
  *   tells scripts whether everything worked.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { arch, homedir, release, tmpdir, type } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { levelProfile, articleFileFor, buildCaptureLog, type CaseEvent, type CaseProof, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
@@ -29,7 +29,10 @@ import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qual
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, readCase, recordCaptured, removeOrNote } from './case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase } from './casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, hasEncryptedFiles, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
+import { fingerprintOf, type SigningInfo } from './casesign.ts';
+import { removeOnSignal } from './cleanup.ts';
+import { continuesPin, normaliseFingerprint, pinAt, pinFile, readPin, writePin, type Pin } from './casesign.ts';
 import { joinKeys, KeyError, makeKeyFiles, parseRecipient, parseSecret, type PublicRecipient } from './casekeys.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
@@ -268,6 +271,41 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
   if (options.command === 'case') {
     const c = options.caseCommand as NonNullable<typeof options.caseCommand>;
+    // A folder with encrypted files is never handled as a plain case, even
+    // if its case.json says so (that file is not protected by any key).
+    if ((c.sub === 'add' || c.sub === 'remove' || c.sub === 'note' || c.sub === 'check' || c.sub === 'prove') && !(await isEncryptedCase(c.target)) && (await hasEncryptedFiles(c.target))) {
+      const text = m.cryptProblem('broken', m.caseMismatch);
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    }
+    // Plain key shares must never land in a folder that a cloud service copies.
+    const sharesOut = c.shares?.plainOut;
+    if (sharesOut !== undefined && !options.allowSyncedFolder) {
+      const synced = await findSyncService(sharesOut, homedir(), env);
+      if (synced !== undefined) {
+        const text = m.syncedFolder(synced.service, synced.where, true);
+        io.err(text);
+        emit('error', { code: 'usage', message: text });
+        return EXIT.usage;
+      }
+    }
+    // Shown after every encryption: where plain shares went, a warning if
+    // one folder holds enough of them to open the case, and a note when the
+    // case's own recipient could not use Classic McEliece.
+    const afterEncrypt = async (made: { plainShares?: readonly string[]; caseRecipientKind?: string; fingerprint?: string }, dir: string, replace: boolean): Promise<void> => {
+      // The device that makes a case knows its fingerprint first-hand.
+      if (made.fingerprint !== undefined) {
+        const caseId = await readFile(join(dir, 'case.json'), 'utf8').then((t) => (JSON.parse(t) as { caseId?: string }).caseId ?? '', () => '');
+        const lines = await readFile(join(dir, 'seal.jsonl'), 'utf8').then((t) => t.split('\n').filter((l) => l !== ''), () => [] as string[]);
+        const locations = [...new Set([resolve(dir), await realpath(dir).catch(() => resolve(dir))])];
+        await writePin(caseId, locations, pinAt(made.fingerprint, lines, true), env, replace).catch((error: unknown) => io.err(m.pinNotStored(pinFile(env), reason(error, ''))));
+      }
+      for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+      if (made.fingerprint !== undefined) io.out(m.caseFingerprint(made.fingerprint));
+      if (c.shares !== undefined && (made.plainShares ?? []).length >= c.shares.k) io.err(m.sharesTogether(c.shares.k));
+      if (made.caseRecipientKind === 'pq') io.err(m.caseRecipientPq);
+    };
     const lists = options.trustedList ? indexLists : undefined;
     const done = (r: { event: CaseEvent; stampedAt?: Date; stampFailed?: true }): void => {
       io.out(m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root));
@@ -282,16 +320,83 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         emit('case', { action: 'keygen', file: c.target, publicFile: made.publicFile, recipientId: made.id });
         return EXIT.ok;
       }
+      // What this device knows about a case folder (see casesign.ts).
+      // What this device knows about a case folder: the case it pinned
+      // there, whether other cases were seen in that folder (by the path as
+      // typed and as resolved, so a link cannot hide a swap), the fingerprint
+      // to compare with, and the anchor key holders may trust (a fingerprint
+      // the user gave or once confirmed, never a first-contact pin).
+      const known = async (dir: string, tolerant: boolean): Promise<{ caseId: string; given?: string; pin?: Pin; otherCasesThere: boolean; expected?: string; anchor?: string; rolledBack: boolean }> => {
+        const caseId = await readFile(join(dir, 'case.json'), 'utf8').then((t) => (JSON.parse(t) as { caseId?: string }).caseId ?? '', () => '');
+        const locations = [...new Set([resolve(dir), await realpath(dir).catch(() => resolve(dir))])];
+        const given = options.caseFingerprint === undefined ? undefined : normaliseFingerprint(options.caseFingerprint);
+        let stored: Awaited<ReturnType<typeof readPin>> = { folderKnown: false, otherCasesThere: false };
+        try {
+          stored = await readPin(caseId, locations, env);
+        } catch {
+          // Damaged pin file: captures and checks stop; opening and
+          // destroying go on with a warning (they must stay possible).
+          if (!tolerant) throw new CryptError('pin-store', pinFile(env));
+          io.err(m.pinFileDamaged(pinFile(env)));
+        }
+        // --replace-pin with a new fingerprint: the old pin and the folder
+        // record no longer count; the new state is stored afterwards.
+        const replacing = options.replacePin && given !== undefined && stored.pin !== undefined && stored.pin.fingerprint !== given;
+        if (replacing || (options.replacePin && given !== undefined)) stored = { ...stored, otherCasesThere: false };
+        const pin = replacing ? undefined : stored.pin;
+        const sealLines = await readFile(join(dir, 'seal.jsonl'), 'utf8').then((t) => t.split('\n').filter((l) => l !== ''), () => [] as string[]);
+        const expected = given ?? pin?.fingerprint;
+        const anchor = given ?? (pin?.verified === true ? pin.fingerprint : undefined);
+        return { caseId, ...(given === undefined ? {} : { given }), ...(pin === undefined ? {} : { pin }), otherCasesThere: stored.otherCasesThere, ...(expected === undefined ? {} : { expected }), ...(anchor === undefined ? {} : { anchor }), rolledBack: pin !== undefined && (given === undefined || given === pin.fingerprint) && !continuesPin(pin, sealLines) };
+      };
+      // Key holders never work on a case this device saw replaced or rolled
+      // back; they confirm only what they can trust. Destroying only warns
+      // about a roll-back (destroying the keys of a copy blesses nothing).
+      const guarded = async (dir: string, tolerant = false): Promise<Awaited<ReturnType<typeof known>>> => {
+        const k = await known(dir, tolerant);
+        if (k.given === undefined && k.otherCasesThere) throw new CryptError('broken', m.caseReplacedAt);
+        if (k.rolledBack && !tolerant) throw new CryptError('signature', 'rolled-back');
+        if (k.rolledBack) io.err(m.openReplacedWarning);
+        return k;
+      };
+      // After a key holder's step (or after making a case), this device
+      // stores the case as confirmed: it now knows the fingerprint first-hand.
+      const remember = async (dir: string, fingerprint: string | undefined, replace: boolean): Promise<void> => {
+        if (fingerprint === undefined) return;
+        const caseId = await readFile(join(dir, 'case.json'), 'utf8').then((t) => (JSON.parse(t) as { caseId?: string }).caseId ?? '', () => '');
+        const lines = await readFile(join(dir, 'seal.jsonl'), 'utf8').then((t) => t.split('\n').filter((l) => l !== ''), () => [] as string[]);
+        const locations = [...new Set([resolve(dir), await realpath(dir).catch(() => resolve(dir))])];
+        await writePin(caseId, locations, pinAt(fingerprint, lines, true), env, replace).catch((error: unknown) => io.err(m.pinNotStored(pinFile(env), reason(error, ''))));
+      };
+      const fingerprintIn = async (dir: string): Promise<string | undefined> => {
+        const info = await readFile(join(dir, 'case.json'), 'utf8').then((t) => JSON.parse(t) as { caseId?: string; encrypted?: { signing?: SigningInfo } }, () => undefined);
+        return info?.caseId === undefined || info.encrypted?.signing === undefined ? undefined : fingerprintOf(info.caseId, info.encrypted.signing);
+      };
       if (c.sub === 'check' && (await isEncryptedCase(c.target))) {
-        const r = await checkSeal(c.target, lists);
-        if (r.ok) io.out(r.destroyed === undefined ? m.sealOk(r.members, r.events, r.root ?? '', r.stamps.valid) : m.sealDestroyed(r.destroyed.at, r.destroyed.stampedAt === undefined ? undefined : formatIsoWithOffset(r.destroyed.stampedAt, localOffsetMinutes(r.destroyed.stampedAt)), r.members));
+        // The fingerprint comes from the user or from this device's pin;
+        // the pin also says which case this folder held and the last state.
+        const k = await known(c.target, false);
+        const r = await checkSeal(c.target, lists, k.expected);
+        const sig = r.signature;
+        const replaced = k.given === undefined && k.otherCasesThere;
+        const rolled = k.rolledBack;
+        const source = k.given !== undefined ? 'given' : k.pin === undefined ? 'none' : k.pin.verified ? 'pinned' : 'first-contact';
+        if (sig?.state === 'valid') io.out(m.signatureValid(sig.fingerprint ?? '', sig.seq ?? 0, sig.unsignedCaptures ?? 0, source));
+        else if (sig?.state === 'none') io.err(m.signatureNone);
+        else if (sig?.problem !== undefined) io.err(m.signatureProblem(sig.problem, sig.detail));
+        if (replaced) io.err(m.caseReplacedAt);
+        if (rolled) io.err(m.signatureProblem('rolled-back', undefined));
+        const ok = r.ok && !replaced && !rolled;
+        if (ok) io.out(r.destroyed === undefined ? m.sealOk(r.members, r.events, r.root ?? '', r.stamps.valid) : m.sealDestroyed(r.destroyed.at, r.destroyed.stampedAt === undefined ? undefined : formatIsoWithOffset(r.destroyed.stampedAt, localOffsetMinutes(r.destroyed.stampedAt)), r.members));
         else {
           io.err(m.caseCheckBad);
-          io.err(m.caseCheckDetail('log', r.problem ?? `${r.stamps.invalid}`));
+          if (r.structuralOk !== true) io.err(m.caseCheckDetail('log', r.problem ?? `${r.stamps.invalid}`));
           if (r.destroyed?.unfinished === true) io.err(m.destroyUnfinished);
         }
-        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ok: r.ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
-        return r.ok ? EXIT.ok : EXIT.someFailed;
+        if (r.unlisted !== undefined) io.err(m.unlistedFiles(r.unlisted.join(', ')));
+        if (ok && k.given !== undefined && sig?.state === 'valid' && sig.fingerprint === k.given) await remember(c.target, k.given, options.replacePin);
+        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
+        return ok ? EXIT.ok : EXIT.someFailed;
       }
       // Secrets are read once, from references only, and never printed.
       const secret = async (ref: NonNullable<typeof c.passphrase>): Promise<string> => (await readSecret(ref, env)).value.trim();
@@ -322,19 +427,34 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           ...(c.ageIdentityFiles === undefined ? {} : { ageIdentityFiles: c.ageIdentityFiles }),
         };
       };
+      if (c.sub === 'sign') {
+        const k = await guarded(c.target);
+        const r = await signCase(c.target, await openingOf(), lists, env, k.anchor, options.addSigningKey);
+        io.out(m.caseSigned(r.fingerprint, r.newKey, r.confirmed.length));
+        for (const x of r.confirmed) io.out(m.confirmedCapture(x.captureId, x.at, x.stamped));
+        if (r.newKey) io.out(m.signedRecipients(r.recipients.join(', ')));
+        await remember(c.target, r.fingerprint, options.replacePin || r.newKey);
+        emit('case', { action: 'sign', fingerprint: r.fingerprint, seq: r.seq, newKey: r.newKey, confirmed: r.confirmed });
+        return EXIT.ok;
+      }
       if (c.sub === 'destroy') {
         const made = await singleStamper();
         if (typeof made === 'number') return made;
-        const r = await destroyCase(c.target, await openingOf(), { confirm: c.confirm ?? '', ...(c.note === undefined ? {} : { note: c.note }), ...(made.stamper === undefined ? {} : { stamp: made.stamper }), ...(lists === undefined ? {} : { lists }) }, env);
+        const k = await guarded(c.target, true);
+        const r = await destroyCase(c.target, await openingOf(), { confirm: c.confirm ?? '', ...(c.note === undefined ? {} : { note: c.note }), ...(made.stamper === undefined ? {} : { stamp: made.stamper }), ...(lists === undefined ? {} : { lists }), ...(k.anchor === undefined ? {} : { fingerprint: k.anchor }), forceUnsigned: options.forceUnsigned }, env);
         io.out(m.caseDestroyed(c.target, r.destroyed));
+        if (r.unsigned !== undefined) io.err(m.destroyUnsigned(r.unsigned));
         if (r.stampedAt !== undefined) io.out(m.destroyStamped(formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
         if (r.stampFailed === true) io.err(m.destroyStampFailed);
         emit('case', { action: 'destroy', destroyed: r.destroyed, seq: r.seq, ...(r.resumed === true ? { resumed: true } : {}), ...(r.stampedAt === undefined ? {} : { stampedAt: formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt)) }), ...(r.stampFailed === true ? { stampFailed: true } : {}) });
         return EXIT.ok;
       }
       if (c.sub === 'reseal') {
-        const r = await resealCase(c.target, await openingOf(), lists, env);
+        const k = await guarded(c.target);
+        const r = await resealCase(c.target, await openingOf(), lists, env, k.anchor);
         io.out(m.caseResealed(c.target, r.resealed));
+        for (const x of r.confirmed) io.out(m.confirmedCapture(x.captureId, x.at, x.stamped));
+        if (r.resealed > 0) await remember(c.target, await fingerprintIn(c.target), options.replacePin);
         emit('case', { action: 'reseal', resealed: r.resealed });
         return EXIT.ok;
       }
@@ -350,9 +470,11 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           },
           lists,
           env,
+          (await guarded(c.target)).anchor,
         );
-        for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+        await afterEncrypt(made, c.args[0] as string, true);
         io.out(m.caseRekeyed(c.target, c.args[0] as string, made.members));
+        io.out(m.rekeyNewFingerprint);
         emit('case', { action: 'rekey', members: made.members, root: made.root, files: made.files });
         return EXIT.ok;
       }
@@ -369,7 +491,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             lists,
             env,
           );
-          for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+          await afterEncrypt(made, c.args[0] as string, false);
           io.out(m.caseEncrypted(c.args[0] as string, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
           emit('case', { action: 'encrypt', members: made.members, root: made.root, files: made.files });
           return EXIT.ok;
@@ -390,8 +512,13 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             ...(c.ageIdentityFiles === undefined ? {} : { ageIdentityFiles: c.ageIdentityFiles }),
           },
           lists,
+          await known(c.target, true).then((k) => {
+            if (k.rolledBack || (k.given === undefined && k.otherCasesThere)) io.err(m.openReplacedWarning);
+            return k.anchor === undefined ? {} : { fingerprint: k.anchor };
+          }),
         );
         io.out(m.caseOpenedPlain(c.args[0] as string, opened.members));
+        if (opened.signatureProblem !== undefined) io.err(m.openSignatureWarning(opened.signatureProblem));
         emit('case', { action: 'open', members: opened.members, root: opened.root });
         return EXIT.ok;
       }
@@ -440,6 +567,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // into the target and the plain start removed: the title never
         // stays in plain text.
         const staging = await mkdtemp(join(tmpdir(), 'ptp-case-'));
+        const forget = removeOnSignal(staging);
         try {
           const r = await initCase(join(staging, 'case'), { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }) });
           const made = await encryptCase(
@@ -453,13 +581,14 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             lists,
             env,
           );
-          for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+          await afterEncrypt(made, c.target, false);
           io.out(m.caseOpened(c.target, r.caseId));
           io.out(m.caseEncrypted(c.target, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
           done(r);
           return EXIT.ok;
         } finally {
           await rm(staging, { recursive: true, force: true });
+          forget();
         }
       }
       if (c.sub === 'add') {
@@ -611,15 +740,56 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   // case are made in a private working folder inside it, locked into the
   // case right away and removed; no key that opens the case is needed.
   let encryptedCase = false;
+  let caseIdOfCase = '';
+  let casePin: Pin | undefined;
+  let caseExpected: string | undefined;
+  let caseGiven: string | undefined;
+  let caseLocations: string[] = [];
+  let caseReplacing = false;
+  let caseSigned: string | undefined;
+  let caseLines: readonly string[] = [];
   if (options.caseDir !== undefined) {
     try {
       if (await isEncryptedCase(options.caseDir)) {
-        const seal = await checkSeal(options.caseDir);
+        // The case must carry the fingerprint this device pinned (or the
+        // user gave) and continue the state seen last; see casesign.ts.
+        // The device knows cases by identifier and by folder: a folder that
+        // held another case, another fingerprint than the one pinned, or a
+        // seal that does not continue the state seen last are refused.
+        caseIdOfCase = await readFile(join(options.caseDir, 'case.json'), 'utf8').then((t) => (JSON.parse(t) as { caseId?: string }).caseId ?? '', () => '');
+        caseLocations = [...new Set([resolve(options.caseDir), await realpath(options.caseDir).catch(() => resolve(options.caseDir as string))])];
+        const known = await readPin(caseIdOfCase, caseLocations, env).catch(() => {
+          throw new CryptError('pin-store', pinFile(env));
+        });
+        caseGiven = options.caseFingerprint === undefined ? undefined : normaliseFingerprint(options.caseFingerprint);
+        // An unknown case in a folder where other cases were seen (another
+        // stick on the same mount point, or a swap) needs the fingerprint.
+        if (known.otherCasesThere && caseGiven === undefined) throw new CryptError('broken', m.caseReplacedAt);
+        if (options.replacePin && caseGiven === undefined) throw new CryptError('broken', m.replacePinNeedsFingerprint);
+        // --replace-pin takes on a new fingerprint; with the same one it
+        // changes nothing, so a roll-back is still found.
+        casePin = known.pin;
+        if (options.replacePin && casePin !== undefined && casePin.fingerprint !== caseGiven) {
+          casePin = undefined;
+          caseReplacing = true;
+        }
+        if (caseGiven !== undefined && casePin !== undefined && caseGiven !== casePin.fingerprint) throw new CryptError('broken', m.fingerprintConflict);
+        caseExpected = caseGiven ?? casePin?.fingerprint;
+        const seal = await checkSeal(options.caseDir, options.trustedList ? indexLists : undefined, caseExpected);
         if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
+        if (seal.signature?.problem !== undefined) throw new CryptError('signature', seal.signature.problem);
         if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
+        const sealLines = (await readFile(join(options.caseDir, 'seal.jsonl'), 'utf8')).split('\n').filter((l) => l !== '');
+        if (casePin !== undefined && !continuesPin(casePin, sealLines)) throw new CryptError('signature', 'rolled-back');
+        caseSigned = seal.signature?.state === 'valid' ? (seal.signature.fingerprint ?? '') : undefined;
+        caseLines = sealLines;
         encryptedCase = true;
-        folder = join(options.caseDir, `.work-${randomUUID()}`);
-      } else await readCase(options.caseDir);
+        // The working folder is made later in the system's private
+        // temporary folder (on the system disk), never inside the case:
+        // the case may sit on a stick or in a synced folder.
+        folder = options.caseDir;
+      } else if (await hasEncryptedFiles(options.caseDir)) throw new CryptError('broken', m.caseMismatch);
+      else await readCase(options.caseDir);
     } catch (error) {
       const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : error instanceof CryptError ? m.cryptProblem(error.reason, error.message) : m.cannotRead(options.caseDir, reason(error, ''));
       io.err(text);
@@ -633,9 +803,36 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   // Saving into an encrypted case already gives the encrypted case, the
   // capture into it and the encrypted private record; a hardware token
   // counts when the case has a hardware recipient.
-  const hardware = encryptedCase && (await readFile(join(options.caseDir as string, 'case.json'), 'utf8').then((t) => t.includes('"tagpq"'), () => false));
+  let hardware = false;
+  if (encryptedCase) {
+    // Only the recipient files case.json names count.
+    const named = await readFile(join(options.caseDir as string, 'case.json'), 'utf8').then((t) => (JSON.parse(t) as { encrypted?: { recipients?: Array<{ id?: string }> } }).encrypted?.recipients ?? [], () => []);
+    for (const r of named) if (typeof r.id === 'string' && /^[0-9a-f]{64}$/u.test(r.id) && (await readFile(join(options.caseDir as string, 'recipients', `${r.id}.pub`), 'utf8').catch(() => '')).includes('age1tagpq1')) hardware = true;
+  }
   const missing = level.planned.filter((p) => !(encryptedCase && (p === 'encrypted-case' || p === 'capture-into-case' || p === 'encrypted-private-record')) && !(hardware && p === 'hardware-token'));
   (missing.length === 0 ? io.out : io.err)(m.profileInfo(level.level, missing));
+  if (encryptedCase) {
+    // Unsigned cases (made before signatures existed) are refused at the
+    // highest level; a signed case seen for the first time is pinned, but
+    // at the highest level only with a fingerprint given by the user.
+    const refuse = (text: string): number => {
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
+    };
+    if (caseSigned === undefined) {
+      if (level.level === 'high-risk') return refuse(m.caseUnsignedRefused);
+      io.err(m.caseUnsigned);
+    } else if (casePin === undefined || !casePin.verified) {
+      // A pin counts as verified only once the user typed the fingerprint.
+      if (caseGiven === undefined && level.level === 'high-risk') return refuse(m.caseNeedsFingerprint);
+      if (casePin === undefined || caseGiven !== undefined) {
+        casePin = pinAt(caseSigned, caseLines, caseGiven !== undefined);
+        await writePin(caseIdOfCase, caseLocations, casePin, env, caseReplacing);
+        io.err(caseGiven === undefined ? m.casePinnedFirst(caseSigned) : m.casePinned(caseSigned));
+      }
+    }
+  }
   if (level.level === 'high-risk') {
     // High-risk: captures go only into an encrypted case, and the disk must
     // be encrypted by the system, as plain text cannot be wiped from SSDs.
@@ -667,8 +864,27 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     }
   }
   if (level.defaults.spotlightAdvice && process.platform === 'darwin' && !spotlightSkips(folder)) io.err(m.spotlightAdvice);
+  let forgetWork = (): void => undefined;
   try {
-    await mkdir(folder, { recursive: true });
+    if (encryptedCase) {
+      // Plain working folders left by an earlier run that was cut short.
+      // Plain working folders older than an hour are most likely left by a
+      // run that was cut short (a run still going would be younger).
+      const old: string[] = [];
+      for (const n of (await readdir(tmpdir()).catch(() => [] as string[])).filter((x) => /^ptp-(work|rekey|case|verify)-/u.test(x))) {
+        const full = join(tmpdir(), n);
+        // Empty folders (from a run that stopped before capturing) go quietly.
+        if ((await readdir(full).catch(() => ['?'])).length === 0) {
+          await rm(full, { recursive: true, force: true });
+          continue;
+        }
+        const age = await stat(full).then((x) => Date.now() - x.mtimeMs, () => 0);
+        if (age > 60 * 60 * 1000) old.push(full);
+      }
+      if (old.length > 0) io.err(m.plainLeftovers(old.join(', ')));
+      folder = await mkdtemp(join(tmpdir(), 'ptp-work-'));
+      forgetWork = removeOnSignal(folder);
+    } else await mkdir(folder, { recursive: true });
   } catch (error) {
     io.err(m.cannotCreateFolder(folder, reason(error, '')));
     emit('error', { code: 'usage', message: m.cannotCreateFolder(folder, reason(error, '')) });
@@ -829,6 +1045,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   const references = loadReferences().map((r) => ({ id: r.id, ...(r.asOf === undefined ? {} : { asOf: r.asOf }), checkedAt: r.checkedAt }));
   const failures: Array<{ url: string; reason: string }> = [];
   let saved = 0;
+  let appendFailed = false;
   try {
     for (const [index, url] of list.urls.entries()) {
       io.out(m.saving(index + 1, list.urls.length, url));
@@ -1020,19 +1237,28 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             : {}),
         });
         saved += 1;
-        const zipPath = options.bundle === 'zip' ? await packBundle(bundle) : undefined;
+        // Inside an encrypted case each capture is packed and encrypted
+        // anyway; a plain ZIP first would only remove the folder it needs.
+        const zipPath = options.bundle === 'zip' && !encryptedCase ? await packBundle(bundle) : undefined;
         io.out(zipPath === undefined ? m.saved(`${bundle.id}/${bundle.pdfName}`) : m.saved(`${bundle.id}.zip`));
         if (options.caseDir !== undefined && encryptedCase) {
           // Locked into the encrypted case and removed from the working
           // folder at once; a failure is reported and the capture is kept.
           try {
-            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}) });
+            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}), ...(options.trustedList ? { lists: indexLists } : {}), ...(caseSigned === undefined ? {} : { fingerprint: caseSigned }), ...(casePin === undefined ? {} : { pin: casePin }) });
+            if (r.pin !== undefined && r.pin.fingerprint === caseSigned) {
+              casePin = r.pin;
+              // The capture is in the case already; a pin that cannot be
+              // stored is only a warning.
+              await writePin(caseIdOfCase, caseLocations, r.pin, env).catch((error: unknown) => io.err(m.pinNotStored(pinFile(env), reason(error, ''))));
+            }
             await rm(bundle.folder, { recursive: true, force: true });
             for (const n of await readdir(folder)) if (n.startsWith(`${bundle.id}_`)) await rm(join(folder, n), { recursive: true, force: true });
             io.out(`      ${m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root)}`);
             if (r.stampedAt !== undefined) io.out(m.caseStamped(r.event.seq, formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
             if (r.stampFailed === true) io.err(m.caseStampFailed(r.event.seq));
           } catch (error) {
+            appendFailed = true;
             io.err(error instanceof CryptError ? m.cryptProblem(error.reason, error.message) : reason(error, ''));
           }
         } else if (options.caseDir !== undefined) {
@@ -1100,9 +1326,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     // The working folder of an encrypted case is removed if it is empty of
     // captures; a capture that could not be locked stays and is reported.
     if (encryptedCase) {
-      const left = (await readdir(folder).catch(() => [] as string[])).filter((n) => n.endsWith('__ptp'));
-      if (left.length === 0) await rm(folder, { recursive: true, force: true });
+      const left = (await readdir(folder).catch(() => [] as string[])).filter((n) => n !== 'index.jsonl');
+      if (!appendFailed && left.length === 0) await rm(folder, { recursive: true, force: true });
       else io.err(m.workLeft(folder));
+      forgetWork();
     }
   }
 

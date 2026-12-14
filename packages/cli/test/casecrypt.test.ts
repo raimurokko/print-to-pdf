@@ -17,17 +17,25 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { generateHybridIdentity, generateIdentity, identityToRecipient } from 'age-encryption';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase } from '../src/casecrypt.ts';
-import { fileKeyOf, KeyError, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase, signCase } from '../src/casecrypt.ts';
+import { newSigningKey, pinAt, readPin, signState, statementOf, writePin } from '../src/casesign.ts';
+import { createHash } from 'node:crypto';
+import { fileKeyOf, KeyError, lockFile, lockWithKey, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
+import { buildZip, caseRoot } from '@print-to-pdf/core';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
 import { checkSchema } from '../../core/test/schema-check.ts';
 
 let root = '';
+// The work folder exists before any test, so a test run on its own never
+// writes into the repository.
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), 'ptp-crypt-'));
+});
 after(async () => {
   if (root !== '') await rm(root, { recursive: true, force: true });
 });
@@ -80,6 +88,42 @@ async function holderShare(locked: string, index: number, identity: string): Pro
   const fileKey = await fileKeyOf(envelope, { pqIdentities: [identity] });
   assert.ok(fileKey !== undefined);
   return new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(locked, 'shares', `${index}.age`))), fileKey));
+}
+
+/** Appends a forged seal line with a correct hash chain (test helper). */
+function forgeLine(lines: readonly string[], patch: Record<string, unknown>): string {
+  const last = JSON.parse(lines[lines.length - 1] as string) as Record<string, unknown>;
+  const body: Record<string, unknown> = { ...last, ...patch, seq: lines.length + 1, prev: createHash('sha256').update(lines[lines.length - 1] as string).digest('hex') };
+  delete body['sha256'];
+  return JSON.stringify({ ...body, sha256: createHash('sha256').update(JSON.stringify(body)).digest('hex') });
+}
+
+/** Turns a case into one as made before signatures existed (test helper). */
+async function makeOld(dir: string, passphrase?: string): Promise<void> {
+  // The case's own key held only the bare secret before signatures existed.
+  let ownHash: string | undefined;
+  if (passphrase !== undefined) {
+    const caseKey = new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, 'casekey', 'passphrase.age'))), passphrase));
+    const own = JSON.parse(new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, 'casekey', 'case-recipient.age'))), caseKey))) as { secret: string };
+    const bare = await lockWithKey(new TextEncoder().encode(own.secret), caseKey, true);
+    await writeFile(join(dir, 'casekey', 'case-recipient.age'), bare);
+    ownHash = createHash('sha256').update(bare).digest('hex');
+  }
+  const info = JSON.parse(await readFile(join(dir, 'case.json'), 'utf8')) as { encrypted: Record<string, unknown> };
+  delete info.encrypted['signing'];
+  await writeFile(join(dir, 'case.json'), `${JSON.stringify(info, null, 2)}\n`);
+  await rm(join(dir, 'signatures'), { recursive: true, force: true });
+  await rm(join(dir, 'casekey', 'signing.age'), { force: true });
+  await rm(join(dir, 'keys', 'casekey__signing.age.json'), { force: true });
+  const out: string[] = [];
+  for (const line of (await readFile(join(dir, 'seal.jsonl'), 'utf8')).split('\n').filter((l) => l !== '')) {
+    const body = JSON.parse(line) as Record<string, unknown> & { files?: Record<string, string> };
+    delete body['sha256'];
+    if (body.files !== undefined) body.files = Object.fromEntries(Object.entries(body.files).filter(([n]) => !n.includes('signing')).map(([n, h]) => [n, n === 'casekey/case-recipient.age' && ownHash !== undefined ? ownHash : h]));
+    body['prev'] = out.length === 0 ? null : createHash('sha256').update(out[out.length - 1] as string).digest('hex');
+    out.push(JSON.stringify({ ...body, sha256: createHash('sha256').update(JSON.stringify(body)).digest('hex') }));
+  }
+  await writeFile(join(dir, 'seal.jsonl'), `${out.join('\n')}\n`);
 }
 
 describe('encrypted case files (format 2)', () => {
@@ -202,7 +246,9 @@ describe('encrypted case files (format 2)', () => {
     const newKey = await pqPair();
     const locked = join(root, 'locked-old');
     const made = await encryptCase(plain, locked, { recipients: [oldKey.recipient] });
-    const moved = await rekeyCase(locked, join(root, 'locked-new'), { identities: [oldKey.identity] }, { recipients: [newKey.recipient] });
+    // With a personal key only, the fingerprint anchors the signing key.
+    await assert.rejects(rekeyCase(locked, join(root, 'locked-new-unanchored'), { identities: [oldKey.identity] }, { recipients: [newKey.recipient] }), (e: unknown) => e instanceof CryptError && e.reason === 'not-anchored');
+    const moved = await rekeyCase(locked, join(root, 'locked-new'), { identities: [oldKey.identity] }, { recipients: [newKey.recipient] }, undefined, process.env, made.fingerprint);
     assert.equal(moved.root, made.root);
     assert.equal(moved.caseId, made.caseId);
     assert.equal((await openCase(join(root, 'locked-new'), join(root, 'open-new'), { identities: [newKey.identity] })).members, 2);
@@ -219,7 +265,7 @@ describe('encrypted case files (format 2)', () => {
     const made = await encryptCase(plain, locked, { recipients: [me.recipient], passphrase: pass });
     await assert.rejects(destroyCase(locked, { identities: [me.identity] }, { confirm: 'wrong' }), (e: unknown) => e instanceof CryptError && e.reason === 'not-confirmed');
     await assert.rejects(destroyCase(locked, { identities: [(await pqPair()).identity] }, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
-    const r = await destroyCase(locked, { identities: [me.identity] }, { confirm: made.caseId, note: 'retention period over' });
+    const r = await destroyCase(locked, { identities: [me.identity] }, { confirm: made.caseId, note: 'retention period over', fingerprint: made.fingerprint });
     assert.ok(r.destroyed >= 4);
     for (const gone of ['keys', 'casekey', 'shares']) assert.equal(await stat(join(locked, gone)).then(() => true, () => false), false, gone);
     const seal = await checkSeal(locked);
@@ -273,6 +319,310 @@ describe('encrypted case files (format 2)', () => {
     await rm(join(locked, '.work-test'), { recursive: true });
     assert.ok((await destroyCase(locked, { shares: [s1, paper] }, { confirm: made.caseId })).destroyed > 0);
     await assert.rejects(openCase(locked, join(root, 'open-destroyed-a'), { identities: [me.identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'destroyed');
+  });
+
+  it('keeps passphrase cases purely symmetric; reseal takes the own recipient out again', async () => {
+    const pass = 'long enough passphrase for the case key';
+    const locked = join(root, 'locked-symmetric');
+    await encryptCase(await plainCase(), locked, { recipients: [], passphrase: pass });
+    const envelopes = async (): Promise<Envelope[]> => Promise.all((await readdir(join(locked, 'keys'))).map(async (n) => JSON.parse(await readFile(join(locked, 'keys', n), 'utf8')) as Envelope));
+    for (const e of await envelopes()) assert.deepEqual(e.recipients, [], e.file);
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'sym-extra-')), 7), {});
+    assert.ok((await envelopes()).some((e) => e.recipients.length > 0 && e.caseKey === undefined));
+    await resealCase(locked, { passphrase: pass });
+    for (const e of await envelopes()) {
+      assert.deepEqual(e.recipients, [], e.file);
+      assert.ok(e.caseKey !== undefined, e.file);
+    }
+    assert.equal((await openCase(locked, join(root, 'open-symmetric'), { passphrase: pass })).members, 3);
+  });
+
+  it('ignores planted files, reports them, and survives an interrupted capture', async () => {
+    const me = await pqPair();
+    const locked = join(root, 'locked-planted');
+    await encryptCase(await plainCase(), locked, { recipients: [me.recipient] });
+    // A planted item sealed to the public recipient, not listed in the seal.
+    const zip = await buildZip([{ name: '2026-01-01_000000_x__ptp/forged.pdf', data: Uint8Array.of(9), deflate: false }], new Date(0));
+    const planted = await lockFile('items/ffffffff-0000-4000-8000-000000000000.age', zip, { recipients: [me.recipient] });
+    await writeFile(join(locked, 'items', 'ffffffff-0000-4000-8000-000000000000.age'), planted.cipher);
+    await writeFile(join(locked, 'keys', 'items__ffffffff-0000-4000-8000-000000000000.age.json'), JSON.stringify(planted.envelope));
+    const seal = await checkSeal(locked);
+    assert.equal(seal.ok, true, seal.problem);
+    assert.ok((seal.unlisted ?? []).includes('items/ffffffff-0000-4000-8000-000000000000.age'));
+    const opened = join(root, 'open-planted');
+    await openCase(locked, opened, { identities: [me.identity] });
+    assert.ok(!(await allBytes(opened)).includes('forged'));
+    // Windows has no Unix file modes; there the folder rights come from the system.
+    if (process.platform !== 'win32') assert.equal((await stat(opened)).mode & 0o777, 0o700);
+    // An append cut short before the seal: its files stay unlisted, the
+    // case still opens, and the next capture goes through.
+    const before = await readFile(join(locked, 'seal.jsonl'), 'utf8');
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'cut-')), 8), {});
+    await writeFile(join(locked, 'seal.jsonl'), before);
+    assert.ok(((await checkSeal(locked)).unlisted ?? []).some((n) => n.startsWith('log/')));
+    await openCase(locked, join(root, 'open-cut'), { identities: [me.identity] });
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'after-cut-')), 9), {});
+    assert.equal((await openCase(locked, join(root, 'open-after-cut'), { identities: [me.identity] })).members, 3);
+    // A stamp file for an event that was cut off is noticed.
+    await mkdir(join(locked, 'seal-stamps'), { recursive: true });
+    await writeFile(join(locked, 'seal-stamps', '99.tsr'), 'x');
+    assert.match((await checkSeal(locked)).problem ?? '', /missing seal line/u);
+  });
+
+  it('opens with holder keys, skips a damaged share and refuses a duplicate cleanly', async () => {
+    const holders = await Promise.all([1, 2, 3].map(pqPair));
+    const locked = join(root, 'locked-holders');
+    await encryptCase(await plainCase(), locked, { recipients: [], shares: { k: 2, holders: holders.map((h) => h.recipient), variant: 'B' } });
+    const ids = (hs: typeof holders): string[] => hs.map((h) => h.identity);
+    assert.equal((await openCase(locked, join(root, 'open-holders'), { identities: ids([holders[0], holders[2]] as typeof holders) })).members, 2);
+    await assert.rejects(openCase(locked, join(root, 'open-holders-one'), { identities: ids([holders[1]] as typeof holders) }));
+    const paperCase = join(root, 'locked-paper');
+    const made = await encryptCase(await plainCase(), paperCase, { recipients: [], shares: { k: 2, holders: [], plainCount: 3, plainOut: join(root, 'paper3'), variant: 'B' } });
+    const [p1, p2, p3] = await Promise.all((made.plainShares ?? []).map((f) => readFile(f, 'utf8')));
+    const damaged = (p2 as string).replace(/"share":"[^"]{4}/u, '"share":"AAAA');
+    assert.equal((await openCase(paperCase, join(root, 'open-damaged'), { shares: [p1 as string, damaged, p3 as string] })).members, 2);
+    const twice = (p1 as string).replace(/"index":1/u, '"index":3');
+    await assert.rejects(openCase(paperCase, join(root, 'open-twice'), { shares: [p1 as string, twice] }), (e: unknown) => e instanceof CryptError && e.reason === 'bad-share');
+  });
+
+  it('never loses a capture when a reseal runs at the same time', async () => {
+    const pass = 'long enough passphrase for the case key';
+    const me = await pqPair();
+    const locked = join(root, 'locked-race');
+    await encryptCase(await plainCase(), locked, { recipients: [me.recipient], passphrase: pass });
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'race-a-')), 10), {});
+    const [reseal, append] = await Promise.allSettled([resealCase(locked, { passphrase: pass }), appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'race-b-')), 11), {})]);
+    assert.ok(reseal.status === 'fulfilled' || append.status === 'fulfilled');
+    const opened = await openCase(locked, join(root, 'open-race'), { passphrase: pass });
+    assert.equal(opened.members, append.status === 'fulfilled' ? 4 : 3);
+  });
+
+  it('signs the public state: redirection, stripped signatures, key swaps, roll-back and forged lines are refused', async () => {
+    const me = await pqPair();
+    const pass = 'long enough passphrase for the case key';
+    const locked = join(root, 'locked-signed');
+    const made = await encryptCase(await plainCase(), locked, { recipients: [me.recipient], passphrase: pass });
+    assert.match(made.fingerprint, /^ptp-fp1-([a-z2-7]{4}-){7}[a-z2-7]{4}$/u);
+    const good = await checkSeal(locked, undefined, made.fingerprint);
+    assert.equal(good.ok, true, good.problem);
+    assert.equal(good.signature?.state, 'valid');
+    assert.equal((await checkSeal(locked, undefined, 'ptp-fp1-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa')).signature?.problem, 'fingerprint-mismatch');
+    const record = JSON.parse(await readFile(join(locked, 'signatures', `${good.signature?.seq}.json`), 'utf8')) as Record<string, unknown>;
+    assert.deepEqual(checkSchema(record, JSON.parse(await readFile(new URL('../../../schema/case-statement-v1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>), []);
+    const caseJson = await readFile(join(locked, 'case.json'), 'utf8');
+    const sealText = await readFile(join(locked, 'seal.jsonl'), 'utf8');
+    const signatures = await readFile(join(locked, 'signatures', `${good.signature?.seq}.json`), 'utf8');
+    const signingAge = await readFile(join(locked, 'casekey', 'signing.age'));
+    const signingEnvelope = await readFile(join(locked, 'keys', 'casekey__signing.age.json'));
+    const restore = async (): Promise<void> => {
+      await writeFile(join(locked, 'casekey', 'signing.age'), signingAge);
+      await writeFile(join(locked, 'keys', 'casekey__signing.age.json'), signingEnvelope);
+      await writeFile(join(locked, 'case.json'), caseJson);
+      await writeFile(join(locked, 'seal.jsonl'), sealText);
+      await rm(join(locked, 'signatures'), { recursive: true, force: true });
+      await mkdir(join(locked, 'signatures'));
+      await writeFile(join(locked, 'signatures', `${good.signature?.seq}.json`), signatures);
+      await rm(join(locked, 'recipients', `${'e'.repeat(64)}.pub`), { force: true });
+    };
+    // Redirection: an extra recipient in case.json and recipients/.
+    const evil = await pqPair();
+    const evilId = 'e'.repeat(64);
+    const plantRecipient = async (from: string): Promise<void> => {
+      const info = JSON.parse(from) as { encrypted: { recipients: Array<{ kind: string; id: string }> } };
+      info.encrypted.recipients.push({ kind: 'pq', id: evilId });
+      await writeFile(join(locked, 'case.json'), JSON.stringify(info));
+      await writeFile(join(locked, 'recipients', `${evilId}.pub`), JSON.stringify({ schema: 'print-to-pdf/case-recipient', schemaVersion: 1, kind: 'pq', pq: evil.recipient.kind === 'pq' ? evil.recipient.pq : '' }));
+    };
+    await plantRecipient(caseJson);
+    assert.equal((await checkSeal(locked)).signature?.problem, 'case-json-changed');
+    await assert.rejects(appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'redirect-')), 12), {}), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    // ... and with the signatures deleted: still refused, and a key holder will not sign it.
+    await rm(join(locked, 'signatures'), { recursive: true });
+    assert.equal((await checkSeal(locked)).signature?.problem, 'signatures-missing');
+    // Nothing is ever "repaired": a key holder does not sign or reseal it.
+    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    await assert.rejects(resealCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    // Downgrade: the signing key removed from case.json – upgrading is refused.
+    const stripped = JSON.parse(caseJson) as { encrypted: Record<string, unknown> };
+    delete stripped.encrypted['signing'];
+    await plantRecipient(JSON.stringify(stripped));
+    assert.equal((await checkSeal(locked)).signature?.state, 'none');
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.problem, 'no-signing');
+    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'not-anchored');
+    // Even when asked to add a key: the case's own key (wrapped with the
+    // case key) names the signing key, so the downgrade is found.
+    await makeOld(locked);
+    await plantRecipient(await readFile(join(locked, 'case.json'), 'utf8'));
+    await assert.rejects(signCase(locked, { passphrase: pass }, undefined, process.env, undefined, true), (e: unknown) => e instanceof CryptError && e.reason === 'state-changed');
+    await restore();
+    // Key swap: another public key in case.json, signed by the attacker.
+    const swap = newSigningKey();
+    const swapped = JSON.parse(caseJson) as { encrypted: Record<string, unknown> };
+    swapped.encrypted['signing'] = { alg: 'slh-dsa-sha2-128s', publicKey: swap.publicKey };
+    await writeFile(join(locked, 'case.json'), JSON.stringify(swapped));
+    const lines = sealText.split('\n').filter((l) => l !== '');
+    const snap = { caseJson: new TextEncoder().encode(JSON.stringify(swapped)), recipients: new Map(await Promise.all((await readdir(join(locked, 'recipients'))).map(async (n) => [`recipients/${n}`, new Uint8Array(await readFile(join(locked, 'recipients', n)))] as const))), sealText, stamps: [] };
+    await signState(locked, statementOf(made.caseId, snap, lines, 'x'), swap.secretKey);
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.problem, 'fingerprint-mismatch');
+    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'signing-key-swapped');
+    await restore();
+    // A capture without a key, then confirmed by a key holder after opening it.
+    const pin = pinAt(made.fingerprint, lines, true);
+    const added = await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'signed-extra-')), 13), { fingerprint: made.fingerprint, pin });
+    assert.ok(added.pin !== undefined && added.pin.seq === pin.seq + 2 && added.pin.verified);
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.unsignedCaptures, 1);
+    assert.equal((await signCase(locked, { passphrase: pass })).confirmed.length, 1);
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.unsignedCaptures, 0);
+    const afterCapture = await readFile(join(locked, 'seal.jsonl'), 'utf8');
+    // Roll-back to the state before the capture is refused for a device that saw it.
+    await writeFile(join(locked, 'seal.jsonl'), sealText);
+    await assert.rejects(appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'rolled-')), 14), { fingerprint: made.fingerprint, pin: added.pin as NonNullable<typeof added.pin> }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    await writeFile(join(locked, 'seal.jsonl'), afterCapture);
+    // Forged lines after the signature: a "resealed" line, and an "appended"
+    // line that drops an item and changes the count.
+    const current = afterCapture.split('\n').filter((l) => l !== '');
+    const lastLine = JSON.parse(current[current.length - 1] as string) as { files: Record<string, string> } & Record<string, unknown>;
+    const dropped = Object.fromEntries(Object.entries(lastLine.files).filter(([n]) => !n.startsWith('items/')));
+    for (const patch of [{ reason: 'resealed' }, { reason: 'appended', members: 7, files: dropped }]) {
+      await writeFile(join(locked, 'seal.jsonl'), `${[...current, forgeLine(current, patch)].join('\n')}\n`);
+      assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.problem, 'unsigned-line', JSON.stringify(patch).slice(0, 40));
+    }
+    await writeFile(join(locked, 'seal.jsonl'), afterCapture);
+    // A pair that adds no files is not what a capture writes.
+    // (built as an attacker would: the root follows from the public leaves)
+    const leaves = current.map((l) => JSON.parse(l) as { action?: string; change?: string; captureId?: string; manifestSha256?: string }).filter((l) => l.action === 'event' && l.change === 'added').map((l) => ({ captureId: l.captureId as string, manifestSha256: l.manifestSha256 as string, folder: 'x' }));
+    const fake = { captureId: '00000000-0000-4000-8000-000000000000', manifestSha256: 'a'.repeat(64), folder: 'x' };
+    const fakeRoot = await caseRoot([...leaves, fake]);
+    const event = JSON.parse(current[current.length - 3] as string) as Record<string, unknown>;
+    const emptyEvent = forgeLine(current, { ...event, action: 'event', change: 'added', captureId: fake.captureId, manifestSha256: fake.manifestSha256, members: leaves.length + 1, root: fakeRoot, files: undefined });
+    await writeFile(join(locked, 'seal.jsonl'), `${[...current, emptyEvent, forgeLine([...current, emptyEvent], { ...lastLine, reason: 'appended', members: leaves.length + 1, root: fakeRoot })].join('\n')}\n`);
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.problem, 'unsigned-line');
+    await writeFile(join(locked, 'seal.jsonl'), afterCapture);
+    // Deleting the signature of the confirmation does not make the
+    // confirmed state look unconfirmed: the confirmation line is unsigned then.
+    const newest = Math.max(...(await readdir(join(locked, 'signatures'))).map((n) => Number.parseInt(n, 10)));
+    const newestText = await readFile(join(locked, 'signatures', `${newest}.json`));
+    await rm(join(locked, 'signatures', `${newest}.json`));
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.problem, 'unsigned-line');
+    await writeFile(join(locked, 'signatures', `${newest}.json`), newestText);
+    // System files in the time-stamp folder are ignored.
+    await mkdir(join(locked, 'seal-stamps'), { recursive: true });
+    await writeFile(join(locked, 'seal-stamps', '.DS_Store'), 'x');
+    await writeFile(join(locked, 'seal-stamps', '._1.tsr'), 'x');
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).ok, true);
+    // A signature left by a step cut short does not block later captures.
+    await writeFile(join(locked, 'signatures', `${current.length + 2}.json`), '{}');
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'after-orphan-')), 15), { fingerprint: made.fingerprint });
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).ok, true);
+    // A stray file next to the recipients (as Finder writes on sticks) is ignored.
+    await writeFile(join(locked, 'recipients', '._x.pub'), 'x');
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).ok, true);
+    // A signature for a line that is not there yet (a step cut short) is ignored.
+    await writeFile(join(locked, 'signatures', '999.json'), '{}');
+    assert.equal((await checkSeal(locked, undefined, made.fingerprint)).ok, true);
+    // Opening checks the fingerprint when one is given.
+    await assert.rejects(openCase(locked, join(root, 'open-signed-wrong'), { passphrase: pass }, undefined, { fingerprint: 'ptp-fp1-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa' }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    assert.equal((await openCase(locked, join(root, 'open-signed'), { passphrase: pass }, undefined, { fingerprint: made.fingerprint })).members, 4);
+    // A destruction line written without a key is never taken as real.
+    const now = (await readFile(join(locked, 'seal.jsonl'), 'utf8')).split('\n').filter((l) => l !== '');
+    const lockedFiles = (JSON.parse(now[now.length - 1] as string) as { files: Record<string, string> }).files;
+    const isKey = (n: string): boolean => n.startsWith('keys/') || n.startsWith('casekey/') || n.startsWith('shares/');
+    const forgedDestroy = forgeLine(now, { action: 'destroyed', reason: undefined, files: Object.fromEntries(Object.entries(lockedFiles).filter(([n]) => !isKey(n))), destroyed: Object.keys(lockedFiles).filter(isKey).sort() });
+    await writeFile(join(locked, 'seal.jsonl'), `${[...now, forgedDestroy].join('\n')}\n`);
+    await assert.rejects(openCase(locked, join(root, 'open-forged-destroy'), { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    await assert.rejects(destroyCase(locked, {}, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    assert.ok(await stat(join(locked, 'keys')).then(() => true, () => false));
+  });
+
+  it('gives cases made before signatures a key only with the case key, and checks fingerprints on the command line', async () => {
+    const pass = 'long enough passphrase for the case key';
+    const locked = join(root, 'locked-upgrade');
+    await encryptCase(await plainCase(), locked, { recipients: [], passphrase: pass });
+    await makeOld(locked, pass);
+    assert.equal((await checkSeal(locked)).signature?.state, 'none');
+    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'not-anchored');
+    const signed = await signCase(locked, { passphrase: pass }, undefined, process.env, undefined, true);
+    assert.equal(signed.newKey, true);
+    assert.equal((await checkSeal(locked, undefined, signed.fingerprint)).ok, true);
+    // The new key is sealed to the case key only.
+    const envelope = JSON.parse(await readFile(join(locked, 'keys', 'casekey__signing.age.json'), 'utf8')) as Envelope;
+    assert.deepEqual(envelope.recipients, []);
+    assert.equal((await openCase(locked, join(root, 'open-upgrade'), { passphrase: pass })).members, 2);
+    // Without a case key an older case cannot get a key (use rekey instead).
+    const me = await pqPair();
+    const personal = join(root, 'locked-upgrade-personal');
+    await encryptCase(await plainCase(), personal, { recipients: [me.recipient] });
+    await makeOld(personal);
+    await assert.rejects(signCase(personal, { identities: [me.identity] }, undefined, process.env, undefined, true), (e: unknown) => e instanceof CryptError && e.reason === 'no-key');
+    // Destroying a signed case with a personal key only needs the fingerprint.
+    const personalSigned = join(root, 'locked-destroy-personal');
+    const ps = await encryptCase(await plainCase(), personalSigned, { recipients: [me.recipient] });
+    await assert.rejects(destroyCase(personalSigned, { identities: [me.identity] }, { confirm: ps.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'not-anchored');
+    const lines: string[] = [];
+    const io = { out: (x: string) => lines.push(x), err: (x: string) => lines.push(x) };
+    const env = { PRINT_TO_PDF_CONFIG_DIR: join(root, 'config') };
+    assert.equal(await run(['case', 'check', locked, '--case-fingerprint', signed.fingerprint.toUpperCase().replaceAll('-', ' '), '--lang', 'en'], env, io), 0, lines.join('\n'));
+    assert.ok(lines.some((l) => l.includes('matches the one given')));
+    assert.equal(await run(['case', 'check', locked, '--case-fingerprint', 'ptp-fp1-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa-aaaa', '--lang', 'en'], env, io), 1);
+  });
+
+  it('never rekeys or destroys a tampered case as if it were fine, and follows no links', async () => {
+    const pass = 'long enough passphrase for the case key';
+    const locked = join(root, 'locked-r3');
+    const made = await encryptCase(await plainCase(), locked, { recipients: [], passphrase: pass });
+    // Unconfirmed captures must be confirmed before a rekey.
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'r3-')), 16), {});
+    await assert.rejects(rekeyCase(locked, join(root, 'r3-new'), { passphrase: pass }, { recipients: [], passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    assert.equal((await signCase(locked, { passphrase: pass })).confirmed.length, 1);
+    // A forged line: rekey and destroy refuse; destroy only on request, unsigned.
+    const lines = (await readFile(join(locked, 'seal.jsonl'), 'utf8')).split('\n').filter((l) => l !== '');
+    await writeFile(join(locked, 'seal.jsonl'), `${[...lines, forgeLine(lines, { reason: 'resealed' })].join('\n')}\n`);
+    await assert.rejects(rekeyCase(locked, join(root, 'r3-new2'), { passphrase: pass }, { recipients: [], passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    await assert.rejects(destroyCase(locked, { passphrase: pass }, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'signature');
+    // A link in place of the lock file is never followed.
+    const victim = join(root, 'r3-victim.txt');
+    await writeFile(victim, 'keep me');
+    const { symlink, utimes } = await import('node:fs/promises');
+    await symlink(victim, join(locked, '.lock'));
+    await utimes(victim, new Date(0), new Date(0));
+    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'broken');
+    assert.equal(await readFile(victim, 'utf8'), 'keep me');
+    await rm(join(locked, '.lock'));
+    const r = await destroyCase(locked, { passphrase: pass }, { confirm: made.caseId, forceUnsigned: true });
+    assert.equal(r.unsigned, 'unsigned-line');
+    await assert.rejects(openCase(locked, join(root, 'r3-open'), { passphrase: pass }));
+  });
+
+  it('lets holders destroy a case with their own key files (k of them)', async () => {
+    const holders = await Promise.all([1, 2, 3].map(pqPair));
+    const locked = join(root, 'locked-holders-destroy');
+    const made = await encryptCase(await plainCase(), locked, { recipients: [], shares: { k: 2, holders: holders.map((h) => h.recipient), variant: 'B' } });
+    await assert.rejects(destroyCase(locked, { identities: [(holders[0] as { identity: string }).identity] }, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'needs-shares');
+    const r = await destroyCase(locked, { identities: holders.slice(0, 2).map((h) => h.identity) }, { confirm: made.caseId });
+    assert.equal(r.unsigned, undefined);
+    assert.ok((await checkSeal(locked, undefined, made.fingerprint)).destroyed !== undefined);
+  });
+
+  it('keeps pins per case and folder, verified only when given, and never loses one', async () => {
+    const env = { PRINT_TO_PDF_CONFIG_DIR: join(root, 'pins') };
+    await writePin('a', ['/cases/x', '/real/x'], pinAt('ptp-fp1-a', ['l1', 'l2'], false), env);
+    const got = await readPin('a', ['/cases/x'], env);
+    assert.equal(got.pin?.seq, 2);
+    assert.equal(got.otherCasesThere, false);
+    assert.equal((await readPin('b', ['/real/x'], env)).otherCasesThere, true);
+    assert.equal((await readPin('__proto__', ['/nowhere'], env)).pin, undefined);
+    // An older run never moves a pin back or drops "verified".
+    await writePin('a', ['/cases/x'], pinAt('ptp-fp1-a', ['l1'], true), env);
+    assert.deepEqual([(await readPin('a', [], env)).pin?.seq, (await readPin('a', [], env)).pin?.verified], [2, true]);
+    // Another fingerprint replaces a pin only when asked.
+    await writePin('a', [], pinAt('ptp-fp1-z', ['l1'], true), env);
+    assert.equal((await readPin('a', [], env)).pin?.fingerprint, 'ptp-fp1-a');
+    await writePin('a', [], pinAt('ptp-fp1-z', ['l1'], true), env, true);
+    assert.equal((await readPin('a', [], env)).pin?.fingerprint, 'ptp-fp1-z');
+    await Promise.all(Array.from({ length: 40 }, (_, i) => writePin(`c${i}`, [`/cases/${i}`], pinAt('ptp-fp1-c', ['l'], true), env)));
+    for (let i = 0; i < 40; i += 1) assert.ok((await readPin(`c${i}`, [`/cases/${i}`], env)).pin !== undefined, `pin ${i}`);
+    await writeFile(join(root, 'pins', 'case-pins.json'), '{broken');
+    await assert.rejects(readPin('a', ['/cases/x'], env));
   });
 
   it('refuses high-risk captures outside an encrypted case and opens new cases encrypted', async () => {
