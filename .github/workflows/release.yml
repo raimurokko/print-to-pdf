@@ -6,9 +6,13 @@
 # Why: Anyone can then verify where a release file came from
 #   ("gh attestation verify") and rebuild the ZIP to the same checksum.
 #   The maintainer adds the notes and publishes the draft by hand.
-# Security/quality: Only this job may write releases and attestations
-#   (scoped permissions); actions pinned to commit SHAs; the ZIP time comes
-#   from the tagged commit, never from the clock.
+# Security/quality: Building and testing run third-party code (npm install
+#   scripts, the whole test suite), so those jobs get a read-only token and
+#   no OIDC token. Only the short "publish" job may write releases and
+#   attestations; it runs no npm and no repository code, it only checks,
+#   attests and uploads the files the build handed over. Actions are pinned
+#   to commit SHAs; the ZIP time comes from the tagged commit, never from
+#   the clock.
 name: Release
 on:
   push:
@@ -47,14 +51,21 @@ jobs:
         with:
           name: mceliece-${{ matrix.name }}
           path: mceliece-tools-*.tar.gz
-  release:
+  build:
+    # What: Installs dependencies, runs the test report, builds and packs the
+    #   extension, collects the McEliece archives and SBOMs and writes
+    #   SHA256SUMS.txt; hands the finished set over as one artifact.
+    # Why: Everything that runs npm or repository code happens here, apart
+    #   from the job that holds write and signing rights.
+    # Security/quality: Read-only token, no id-token, so a malicious install
+    #   script or test cannot create releases, move tags or obtain a signed
+    #   attestation. It could still alter its own output; that is caught by
+    #   rebuilding the ZIP locally and comparing checksums before publishing.
     needs: mceliece
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,6 +91,55 @@ jobs:
           node scripts/pack-extension.ts "out/evidence-pdf-chrome-extension-${version}.zip"
           cp sbom/print-to-pdf.cdx.json sbom/print-to-pdf.spdx.json out/
           cd out && sha256sum evidence-pdf-chrome-extension-*.zip mceliece-tools-*.tar.gz print-to-pdf.cdx.json print-to-pdf.spdx.json test-report.md > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            out/evidence-pdf-chrome-extension-*.zip
+            out/mceliece-tools-*.tar.gz
+            out/print-to-pdf.cdx.json
+            out/print-to-pdf.spdx.json
+            out/test-report.md
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+  publish:
+    # What: Downloads the finished release files, checks them against
+    #   SHA256SUMS.txt, attests them and creates the draft release.
+    # Why: Write and signing rights are needed only for these few steps, so
+    #   they live in a job that runs no npm, no build and no checkout.
+    # Security/quality: The only job with contents/attestations write and
+    #   id-token write. The checksum check guards against a partial or mixed
+    #   download (it cannot vouch for the build itself, see the build job).
+    #   The release is created against the repository by name, so no working
+    #   copy and no stored credentials are needed.
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: out
+      - name: Check the file set against SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd out
+          sha256sum --check --strict SHA256SUMS.txt
+          listed="$(awk '{print $2}' SHA256SUMS.txt | sort)"
+          present="$(find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort)"
+          if [ "${listed}" != "${present}" ]; then
+            echo "Release files and SHA256SUMS.txt do not match." >&2
+            exit 1
+          fi
+          if find . -mindepth 1 ! -type f -print -quit | grep -q .; then
+            echo "Unexpected non-file entry in the release files." >&2
+            exit 1
+          fi
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
@@ -93,4 +153,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" out/* --draft --verify-tag --title "print-to-pdf ${GITHUB_REF_NAME#v}" --notes "Draft - notes follow."
+          gh release create "${GITHUB_REF_NAME}" out/* --repo "${GITHUB_REPOSITORY}" --draft --verify-tag --title "print-to-pdf ${GITHUB_REF_NAME#v}" --notes "Draft - notes follow."
