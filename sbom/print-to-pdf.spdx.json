@@ -2,8 +2,8 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "print-to-pdf-0.22.0",
-  "documentNamespace": "https://github.com/raimurokko/print-to-pdf/sbom/0.22.0-0f84f9d6f2d95a04",
+  "name": "print-to-pdf-0.22.1",
+  "documentNamespace": "https://github.com/raimurokko/print-to-pdf/sbom/0.22.1-0f84f9d6f2d95a04",
   "creationInfo": {
     "creators": [
       "Tool: print-to-pdf scripts/sbom.ts"
@@ -14,7 +14,7 @@
     {
       "SPDXID": "SPDXRef-print-to-pdf",
       "name": "print-to-pdf",
-      "versionInfo": "0.22.0",
+      "versionInfo": "0.22.1",
       "downloadLocation": "https://github.com/raimurokko/print-to-pdf",
       "licenseConcluded": "MIT",
       "licenseDeclared": "MIT",
