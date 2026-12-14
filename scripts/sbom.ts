@@ -158,6 +158,59 @@ function cyclonedx(version: string, components: Map<string, Component>): string 
 }
 
 /**
+ * What: Definitions of the licence identifiers that are not on the SPDX
+ *   licence list ("LicenseRef-…"), for the SPDX document.
+ * Why: SPDX 2.3 requires every LicenseRef used in a document to be defined
+ *   in "hasExtractedLicensingInfos"; otherwise SPDX validators reject it.
+ * Security/quality: The text is the authors' own wording on their licence
+ *   pages ("hereby placed into the public domain", hence "PD-hp"). An
+ *   identifier without an entry here stops the script, so a new one cannot
+ *   slip into the bill of materials undefined.
+ */
+const LICENCE_REFS: ReadonlyMap<string, { name: string; text: string; seeAlsos: string[] }> = new Map([
+  [
+    'LicenseRef-PD-hp',
+    {
+      name: 'Public domain (hereby placed)',
+      text: '"[name of the library] is hereby placed into the public domain." (Statement on the licence pages of librandombytes, libcpucycles and libmceliece, each with its own name; the same pages also offer CC0-1.0, 0BSD, MIT-0 and MIT.)',
+      seeAlsos: ['https://cpucycles.cr.yp.to/license.html', 'https://lib.mceliece.org/license.html', 'https://randombytes.cr.yp.to/license.html'],
+    },
+  ],
+]);
+
+/**
+ * What: Builds the "hasExtractedLicensingInfos" list for the licence
+ *   expressions in use.
+ * Why: See LICENCE_REFS.
+ * Security/quality: Sorted by identifier, so the output is stable.
+ */
+function extractedLicences(licences: Iterable<string>): Array<{ licenseId: string; name: string; extractedText: string; seeAlsos: string[] }> {
+  const ids = new Set<string>();
+  for (const licence of licences) for (const ref of licence.match(/LicenseRef-[A-Za-z0-9.-]+/gu) ?? []) ids.add(ref);
+  return [...ids].sort().map((licenseId) => {
+    const def = LICENCE_REFS.get(licenseId);
+    if (def === undefined) throw new Error(`${licenseId} is used but not defined in LICENCE_REFS (scripts/sbom.ts)`);
+    return { licenseId, name: def.name, extractedText: def.text, seeAlsos: def.seeAlsos };
+  });
+}
+
+/**
+ * What: Gives the download address of a component for SPDX.
+ * Why: npm packages come from the npm registry; the C sources built for
+ *   the release archives come from their authors' sites, which their
+ *   generic package URL names in "download_url".
+ * Security/quality: Without this, the SPDX file named npm addresses that
+ *   do not exist for the C sources, which would mislead a reviewer.
+ */
+function downloadLocation(ref: string, c: Component): string {
+  if (ref.startsWith('pkg:generic/')) {
+    const url = new URL(ref.replace('pkg:generic/', 'https://generic.invalid/')).searchParams.get('download_url');
+    return url ?? 'NOASSERTION';
+  }
+  return `https://registry.npmjs.org/${c.name}/-/${c.name.split('/').pop()}-${c.version}.tgz`;
+}
+
+/**
  * What: Builds the SPDX 2.3 document.
  * Why: SPDX is the ISO standard (ISO/IEC 5962) for licence information.
  * Security/quality: The creation time is the package version's fixed
@@ -180,19 +233,47 @@ function spdx(version: string, components: Map<string, Component>): string {
         SPDXID: id(ref),
         name: c.name,
         versionInfo: c.version,
-        downloadLocation: `https://registry.npmjs.org/${c.name}/-/${c.name.split('/').pop()}-${c.version}.tgz`,
+        downloadLocation: downloadLocation(ref, c),
         licenseConcluded: 'NOASSERTION',
         licenseDeclared: c.license,
         copyrightText: 'NOASSERTION',
         externalRefs: [{ referenceCategory: 'PACKAGE-MANAGER', referenceType: 'purl', referenceLocator: ref }],
       })),
     ],
+    hasExtractedLicensingInfos: extractedLicences(list.map(([, c]) => c.license)),
     relationships: [
       { spdxElementId: 'SPDXRef-DOCUMENT', relationshipType: 'DESCRIBES', relatedSpdxElement: 'SPDXRef-print-to-pdf' },
       ...list.map(([ref]) => ({ spdxElementId: 'SPDXRef-print-to-pdf', relationshipType: 'DEPENDS_ON', relatedSpdxElement: id(ref) })),
     ],
   };
   return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+/**
+ * What: The tools that only continuous integration downloads and runs
+ *   (they check the workflow files), with their licence; the version is
+ *   read from the workflow file.
+ * Why: They are not shipped, so they are not in the bill of materials,
+ *   but the licence list should still name every outside tool the project
+ *   relies on.
+ * Security/quality: Reading the version from .github/workflows/ci.yml
+ *   keeps one source of truth; "--check" then fails when the workflow
+ *   pins a new version and this list was not regenerated. A tool missing
+ *   from the workflow stops the script instead of being listed wrongly.
+ */
+const CI_TOOLS = [
+  { name: 'actionlint', variable: 'ACTIONLINT_VERSION', license: 'MIT', homepage: 'https://github.com/rhysd/actionlint' },
+  { name: 'zizmor', variable: 'ZIZMOR_VERSION', license: 'MIT', homepage: 'https://github.com/zizmorcore/zizmor' },
+] as const;
+
+/** Reads the pinned versions of CI_TOOLS from the CI workflow. */
+function ciTools(): Array<{ name: string; version: string; license: string; homepage: string }> {
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+  return CI_TOOLS.map((tool) => {
+    const version = new RegExp(`^\\s*${tool.variable}: *([0-9][0-9A-Za-z.+-]*)\\s*$`, 'mu').exec(workflow)?.[1];
+    if (version === undefined) throw new Error(`${tool.variable} not found in .github/workflows/ci.yml`);
+    return { name: tool.name, version, license: tool.license, homepage: tool.homepage };
+  });
 }
 
 /**
@@ -225,6 +306,14 @@ function licenceList(version: string, components: Map<string, Component>): strin
     ...list.map(([, c]) => `| ${c.name} | ${c.version} | ${c.license} | ${[...c.usedBy].map(part).sort().join(', ')} | ${c.homepage} |`),
     '',
     'Development tools (TypeScript, esbuild, type definitions) are used to build and test but are not shipped, so they are not listed. · Entwicklungswerkzeuge werden nicht mitgeliefert und sind daher nicht aufgeführt.',
+    '',
+    '## Tools used only in CI · Werkzeuge nur für die CI',
+    '',
+    'These tools check the workflow files in GitHub Actions. They are not shipped and not in the SBOM. · Diese Werkzeuge prüfen in GitHub Actions die Workflow-Dateien. Sie werden nicht mitgeliefert und stehen nicht im SBOM.',
+    '',
+    '| Tool | Version | Licence | Website |',
+    '|---|---|---|---|',
+    ...ciTools().map((t) => `| ${t.name} | ${t.version} | ${t.license} | ${t.homepage} |`),
     '',
   ].join('\n');
 }
