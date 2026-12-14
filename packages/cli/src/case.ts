@@ -38,6 +38,7 @@ import {
   type CaseMember,
   type CaseProof,
   type CaseProofProblem,
+  type PerformerRole,
 } from '@print-to-pdf/core';
 import { checkFolder } from './check.ts';
 import type { LineStamper } from './custody.ts';
@@ -93,13 +94,14 @@ export async function readCase(dir: string): Promise<{ info: CaseInfo; lines: st
  * Why: One place writes log lines and their stamps.
  * Security/quality: The stamp file is created new (never overwritten).
  */
-async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, input: { action: CaseAction; member?: CaseMember; actor?: string; note?: string }, now: Date, stamp?: LineStamper): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, input: { action: CaseAction; member?: CaseMember; actor?: string; performerRole?: PerformerRole; note?: string }, now: Date, stamp?: LineStamper): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
   const next = await nextCaseLine(state.lines[state.lines.length - 1], state.members, {
     at: iso(now),
     caseId: state.info.caseId,
     action: input.action,
     ...(input.member === undefined ? {} : { member: input.member }),
     ...(input.actor === undefined ? {} : { actor: input.actor }),
+    ...(input.performerRole === undefined ? {} : { performerRole: input.performerRole }),
     ...(input.note === undefined ? {} : { note: input.note }),
   });
   await appendFile(join(dir, CASE_LOG_FILE), `${next.line}\n`, { mode: 0o644 });
@@ -113,12 +115,22 @@ async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, 
 }
 
 /**
+ * What: The actor and role parts of an event, if given.
+ * Why: Opening, adding, removing and notes take them the same way.
+ * Security/quality: Never adds a name or role on its own; the role is
+ *   checked again when the line is built (nextCaseLine).
+ */
+function who(options: { readonly actor?: string; readonly performerRole?: PerformerRole }): { actor?: string; performerRole?: PerformerRole } {
+  return { ...(options.actor === undefined ? {} : { actor: options.actor }), ...(options.performerRole === undefined ? {} : { performerRole: options.performerRole }) };
+}
+
+/**
  * What: Opens a new case in an empty or new folder.
  * Why: The first event fixes the case's identity and time.
  * Security/quality: Refuses a folder that already holds files, so an
  *   existing case or collection is never overwritten.
  */
-export async function initCase(dir: string, options: { title?: string; actor?: string; now?: Date; stamp?: LineStamper } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+export async function initCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
   await mkdir(dir, { recursive: true });
   if ((await readdir(dir)).some((n) => !n.startsWith('.'))) throw new CaseError('exists', dir);
   const now = options.now ?? new Date();
@@ -132,7 +144,7 @@ export async function initCase(dir: string, options: { title?: string; actor?: s
     tool: { name: TOOL_NAME, version: TOOL_VERSION },
   };
   await writeFile(join(dir, CASE_FILE), `${JSON.stringify(info, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
-  const done = await append(dir, { info, lines: [], members: [], events: [] }, { action: 'opened', ...(options.actor === undefined ? {} : { actor: options.actor }) }, now, options.stamp);
+  const done = await append(dir, { info, lines: [], members: [], events: [] }, { action: 'opened', ...who(options) }, now, options.stamp);
   return { caseId: info.caseId, ...done };
 }
 
@@ -171,7 +183,7 @@ export async function recordCaptured(dir: string, folderName: string, options: {
  * Security/quality: The capture must pass the folder check first; the
  *   copy must not overwrite anything; the original is left as it is.
  */
-export async function addToCase(dir: string, capture: string, options: { actor?: string; note?: string; now?: Date; stamp?: LineStamper; lists?: TrustedLists } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+export async function addToCase(dir: string, capture: string, options: { actor?: string; performerRole?: PerformerRole; note?: string; now?: Date; stamp?: LineStamper; lists?: TrustedLists } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
   const state = await readCase(dir);
   if (!(await stat(capture).then((s) => s.isDirectory(), () => false))) throw new CaseError('bad-capture', capture);
   const result = await checkFolder(capture, undefined, options.lists);
@@ -184,7 +196,7 @@ export async function addToCase(dir: string, capture: string, options: { actor?:
   for (const extra of [custodyFileName(name), custodyStampFolder(name), `${name}_private.json`]) {
     if (await stat(join(side, extra)).then(() => true, () => false)) await cp(join(side, extra), join(dir, extra), { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
   }
-  return append(dir, state, { action: 'added', member, ...(options.actor === undefined ? {} : { actor: options.actor }), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
+  return append(dir, state, { action: 'added', member, ...who(options), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
 }
 
 /**
@@ -193,14 +205,14 @@ export async function addToCase(dir: string, capture: string, options: { actor?:
  * Security/quality: Deletes nothing; the check then expects the folder to
  *   be gone and says so while it is still there.
  */
-export async function removeOrNote(dir: string, action: 'removed' | 'note', options: { which?: string; actor?: string; note?: string; now?: Date; stamp?: LineStamper }): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+export async function removeOrNote(dir: string, action: 'removed' | 'note', options: { which?: string; actor?: string; performerRole?: PerformerRole; note?: string; now?: Date; stamp?: LineStamper }): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
   const state = await readCase(dir);
   let member: CaseMember | undefined;
   if (action === 'removed') {
     member = state.members.find((m) => m.captureId === options.which || m.folder === options.which);
     if (member === undefined) throw new CaseError('not-found', options.which ?? '');
   }
-  return append(dir, state, { action, ...(member === undefined ? {} : { member }), ...(options.actor === undefined ? {} : { actor: options.actor }), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
+  return append(dir, state, { action, ...(member === undefined ? {} : { member }), ...who(options), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
 }
 
 /** Result of checking a case. */

@@ -530,7 +530,7 @@ const de: CliMessages = {
       signature: `${SIGNATURE_DE[detail] ?? detail} Nichts wurde geändert.`,
       'work-left': `In der Akte liegen noch unverschlüsselte Arbeitsordner von fehlgeschlagenen Erfassungen: ${detail}. Bitte erst ansehen und entfernen (oder neu erfassen); sonst blieben sie nach dem Löschen lesbar.`,
     })[reason],
-  badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign oder destroy, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
+  badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign oder destroy, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
@@ -925,7 +925,7 @@ const en: CliMessages = {
       signature: `${SIGNATURE_EN[detail] ?? detail} Nothing was changed.`,
       'work-left': `The case still holds unencrypted working folders from failed captures: ${detail}. Please look at them and remove them (or capture again) first; otherwise they would stay readable after the destruction.`,
     })[reason],
-  badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign or destroy, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. Not --case and --out together.',
+  badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign or destroy, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,

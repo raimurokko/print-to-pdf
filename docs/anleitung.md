@@ -366,6 +366,7 @@ print-to-pdf case check ~/Akten/Hafen                          # Akte vollständ
 
 - Jede Änderung ist ein Ereignis im **Akten-Protokoll** (`case-log.jsonl`): angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel (`case-log/<n>.tsr`).
 - `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht.
+- Bei `case init`, `add`, `remove` und `note` nennt `--actor`, wer handelt, und `--role` wahlweise die Rolle (`investigator`, `examiner`, `custodian`, `recipient`), wie bei der Verwahrkette (3.8). Beim Erfassen mit `--case` wird keine Rolle eingetragen.
 - `case remove` **löscht nichts**, sondern vermerkt nur, mit Begründung. Den Ordner verschieben Sie danach selbst aus der Akte (mit seiner Verwahrkette `…_custody.jsonl` und `…_custody/`). Solange er noch in der Akte liegt, meldet die Prüfung das.
 - `case check` meldet: Belege, die fehlen, ohne ausgetragen zu sein; Belege in der Akte, die nie aufgenommen wurden; geänderte Belege; ungültige Zeitstempel; ein beschädigtes Protokoll. An ein beschädigtes Protokoll hängt das Werkzeug nichts mehr an.
 

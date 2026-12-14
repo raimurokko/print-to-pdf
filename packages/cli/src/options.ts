@@ -96,6 +96,8 @@ export interface CliOptions {
     readonly title?: string;
     readonly note?: string;
     readonly actor?: string;
+    /** Part the actor plays (investigator, examiner, custodian, recipient). */
+    readonly performerRole?: PerformerRole;
     readonly event?: number;
     /** For encrypt: recipients (strings or files holding them), passphrase reference, k of n. */
     readonly recipients?: readonly string[];
@@ -119,6 +121,20 @@ export interface CliOptions {
   readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly performerRole?: PerformerRole; readonly note?: string };
   readonly help: boolean;
   readonly version: boolean;
+}
+
+/**
+ * What: Reads --role for custody and case events.
+ * Why: The role is one of four fixed words (see PERFORMER_ROLES), so other
+ *   programs can take it over without guessing.
+ * Security/quality: Anything else stops the run here, before a hashed line
+ *   is written; upper case is accepted and stored in lower case.
+ */
+function roleOf(value: string | undefined, option: 'action' | 'case'): PerformerRole | undefined {
+  if (value === undefined) return undefined;
+  const role = value.trim().toLowerCase();
+  if (!(PERFORMER_ROLES as readonly string[]).includes(role)) throw new OptionError(option);
+  return role as PerformerRole;
 }
 
 /** Ways to reach veraPDF; "off" skips the check. */
@@ -429,6 +445,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const title = text(values.title);
     const note = text(values.note);
     const actor = text(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
+    const performerRole = roleOf(values.role, 'case');
     caseCommand = {
       sub,
       target: resolveOutDir(target, cwd),
@@ -446,6 +463,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       ...(title === undefined ? {} : { title }),
       ...(note === undefined ? {} : { note }),
       ...(actor === undefined ? {} : { actor }),
+      ...(performerRole === undefined ? {} : { performerRole }),
       ...(event === undefined ? {} : { event }),
     };
   }
@@ -465,11 +483,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const target = free(values.to);
     const actor = free(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
     const note = free(values.note);
-    // The role is one of four fixed words (see PERFORMER_ROLES); anything
-    // else stops here, before a hashed line is written.
-    const roleValue = values.role?.trim().toLowerCase();
-    if (roleValue !== undefined && !(PERFORMER_ROLES as readonly string[]).includes(roleValue)) throw new OptionError('action');
-    const performerRole = roleValue as PerformerRole | undefined;
+    const performerRole = roleOf(values.role, 'action');
     custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(performerRole === undefined ? {} : { performerRole }), ...(note === undefined ? {} : { note }) };
   }
   const input = command === 'save' ? positionals[0] : positionals[1];

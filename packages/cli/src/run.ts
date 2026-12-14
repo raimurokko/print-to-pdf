@@ -554,7 +554,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       const made = await singleStamper();
       if (typeof made === 'number') return made;
       const stamp = made.stamper;
-      const who = c.actor === undefined ? {} : { actor: c.actor };
+      const who = { ...(c.actor === undefined ? {} : { actor: c.actor }), ...(c.performerRole === undefined ? {} : { performerRole: c.performerRole }) };
       if (c.sub === 'init') {
         const lockIt = (c.recipients ?? []).length > 0 || c.passphrase !== undefined || c.shares !== undefined;
         if (!lockIt) {

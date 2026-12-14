@@ -115,6 +115,10 @@ describe('collector and custody options', () => {
     const r = readOptions(['custody', 'folder', '--action', 'received', '--actor', 'Team-B', '--role', 'Recipient'], {});
     assert.deepEqual(r.custody, { action: 'received', actor: 'Team-B', performerRole: 'recipient' });
     assert.throws(() => readOptions(['custody', 'folder', '--action', 'note', '--role', 'boss'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
+    // The same roles for case events.
+    assert.equal(readOptions(['case', 'note', 'akte', '--note', 'x', '--role', 'Examiner'], {}).caseCommand?.performerRole, 'examiner');
+    assert.equal(readOptions(['case', 'note', 'akte', '--note', 'x'], {}).caseCommand?.performerRole, undefined);
+    assert.throws(() => readOptions(['case', 'note', 'akte', '--note', 'x', '--role', 'judge'], {}), (e: unknown) => e instanceof OptionError && e.option === 'case');
     for (const action of ['captured', 'stolen']) {
       assert.throws(() => readOptions(['custody', 'folder', '--action', action], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
     }

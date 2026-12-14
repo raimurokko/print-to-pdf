@@ -364,6 +364,7 @@ print-to-pdf case check ~/Cases/Harbour                            # check the w
 
 - Every change is an event in the **case log** (`case-log.jsonl`): opened, added, removed, note. Each event names the one before it, the number of captures and a **root**: one checksum over all captures (Merkle tree after RFC 6962, as in Certificate Transparency). Each event gets its own time-stamp (`case-log/<n>.tsr`).
 - `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in.
+- With `case init`, `add`, `remove` and `note`, `--actor` names who acts and `--role` optionally the role (`investigator`, `examiner`, `custodian`, `recipient`), as for the chain of custody (3.8). Capturing with `--case` records no role.
 - `case remove` **deletes nothing**; it only records the removal with a reason. Move the folder out of the case yourself afterwards (with its chain `…_custody.jsonl` and `…_custody/`). While it is still in the case, the check says so.
 - `case check` reports: captures that are missing without a recorded removal; captures in the case that were never taken in; changed captures; invalid time-stamps; a damaged log. The tool never adds to a damaged log.
 
