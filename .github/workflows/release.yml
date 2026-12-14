@@ -28,13 +28,13 @@ jobs:
         include:
           - os: ubuntu-latest
             name: linux-x64
-          # macOS 27 (arm64) under its GitHub label "xcode-27": the
-          # "macos-latest" pool (macOS 26) gave this job no runner for hours,
-          # so the release could not be built. The programs are still built
-          # for macOS 26 and later (MACOSX_DEPLOYMENT_TARGET in the build
-          # script, which also checks every file), so users of macOS 26 lose
-          # nothing; the standard size keeps the job on free runners.
-          - os: xcode-27
+          # macOS 26 (arm64) under its fixed label "macos-26", a standard
+          # free runner. The label "xcode-27" never got a runner in this
+          # repository, while macos-latest jobs started within seconds. A
+          # fixed label keeps the build machine from changing unnoticed; the
+          # build script still pins the programs to macOS 26 and later and
+          # checks every file.
+          - os: macos-26
             name: darwin-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
