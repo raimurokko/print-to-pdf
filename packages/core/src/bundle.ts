@@ -24,17 +24,30 @@ export const MANIFEST_SCHEMA_VERSION = 1;
 /** File in the output folder that lists all captures, one JSON object per line. */
 export const INDEX_NAME = 'index.jsonl';
 
+/**
+ * What: Every role a file in an evidence folder can have, as written into
+ *   manifest.json.
+ * Why: Other tools (importers, exporters, archive modules) pick files by
+ *   their role, not by their name, which comes from the page address. The
+ *   list is therefore a fixed contract of manifest version 1: roles may be
+ *   added, but never renamed or given another meaning.
+ * Security/quality: The manifest schema lists exactly these values, and a
+ *   test keeps the two in step, so a reader can rely on them.
+ */
+export const FILE_ROLES = [
+  'evidence-pdf',
+  'evidence-pdfa3',
+  'evidence-json',
+  'article-markdown',
+  'mhtml',
+  'screenshot',
+  'wacz',
+  'capture-log',
+  'capture-report',
+] as const;
+
 /** What a file in the folder is. */
-export type FileRole =
-  | 'evidence-pdf'
-  | 'evidence-pdfa3'
-  | 'evidence-json'
-  | 'article-markdown'
-  | 'mhtml'
-  | 'screenshot'
-  | 'wacz'
-  | 'capture-log'
-  | 'capture-report';
+export type FileRole = (typeof FILE_ROLES)[number];
 
 /** File ending and media type for each role. */
 const ROLE_FILES: Readonly<Record<FileRole, { readonly ending: string; readonly mediaType: string }>> = {

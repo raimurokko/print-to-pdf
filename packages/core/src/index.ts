@@ -25,7 +25,7 @@ export {
 export { buildSrgbIcc, SRGB_DESCRIPTION } from './icc.ts';
 export {
   BUNDLE_SUFFIX, buildManifest, bundleFileName, bundleFolderName, INDEX_NAME, indexLine, isBundleFolderName, MANIFEST_NAME,
-  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, EXTRA_TIMESTAMP, extraTimestampName, validateBundleFile,
+  MANIFEST_SCHEMA, MANIFEST_SCHEMA_VERSION, manifestToJson, mediaTypeOf, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, EXTRA_TIMESTAMP, extraTimestampName, FILE_ROLES, validateBundleFile,
   type BundleFile, type FileRole, type IndexEntry, type Manifest,
 } from './bundle.ts';
 export {

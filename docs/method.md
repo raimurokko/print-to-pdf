@@ -124,11 +124,26 @@ The extension saves the page **as it is currently loaded in the person's browser
 | *next to the folder:* `…_custody.jsonl` | Chain of custody: the capture and all later events. |
 | *only in a case file:* `case.json`, `case-log.jsonl`, `case-log/<n>.tsr` | Case file: identifier, log of every capture taken in or removed with a Merkle root, a time-stamp per event (guide 3.10). |
 | *next to the folder, only on request:* `…_private.json` | Sealed private record (section 6). Not for handing over. |
-
-In the record, every file has **`origin`**: `original` for the web archive with the server's raw responses, `derived` for everything made from it (PDF, MHTML, screenshot, text version), plus `method`, how it was made. **`captureEffects`** lists every change capturing made (print view, no backgrounds, header and footer, PDF/A, blocked ads, scrolling, redactions). **`captureId`** is a fixed identifier, also in manifest, log, index and chain of custody, that stays the same when the folder is renamed.
 | `manifest.json` | Checksums of all files above. |
 | `manifest.tsr` | Time-stamp over `manifest.json`. |
 | `manifest.tsr.json` | Only with your own authority: result of the qualification check. |
+
+In the record, every file has **`origin`**: `original` for the web archive with the server's raw responses, `derived` for everything made from it (PDF, MHTML, screenshot, text version), plus `method`, how it was made. **`captureEffects`** lists every change capturing made (print view, no backgrounds, header and footer, PDF/A, blocked ads, scrolling, redactions). **`captureId`** is a fixed identifier, also in manifest, log, index and chain of custody, that stays the same when the folder is renamed.
+
+**For connecting other tools** (import into archive, investigation or CTI systems): every file is listed in `manifest.json` with its **role** (`role`). Tools pick files by role, never by file name, because the name comes from the page address. The roles are fixed for version 1 of the manifest: new ones may be added, but none is renamed or given another meaning. The list is in the schema [`manifest-v1`](../schema/manifest-v1.schema.json):
+
+| Role | File |
+|---|---|
+| `evidence-pdf` | Print view as PDF/A-2 (the evidence) |
+| `evidence-pdfa3` | PDF/A-3 copy with the record embedded |
+| `evidence-json` | Record (schema `evidence-v2`) |
+| `article-markdown` | Text version (derived) |
+| `mhtml`, `screenshot` | Screen view, screenshot |
+| `wacz` | Web archive (the server's original responses) |
+| `capture-log` | Capture log |
+| `capture-report` | Technical report |
+
+The time-stamp (`manifest.tsr`) covers `manifest.json` and, through its checksums, every listed file. Whoever hands on single files should hand on `manifest.json` and `manifest.tsr` with them; otherwise the time is no longer proven.
 
 **`tdm`** records whether the rights holder reserved text and data mining in a machine-readable way (TDMRep: file, header, meta element; plus `robots.txt` rules for AI crawlers), with where it was found, the sources looked at and the time. For TDMRep, the header replaces the file and the meta element replaces both; a single reservation from any source gives `reserved`. For this, the command line asks only the printed page's server, once per run (switch off with `--no-tdm-check`).
 
@@ -269,6 +284,8 @@ wacz validate -f <file>.wacz
 ```
 
 It can be replayed with ReplayWeb.page (<https://replayweb.page>), also without an internet connection.
+
+`wacz validate` checks the structure and every checksum in the archive; for a signed archive it reports "Has signature". py-wacz's `--verify-auth` option (0.6.0) knows only the domain mode with a certificate and reports an error for our signature in **anonymous mode**. That does not mean the signature is wrong. The signature is checked by `print-to-pdf validate <folder>` and by ReplayWeb.page; both compute it the same way (ECDSA P-384 with SHA-256).
 
 If the web archive is **signed** (`--wacz-key`, standard "WACZ Signing and Verification 0.1.0", anonymous mode), ReplayWeb.page shows the signature and the public key. The signature alone does not say whose key it is: compare its checksum with the key the team has published and with `webArchive.signedWith.publicKeySha256` in the evidence JSON:
 
