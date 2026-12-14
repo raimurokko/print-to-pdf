@@ -413,7 +413,7 @@ Treffer sind mit `»…«` markiert, mit `--json` mit `[[…]]`. `--limit <n>` z
 
 Der Bericht landet im Akten-Ordner (`case-report_<Datum>_<Uhrzeit>.pdf`, nur für Sie lesbar) oder mit `--out <Datei.pdf>` woanders. Er braucht Chrome; die Seite wird ohne Netz und ohne Skripte gedruckt. Ist ein Prüfprogramm (veraPDF) da, wird die PDF/A-Stufe geprüft (Ziel 2a), sonst als 2u ohne Prüfung vermerkt. Besteht die Akte die Prüfung nicht, entsteht der Bericht trotzdem, nennt die Befunde auf dem Deckblatt und das Werkzeug endet mit Fehlercode 1. Der Bericht ist eine Zusammenfassung, kein Beleg; maßgeblich bleiben die Beleg-Ordner und das Protokoll.
 
-**Verschlüsselte Akten** durchsucht das Werkzeug nicht direkt. Öffnen Sie die Akte mit `case open` in einen eigenen Ordner und arbeiten Sie dort (Suche, Selektoren, Bericht). Achtung: `selectors.json` und Fallberichte nimmt `case encrypt` **nicht** mit – sie bleiben im Klartext-Ordner. Das Werkzeug weist beim Verschlüsseln darauf hin.
+**Verschlüsselte Akten** durchsucht das Werkzeug nicht direkt. Öffnen Sie die Akte mit `case open` in einen eigenen Ordner und arbeiten Sie dort (Suche, Selektoren, Bericht). `case encrypt` nimmt `selectors.json` verschlüsselt mit, `case open` stellt sie wieder her. Fallberichte nimmt es **nicht** mit – sie bleiben im Klartext-Ordner, das Werkzeug weist beim Verschlüsseln darauf hin. Nach `case open` lassen sie sich jederzeit neu erstellen.
 
 #### Verschlüsselte Akten
 

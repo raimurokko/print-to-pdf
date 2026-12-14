@@ -9,9 +9,8 @@
  *     replaced in one step (temporary file, then rename) so a reader never
  *     sees half a list.
  *   - Only plain cases with an intact log are changed; an encrypted case is
- *     refused (open it first). Encryption of a case today carries only the
- *     log and the captures, so the caller warns that the list stays in the
- *     plain folder.
+ *     refused (open it first). Encrypting the case takes the list along
+ *     (as selectors.age, listed in the seal) and opening restores it.
  *   - The list is not part of the evidence: it is a working aid and is not
  *     listed in any manifest or the case log.
  */

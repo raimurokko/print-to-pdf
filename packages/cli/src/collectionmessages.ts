@@ -28,13 +28,13 @@ export interface CollectionMessages {
   readonly selectorsAdded: (count: number) => string;
   readonly selectorsRemoved: (count: number) => string;
   readonly selectorUnknown: (value: string) => string;
-  readonly selectorsPlainOnly: string;
+  readonly selectorsPrivate: string;
   readonly kinds: Readonly<Record<SelectorKind, string>>;
   readonly reportWritten: (file: string, members: number, sha256: string) => string;
   readonly reportCheckFailed: string;
   readonly reportPdfA: (target: string, validated: boolean) => string;
   readonly reportNeedsChrome: (reason: string) => string;
-  readonly encryptKeepsSelectors: string;
+  readonly encryptKeepsReports: string;
 }
 
 const de: CollectionMessages = {
@@ -68,13 +68,13 @@ const de: CollectionMessages = {
   selectorsAdded: (count) => `${count} Selektor(en) hinzugefügt.`,
   selectorsRemoved: (count) => `${count} Selektor(en) entfernt.`,
   selectorUnknown: (value) => `Nicht in der Liste: ${value}`,
-  selectorsPlainOnly: 'Hinweis: Die Selektoren liegen unverschlüsselt in selectors.json in diesem Akten-Ordner (nur für Sie lesbar). Die Verschlüsselung der Akte nimmt sie nicht mit.',
+  selectorsPrivate: 'Hinweis: Die Selektoren liegen in selectors.json in diesem Akten-Ordner (nur für Sie lesbar). Wird die Akte verschlüsselt, werden sie mitverschlüsselt.',
   kinds: { term: 'Begriff', cve: 'CVE', cwe: 'CWE', attack: 'ATT&CK', hash: 'Hash', ip: 'IP-Adresse', domain: 'Domain' },
   reportWritten: (file, members, sha256) => `Fallbericht mit ${members} Beleg(en) gespeichert: ${file}\nSHA-256 ${sha256}`,
   reportCheckFailed: 'Achtung: Die Prüfung der Akte ist NICHT bestanden. Der Bericht nennt die Befunde auf dem Deckblatt.',
   reportPdfA: (target, validated) => `PDF/A-${target}${validated ? ' (geprüft)' : ' (nicht geprüft, kein Prüfprogramm)'}`,
   reportNeedsChrome: (reason) => `Für den Fallbericht wird Google Chrome gebraucht: ${reason}`,
-  encryptKeepsSelectors: 'Hinweis: selectors.json und Fallberichte werden nicht mit verschlüsselt. Sie bleiben im Klartext-Ordner. Bitte selbst sicher aufbewahren oder löschen.',
+  encryptKeepsReports: 'Hinweis: Fallberichte (case-report_….pdf) werden nicht mit verschlüsselt. Sie bleiben im Klartext-Ordner. Bitte selbst sicher aufbewahren oder löschen; sie lassen sich nach case open jederzeit neu erstellen. Die Selektoren (selectors.json) sind mitverschlüsselt.',
 };
 
 const en: CollectionMessages = {
@@ -108,13 +108,13 @@ const en: CollectionMessages = {
   selectorsAdded: (count) => `${count} selector(s) added.`,
   selectorsRemoved: (count) => `${count} selector(s) removed.`,
   selectorUnknown: (value) => `Not in the list: ${value}`,
-  selectorsPlainOnly: 'Note: the selectors are kept unencrypted in selectors.json in this case folder (readable only by you). Encrypting the case does not take them along.',
+  selectorsPrivate: 'Note: the selectors are kept in selectors.json in this case folder (readable only by you). When the case is encrypted, they are encrypted along.',
   kinds: { term: 'term', cve: 'CVE', cwe: 'CWE', attack: 'ATT&CK', hash: 'hash', ip: 'IP address', domain: 'domain' },
   reportWritten: (file, members, sha256) => `Case report with ${members} capture(s) saved: ${file}\nSHA-256 ${sha256}`,
   reportCheckFailed: 'Warning: the case did NOT pass its check. The report lists the findings on its cover page.',
   reportPdfA: (target, validated) => `PDF/A-${target}${validated ? ' (checked)' : ' (not checked, no validator)'}`,
   reportNeedsChrome: (reason) => `The case report needs Google Chrome: ${reason}`,
-  encryptKeepsSelectors: 'Note: selectors.json and case reports are not encrypted with the case. They stay in the plain folder. Please keep them safe yourself or delete them.',
+  encryptKeepsReports: 'Note: case reports (case-report_….pdf) are not encrypted with the case. They stay in the plain folder. Please keep them safe yourself or delete them; they can be made again at any time after case open. The selectors (selectors.json) are encrypted along.',
 };
 
 /** Texts for the given language. */

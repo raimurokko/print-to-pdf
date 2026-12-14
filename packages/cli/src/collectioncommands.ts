@@ -111,7 +111,7 @@ export async function runCaseSelectors(dir: string, action: 'list' | 'add' | 're
       io.out(t.selectorsHeader(r.selectors.length));
       for (const s of r.selectors) io.out(t.selectorLine(displaySelector(s), s.kind, s.addedAt));
     }
-    if (action !== 'list' && r.selectors.length > 0) io.err(t.selectorsPlainOnly);
+    if (action !== 'list' && r.selectors.length > 0) io.err(t.selectorsPrivate);
     io.emit('case', {
       action: 'selectors',
       selectors: r.selectors.map((s) => ({ value: displaySelector(s), kind: s.kind, addedAt: s.addedAt })),

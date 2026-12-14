@@ -411,7 +411,7 @@ Hits are marked with `»…«`, with `--json` with `[[…]]`. `--limit <n>` show
 
 The report goes into the case folder (`case-report_<date>_<time>.pdf`, readable only by you) or elsewhere with `--out <file.pdf>`. It needs Chrome; the page is printed without network and without scripts. If a validator (veraPDF) is available, the PDF/A level is checked (goal 2a); otherwise it is recorded as 2u without a check. If the case fails its check, the report is still written, lists the findings on its cover page, and the tool ends with exit code 1. The report is a summary, not evidence; the capture folders and the log are what counts.
 
-**Encrypted cases** are not searched directly. Open the case with `case open` into its own folder and work there (search, selectors, report). Note: `case encrypt` does **not** take `selectors.json` and case reports along – they stay in the plain folder. The tool says so when encrypting.
+**Encrypted cases** are not searched directly. Open the case with `case open` into its own folder and work there (search, selectors, report). `case encrypt` takes `selectors.json` along encrypted, and `case open` restores it. Case reports are **not** taken along – they stay in the plain folder, and the tool says so when encrypting. They can be made again at any time after `case open`.
 
 #### Encrypted case files
 

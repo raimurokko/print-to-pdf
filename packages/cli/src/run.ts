@@ -527,9 +527,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           );
           await afterEncrypt(made, c.args[0] as string, false);
           io.out(m.caseEncrypted(c.args[0] as string, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
-          // Working files of the plain case (selectors, reports) are not
-          // part of the encrypted case; say so, so none is forgotten there.
-          if ((await readdir(c.target)).some((n) => n === 'selectors.json' || /^case-report_.*\.pdf$/u.test(n))) io.err(collectionMessages(options.locale).encryptKeepsSelectors);
+          // Case reports are derived and not part of the encrypted case
+          // (the selector list is); say so, so none is forgotten in plain.
+          if ((await readdir(c.target)).some((n) => /^case-report_.*\.pdf$/u.test(n))) io.err(collectionMessages(options.locale).encryptKeepsReports);
           emit('case', { action: 'encrypt', members: made.members, root: made.root, files: made.files });
           return EXIT.ok;
         }

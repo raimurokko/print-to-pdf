@@ -35,14 +35,14 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { Decrypter } from 'age-encryption';
 import { split } from 'shamir-secret-sharing';
-import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, checkCaseLog, formatIsoWithOffset, isBundleFolderName, localOffsetMinutes, MANIFEST_NAME, nextCaseLineAfter, type CaseEvent, type CaseMember } from '@print-to-pdf/core';
+import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, checkCaseLog, formatIsoWithOffset, isBundleFolderName, localOffsetMinutes, MANIFEST_NAME, nextCaseLineAfter, parseSelectorsFile, type CaseEvent, type CaseMember } from '@print-to-pdf/core';
 import { checkCase, readCase } from './case.ts';
 import { fileKeyOf, KeyError, lockFile, lockWithKey, makeKey, newKey, openWithKey, parseRecipient, publicFileOf, recipientId, type Envelope, type OpeningKeys, type PublicRecipient } from './casekeys.ts';
 import { removeOnSignal } from './cleanup.ts';
 import { continuesPin, fingerprintOf, newSigningKey, pinAt, recipientHashes, sameSnapshot, signState, SIGNING_ALG, stampHashes, statementOf, takeSnapshot, type Pin, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
-import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, SELECTORS_PLAIN, SELECTORS_SCHEMA, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
+import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, SELECTORS_PLAIN, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
 import { commitStaged, finishInterrupted, replaceSeal, signedStep, withCaseLock } from './casejournal.ts';
 import { ageProgram, downgradeError, ownKeyOf, resolveKeys, sharedIdentity, trustedSigning } from './casekeyring.ts';
 import { checkSeal, inspectCase, leftovers, type CaseInfo } from './caseseal.ts';
@@ -57,13 +57,14 @@ export { type SealCheck, checkSeal, hasEncryptedFiles, isEncryptedCase } from '.
  * Why: The list is taken into the encrypted case and restored on opening;
  *   a list of another case, or a file that is not a list at all, must not
  *   travel along unnoticed.
- * Security/quality: Only the format name and the case identifier are
- *   checked here; the values themselves are checked where they are used.
+ * Security/quality: The same full check as the search uses (format name,
+ *   case identifier, every entry and value), so nothing the search would
+ *   refuse is carried in or out.
  */
 function isSelectorListOf(data: Uint8Array, caseId: string): boolean {
   try {
-    const list = JSON.parse(new TextDecoder().decode(data)) as { schema?: unknown; caseId?: unknown; selectors?: unknown };
-    return list.schema === SELECTORS_SCHEMA && list.caseId === caseId && Array.isArray(list.selectors);
+    parseSelectorsFile(new TextDecoder().decode(data), caseId);
+    return true;
   } catch {
     return false;
   }
