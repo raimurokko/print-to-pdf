@@ -41,6 +41,12 @@ export interface TwoLanguageText {
 export interface LegalSource {
   readonly title: string;
   readonly url: string;
+  /**
+   * True if the site refuses programs (connection reset, empty answer) but
+   * shows the text in a browser. The upkeep check then reports a failed
+   * request as a reminder to open the address in a browser, not as a fault.
+   */
+  readonly browserOnly?: boolean;
 }
 
 /**
@@ -135,7 +141,8 @@ export function parseLegalFramework(json: unknown, options: { readonly bundled?:
   if (!Array.isArray(sources) || sources.length === 0 || sources.length > MAX_SOURCES) throw new LegalFrameworkError(`sources must list 1 to ${MAX_SOURCES} official texts`);
   const checkedSources = sources.map((s, i) => {
     const src = s as Record<string, unknown>;
-    if (typeof s !== 'object' || s === null || Object.keys(src).some((k) => k !== 'title' && k !== 'url')) throw new LegalFrameworkError(`sources[${i}] needs title and url`);
+    if (typeof s !== 'object' || s === null || Object.keys(src).some((k) => k !== 'title' && k !== 'url' && k !== 'browserOnly')) throw new LegalFrameworkError(`sources[${i}] needs title and url`);
+    if (src['browserOnly'] !== undefined && typeof src['browserOnly'] !== 'boolean') throw new LegalFrameworkError(`sources[${i}].browserOnly must be true or false`);
     const url = text(src['url'], `sources[${i}].url`);
     let parsed: URL;
     try {
@@ -144,7 +151,7 @@ export function parseLegalFramework(json: unknown, options: { readonly bundled?:
       throw new LegalFrameworkError(`sources[${i}].url is not an address`);
     }
     if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '') throw new LegalFrameworkError(`sources[${i}].url must be https`);
-    return Object.freeze({ title: text(src['title'], `sources[${i}].title`), url: parsed.href });
+    return Object.freeze({ title: text(src['title'], `sources[${i}].title`), url: parsed.href, ...(src['browserOnly'] === true ? { browserOnly: true } : {}) });
   });
   const status = v['checkStatus'];
   if (status !== 'confirmed' && status !== 'partly' && status !== 'unchecked') throw new LegalFrameworkError('checkStatus must be confirmed, partly or unchecked');

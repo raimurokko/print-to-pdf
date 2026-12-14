@@ -71,6 +71,10 @@
           "url": {
             "type": "string",
             "pattern": "^https://"
+          },
+          "browserOnly": {
+            "type": "boolean",
+            "description": "True if the site refuses programs but shows the text in a browser; legal:check then reports a failed request as a reminder, not as a fault"
           }
         }
       }

@@ -41,6 +41,8 @@ describe('own legal framework profiles', () => {
   it('are accepted with an x- name and checked like bundled ones', () => {
     const p = parseLegalFramework(own);
     assert.deepEqual(p.suggests, { email: 'redact' });
+    const marked = parseLegalFramework({ ...own, sources: [{ title: 't', url: 'https://example.org/', browserOnly: true }, { title: 'u', url: 'https://example.org/u', browserOnly: false }] });
+    assert.deepEqual(marked.sources.map((s) => s.browserOnly), [true, undefined]);
     assert.deepEqual(checkSchema(own, schema), []);
   });
 
@@ -51,6 +53,7 @@ describe('own legal framework profiles', () => {
       { ...own, extra: 1 },
       { ...own, sources: [{ title: 't', url: 'http://example.org/' }] },
       { ...own, sources: [] },
+      { ...own, sources: [{ title: 't', url: 'https://example.org/', browserOnly: 'yes' }] },
       { ...own, checkedAt: '14.12.2026' },
       { ...own, checkEveryDays: 0 },
       { ...own, checkNote: undefined },

@@ -5,7 +5,12 @@
  *   - the last check is not older than the profile's own interval, and the
  *     check covered everything (status "confirmed");
  *   - unless "--offline" is given: every official source address still
- *     answers (and where it now redirects to).
+ *     answers (and where it now redirects to). A source marked
+ *     "browserOnly" (the site refuses programs) whose connection is refused
+ *     gives a note to open it in a browser instead of a fault (an HTTP
+ *     error such as 404 stays a fault), so the monthly run
+ *     stays meaningful; if it does answer, that is reported too, so the mark
+ *     can be removed.
  * Why: Laws change, and with many laws in many places no one can follow
  *   them all. This makes upkeep a routine with a date: a profile that has
  *   grown old or whose source moved is reported before people rely on it.
@@ -61,6 +66,7 @@ async function main(): Promise<void> {
   }
   for (const file of files) {
     const lines: string[] = [];
+    const notes: string[] = [];
     let profile: LegalFramework | undefined;
     try {
       profile = parseLegalFramework(JSON.parse(await readFile(join(FOLDER, file), 'utf8')), { bundled: true });
@@ -73,12 +79,20 @@ async function main(): Promise<void> {
       if (!OFFLINE) {
         for (const source of profile.sources) {
           const result = await reach(source.url);
-          if (result !== undefined) lines.push(`  ! ${source.url}: ${result}`);
+          // The mark only excuses a refused connection; an HTTP answer such
+          // as 404 means the text has moved and stays a fault.
+          if (source.browserOnly === true && (result === undefined || !result.startsWith('HTTP '))) {
+            notes.push(result === undefined
+              ? `  i ${source.url}: answers programs again; the "browserOnly" mark may be removed`
+              : `  i ${source.url}: refuses programs as expected (${result.replace(/ \(some official sites.*$/u, '')}); open it in a browser now and then`);
+          } else if (result !== undefined) {
+            lines.push(`  ! ${source.url}: ${result}`);
+          }
         }
       }
     }
     console.log(`${lines.length === 0 ? 'OK  ' : 'LOOK'} ${file}${profile === undefined ? '' : ` (checked ${profile.checkedAt})`}`);
-    for (const line of lines) console.log(line);
+    for (const line of [...lines, ...notes]) console.log(line);
     if (lines.length > 0) problems += 1;
   }
   console.log(`\n${problems === 0 ? 'All legal framework profiles fine.' : `${problems} profile(s) need attention: read the official text, compare the hints, then set checkedAt and checkStatus by hand.`}${OFFLINE ? ' (offline: sources not asked)' : ''}`);

@@ -13,7 +13,8 @@
   "sources": [
     {
       "title": "Lei nº 13.709/2018, Planalto",
-      "url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm"
+      "url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm",
+      "browserOnly": true
     }
   ],
   "checkedAt": "2026-12-14",
