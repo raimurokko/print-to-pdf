@@ -26,6 +26,8 @@ export interface PrivateInput {
   readonly collectorName?: string;
   readonly collectorIp?: string;
   readonly outDir: string;
+  /** The proxy the capture went through (address and port), if any. */
+  readonly proxy?: string;
 }
 
 /** Local addresses of the network interfaces (no loopback). */
@@ -65,7 +67,7 @@ export function buildPrivateRecord(id: string, captureId: string, input: Private
     },
     computer: { hostname: hostname(), user, os: `${platform()} ${release()}` },
     outDir: input.outDir,
-    network: { localAddresses: localAddresses(), dnsServers: getServers() },
+    network: { localAddresses: localAddresses(), dnsServers: getServers(), ...(input.proxy === undefined ? {} : { proxy: input.proxy }) },
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   };
   return new TextEncoder().encode(`${JSON.stringify(record, null, 2)}\n`);

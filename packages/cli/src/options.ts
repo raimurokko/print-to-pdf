@@ -13,6 +13,7 @@ import { CUSTODY_ACTIONS, localeFromTag, parseRating, type CustodyAction, parseT
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
 import { parseSecretRef, type AuthKind, type AuthSpec, type SecretRef } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
+import { parseProxy, PROXY_ENV, type Proxy } from './netpath.ts';
 
 /** Parsed options of one run. */
 export interface CliOptions {
@@ -55,6 +56,10 @@ export interface CliOptions {
   readonly networkEvidence: boolean;
   /** Fetch tdmrep.json and robots.txt of the page's server (default true). */
   readonly tdmCheck: boolean;
+  /** SOCKS5 proxy for every request of the run (browser and tool alike). */
+  readonly proxy?: Proxy;
+  /** With a proxy: still ask the time server, directly (UDP cannot pass the proxy). */
+  readonly directTimeSync: boolean;
   /** Stamp with every authority in the list, not only the first that answers. */
   readonly timestampAll: boolean;
   /** Protection level; sets defaults and names protections still missing. */
@@ -126,7 +131,7 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'proxy';
 
 /** Sub-commands of "case". */
 export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign';
@@ -297,6 +302,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-trusted-list': { type: 'boolean', default: false },
       'no-network-evidence': { type: 'boolean', default: false },
       'no-tdm-check': { type: 'boolean', default: false },
+      proxy: { type: 'string' },
+      'direct-time-sync': { type: 'boolean', default: false },
       'timestamp-all': { type: 'boolean' },
       'no-timestamp-all': { type: 'boolean' },
       profile: { type: 'string' },
@@ -472,6 +479,13 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   const profileValue = values.profile ?? env[PROFILE_ENV];
   const profile = profileValue === undefined || profileValue.trim() === '' ? 'standard' : parseProtectionLevel(profileValue);
   if (profile === undefined) throw new OptionError('profile');
+  // Proxy: from the option, else the environment. A bad value stops the run
+  // rather than running without the proxy the user asked for.
+  const proxyValue = values.proxy ?? env[PROXY_ENV];
+  const proxy = proxyValue === undefined || proxyValue.trim() === '' ? undefined : parseProxy(proxyValue);
+  if (proxyValue !== undefined && proxyValue.trim() !== '' && proxy === undefined) throw new OptionError('proxy');
+  // --direct-time-sync only makes sense on the proxy path and with time sync on.
+  if (values['direct-time-sync'] === true && (proxy === undefined || values['no-time-sync'] === true)) throw new OptionError('proxy');
   // With --case the case folder is the output folder.
   const caseDir = values.case === undefined || values.case.trim() === '' ? undefined : resolveOutDir(values.case.trim(), cwd);
   if (caseDir !== undefined && values.out !== undefined) throw new OptionError('case');
@@ -487,6 +501,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     trustedList: values['no-trusted-list'] !== true,
     networkEvidence: values['no-network-evidence'] !== true,
     tdmCheck: values['no-tdm-check'] !== true,
+    ...(proxy === undefined ? {} : { proxy }),
+    directTimeSync: values['direct-time-sync'] === true,
     // An explicit switch wins over the level's default.
     timestampAll: values['no-timestamp-all'] === true ? false : (values['timestamp-all'] ?? levelProfile(profile).defaults.timestampAll),
     profile,
