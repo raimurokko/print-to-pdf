@@ -14,16 +14,16 @@
  *   (PRINT_TO_PDF_MCELIECE_DIR) and is reported as skipped otherwise.
  */
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { generateHybridIdentity, generateIdentity, identityToRecipient } from 'age-encryption';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase, signCase } from '../src/casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, finishInterrupted, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase, signCase } from '../src/casecrypt.ts';
 import { newSigningKey, pinAt, readPin, signState, statementOf, writePin } from '../src/casesign.ts';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileKeyOf, KeyError, lockFile, lockWithKey, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
 import { buildZip, caseRoot } from '@print-to-pdf/core';
 import { run } from '../src/run.ts';
@@ -240,6 +240,31 @@ describe('encrypted case files (format 2)', () => {
     assert.equal((await openCase(locked, join(root, 'open-resealed'), { passphrase: pass })).members, 3);
   });
 
+  it('takes the selector list along encrypted, restores it privately and keeps it through rekey', async () => {
+    const plain = await plainCase();
+    const caseId = (JSON.parse(await readFile(join(plain, 'case.json'), 'utf8')) as { caseId: string }).caseId;
+    const list = `${JSON.stringify({ schema: 'print-to-pdf/case-selectors', schemaVersion: 1, caseId, selectors: [{ value: 'secret-target.example', kind: 'domain', addedAt: '2026-12-14T10:00:00+01:00' }] }, null, 2)}\n`;
+    await writeFile(join(plain, 'selectors.json'), list, { mode: 0o600 });
+    const me = await pqPair();
+    const next = await pqPair();
+    const locked = join(root, 'locked-selectors');
+    const made = await encryptCase(plain, locked, { recipients: [me.recipient] });
+    assert.ok(!(await allBytes(locked)).includes('secret-target'), 'the list is not readable without a key');
+    const seal = await checkSeal(locked);
+    assert.equal(seal.ok, true, seal.problem);
+    const opened = join(root, 'opened-selectors');
+    await openCase(locked, opened, { identities: [me.identity] });
+    assert.equal(await readFile(join(opened, 'selectors.json'), 'utf8'), list);
+    if (process.platform !== 'win32') assert.equal((await stat(join(opened, 'selectors.json'))).mode & 0o777, 0o600);
+    await rekeyCase(locked, join(root, 'locked-selectors-2'), { identities: [me.identity] }, { recipients: [next.recipient] }, undefined, process.env, made.fingerprint);
+    await openCase(join(root, 'locked-selectors-2'), join(root, 'opened-selectors-2'), { identities: [next.identity] });
+    assert.equal(await readFile(join(root, 'opened-selectors-2', 'selectors.json'), 'utf8'), list);
+    // A list of another case is not taken along silently.
+    const other = await plainCase();
+    await writeFile(join(other, 'selectors.json'), list);
+    await assert.rejects(encryptCase(other, join(root, 'locked-selectors-other'), { recipients: [me.recipient] }), (e: unknown) => e instanceof CryptError && e.reason === 'broken');
+  });
+
   it('rekeys a case to new recipients, keeping its log and root', async () => {
     const plain = await plainCase();
     const oldKey = await pqPair();
@@ -448,12 +473,15 @@ describe('encrypted case files (format 2)', () => {
     await plantRecipient(JSON.stringify(stripped));
     assert.equal((await checkSeal(locked)).signature?.state, 'none');
     assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.problem, 'no-signing');
-    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'not-anchored');
+    // The case's own key still names the signing key: the downgrade is found
+    // at once (before anything about adding a key is considered).
+    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'state-changed');
     // Even when asked to add a key: the case's own key (wrapped with the
     // case key) names the signing key, so the downgrade is found.
     await makeOld(locked);
     await plantRecipient(await readFile(join(locked, 'case.json'), 'utf8'));
     await assert.rejects(signCase(locked, { passphrase: pass }, undefined, process.env, undefined, true), (e: unknown) => e instanceof CryptError && e.reason === 'state-changed');
+    await assert.rejects(resealCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && (e.reason === 'state-changed' || e.reason === 'signature'));
     await restore();
     // Key swap: another public key in case.json, signed by the attacker.
     const swap = newSigningKey();
@@ -601,6 +629,74 @@ describe('encrypted case files (format 2)', () => {
     const r = await destroyCase(locked, { identities: holders.slice(0, 2).map((h) => h.identity) }, { confirm: made.caseId });
     assert.equal(r.unsigned, undefined);
     assert.ok((await checkSeal(locked, undefined, made.fingerprint)).destroyed !== undefined);
+  });
+
+  it('finishes a reseal that was cut short, only when its signature covers it', async () => {
+    const pass = 'long enough passphrase for the case key';
+    const original = join(root, 'locked-journal');
+    const made = await encryptCase(await plainCase(), original, { recipients: [], passphrase: pass });
+    await appendToEncryptedCase(original, await capture(await mkdtemp(join(root, 'journal-')), 17), {});
+    await signCase(original, { passphrase: pass });
+    // The same case twice: one is resealed to the end, the other is put into
+    // the state a run leaves when it stops after the journal.
+    const done = join(root, 'locked-journal-done');
+    const { cp } = await import('node:fs/promises');
+    await cp(original, done, { recursive: true });
+    const beforeSeal = await readFile(join(original, 'seal.jsonl'), 'utf8');
+    await resealCase(done, { passphrase: pass });
+    const afterSeal = await readFile(join(done, 'seal.jsonl'), 'utf8');
+    const changed: Array<{ from: string; to: string; sha256: string }> = [];
+    for (const n of await readdir(join(done, 'keys'))) {
+      const newer = await readFile(join(done, 'keys', n));
+      const older = await readFile(join(original, 'keys', n)).catch(() => undefined);
+      if (older !== undefined && Buffer.compare(newer, older) !== 0) {
+        const staged = `keys/${n}.${randomUUID()}.tmp`;
+        await writeFile(join(original, staged), newer);
+        changed.push({ from: staged, to: `keys/${n}`, sha256: createHash('sha256').update(newer).digest('hex') });
+      }
+    }
+    assert.ok(changed.length > 0);
+    const seq = afterSeal.split('\n').filter((l) => l !== '').length;
+    const signature = await readFile(join(done, 'signatures', `${seq}.json`));
+    const journal = (sealText: string): string => JSON.stringify({ schema: 'print-to-pdf/case-pending', schemaVersion: 1, baseSha256: createHash('sha256').update(beforeSeal).digest('hex'), sealText, moves: changed });
+    // A forged journal (another new line, no signature for it) changes nothing.
+    const lines = beforeSeal.split('\n').filter((l) => l !== '');
+    await writeFile(join(original, 'seal.pending.json'), journal(`${[...lines, forgeLine(lines, { reason: 'resealed' })].join('\n')}\n`));
+    assert.equal((await checkSeal(original)).pending, true);
+    assert.equal(await finishInterrupted(original), 'dropped');
+    assert.equal(await readFile(join(original, 'seal.jsonl'), 'utf8'), beforeSeal);
+    assert.equal((await checkSeal(original, undefined, made.fingerprint)).ok, true);
+    // Attacks through the journal change nothing: a link out of the case,
+    // an unreadable journal, a target outside the allowed list.
+    const outside = await mkdtemp(join(root, 'journal-outside-'));
+    const { symlink } = await import('node:fs/promises');
+    await symlink(outside, join(original, 'lnk'));
+    await writeFile(join(original, 'evil.json.0b0f3a5e-1111-4222-8333-444455556666.tmp'), 'evil');
+    const evilSha = createHash('sha256').update('evil').digest('hex');
+    for (const body of [
+      JSON.stringify({ schema: 'print-to-pdf/case-pending', schemaVersion: 1, baseSha256: 'x', sealText: afterSeal, moves: [{ from: 'evil.json.0b0f3a5e-1111-4222-8333-444455556666.tmp', to: 'lnk/pwned', sha256: evilSha }] }),
+      'null',
+      JSON.stringify({ schema: 'print-to-pdf/case-pending', schemaVersion: 1, baseSha256: 'x', sealText: '', moves: [null] }),
+    ]) {
+      await writeFile(join(original, 'seal.pending.json'), body);
+      assert.equal(await finishInterrupted(original), 'dropped');
+    }
+    assert.deepEqual(await readdir(outside), []);
+    assert.equal(await readFile(join(original, 'seal.jsonl'), 'utf8'), beforeSeal);
+    await rm(join(original, 'lnk'));
+    await rm(join(original, 'evil.json.0b0f3a5e-1111-4222-8333-444455556666.tmp'));
+    // The real journal, with its signature and one file already moved.
+    for (const c of changed) await writeFile(join(original, c.from), await readFile(join(done, c.to)));
+    await writeFile(join(original, 'signatures', `${seq}.json`), signature);
+    const first = changed[0] as { from: string; to: string };
+    await rename(join(original, first.from), join(original, first.to));
+    await writeFile(join(original, 'seal.pending.json'), journal(afterSeal));
+    assert.equal((await checkSeal(original)).pending, true);
+    assert.equal(await finishInterrupted(original), 'finished');
+    assert.equal(await readFile(join(original, 'seal.jsonl'), 'utf8'), afterSeal);
+    const check = await checkSeal(original, undefined, made.fingerprint);
+    assert.equal(check.ok, true, check.problem);
+    assert.equal((await openCase(original, join(root, 'open-journal'), { passphrase: pass })).members, 3);
   });
 
   it('keeps pins per case and folder, verified only when given, and never loses one', async () => {
