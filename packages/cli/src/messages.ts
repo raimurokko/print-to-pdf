@@ -129,6 +129,7 @@ export interface CliMessages {
   readonly pinFileDamaged: (file: string) => string;
   readonly confirmedCapture: (captureId: string, at: string, stamped: boolean) => string;
   readonly pinNotStored: (file: string, why: string) => string;
+  readonly pendingFinished: (outcome: 'finished' | 'dropped') => string;
   readonly destroyUnsigned: (why: string) => string;
   readonly openReplacedWarning: string;
   readonly rekeyNewFingerprint: string;
@@ -485,6 +486,7 @@ const de: CliMessages = {
   pinFileDamaged: (file) => `Achtung: Die Datei mit den gemerkten Fingerabdrücken ist beschädigt oder gesperrt: ${file}. Bitte prüfen; bis dahin wird nichts in verschlüsselte Akten erfasst.`,
   confirmedCapture: (id, at, stamped) => `        bestätigt: Beleg ${id}, erfasst ${at}${stamped ? ', mit Zeitstempel' : ' – OHNE Zeitstempel'}`,
   pinNotStored: (file, why) => `Hinweis: Der Beleg ist in der Akte, aber dieses Gerät konnte seinen letzten Stand nicht speichern (${file}: ${why}). Die Prüfung auf Zurückdrehen beginnt beim früheren Stand.`,
+  pendingFinished: (o) => o === 'finished' ? 'Hinweis: Ein abgebrochener Schritt (z. B. reseal) war signiert und wurde jetzt zu Ende geführt.' : 'Hinweis: Ein Journal eines abgebrochenen Schritts passte nicht zur Akte (oder war nicht signiert) und wurde verworfen; an der Akte wurde nichts geändert.',
   destroyUnsigned: (why) => `Achtung: Notlöschung ohne Signatur (${SIGNATURE_DE[why] ?? why}). Später lässt sich nicht von einer gefälschten Löschung unterscheiden, dass Sie gelöscht haben.`,
   openReplacedWarning: 'Achtung: Dieses Gerät hat in diesem Ordner eine andere Akte oder einen späteren Stand gesehen. Die Akte wurde trotzdem geöffnet und vollständig geprüft – bitte mit dem Fingerabdruck und Ihrem letzten Stand vergleichen.',
   rekeyNewFingerprint: '      Die neue Akte hat einen neuen Fingerabdruck. Geräte, die die alte Akte kennen, brauchen ihn: --case-fingerprint <neu> --replace-pin.',
@@ -880,6 +882,7 @@ const en: CliMessages = {
   pinFileDamaged: (file) => `Warning: the file with the stored fingerprints is damaged or locked: ${file}. Please check it; until then nothing is captured into encrypted cases.`,
   confirmedCapture: (id, at, stamped) => `        confirmed: capture ${id}, captured ${at}${stamped ? ', with time-stamp' : ' – WITHOUT time-stamp'}`,
   pinNotStored: (file, why) => `Note: the capture is in the case, but this device could not store its last state (${file}: ${why}). The roll-back check starts from the earlier state.`,
+  pendingFinished: (o) => o === 'finished' ? 'Note: a step that was cut short (for example reseal) was signed and has now been finished.' : 'Note: a journal of a step that was cut short did not fit the case (or was not signed) and was dropped; nothing in the case was changed.',
   destroyUnsigned: (why) => `Warning: emergency destruction without a signature (${SIGNATURE_EN[why] ?? why}). Later nobody can tell it apart from a forged destruction.`,
   openReplacedWarning: 'Warning: this device saw another case or a later state in this folder. The case was opened and fully checked anyway – please compare with the fingerprint and your last state.',
   rekeyNewFingerprint: '      The new case has a new fingerprint. Devices that know the old case need it: --case-fingerprint <new> --replace-pin.',
