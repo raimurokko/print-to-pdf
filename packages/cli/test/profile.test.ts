@@ -42,6 +42,10 @@ describe('protection levels', () => {
   it('refuses synced folders only above "standard", and lets the user override it', () => {
     assert.equal(levelProfile('standard').defaults.refuseSyncedFolders, false);
     assert.equal(levelProfile('elevated').defaults.refuseSyncedFolders, true);
+    // Only high risk presets the personal data filter of exports (for safety).
+    assert.deepEqual(levelProfile('standard').defaults.personalData, {});
+    assert.deepEqual(levelProfile('elevated').defaults.personalData, {});
+    assert.deepEqual(levelProfile('high-risk').defaults.personalData, { email: 'redact', phone: 'redact', identifiers: 'redact', mentions: 'redact', collector: 'redact', 'url-secrets': 'redact' });
     assert.equal(readOptions(['x'], {}).allowSyncedFolder, false);
     assert.equal(readOptions(['--allow-synced-folder', 'x'], {}).allowSyncedFolder, true);
   });

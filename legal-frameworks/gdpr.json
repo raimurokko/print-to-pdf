@@ -1,0 +1,41 @@
+{
+  "schema": "print-to-pdf/legal-framework",
+  "schemaVersion": 1,
+  "id": "gdpr",
+  "name": {
+    "en": "General Data Protection Regulation (EU) 2016/679",
+    "de": "Datenschutz-Grundverordnung (EU) 2016/679"
+  },
+  "jurisdiction": {
+    "en": "European Union and European Economic Area",
+    "de": "Europäische Union und Europäischer Wirtschaftsraum"
+  },
+  "sources": [
+    {
+      "title": "Regulation (EU) 2016/679, EUR-Lex",
+      "url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj"
+    }
+  ],
+  "checkedAt": "2026-12-14",
+  "checkStatus": "partly",
+  "checkNote": {
+    "en": "The EUR-Lex text could not be read automatically; the article numbers were checked against the UK copy of the same regulation.",
+    "de": "Der Text auf EUR-Lex ließ sich nicht automatisch lesen; die Artikelnummern wurden an der britischen Fassung derselben Verordnung geprüft."
+  },
+  "checkEveryDays": 180,
+  "maintainer": "print-to-pdf",
+  "hints": [
+    {
+      "en": "Many captured pages name people who have nothing to do with your case. Ask yourself whether the export needs their names and contacts.",
+      "de": "Viele erfasste Seiten nennen Menschen, die mit Ihrem Fall nichts zu tun haben. Fragen Sie sich, ob der Export ihre Namen und Kontakte braucht."
+    },
+    {
+      "en": "Special categories (for example health, religion, political opinion, biometric data) have stricter rules (Article 9). So do data about criminal convictions and offences (Article 10).",
+      "de": "Für besondere Kategorien (zum Beispiel Gesundheit, Religion, politische Meinung, biometrische Daten) gelten strengere Regeln (Artikel 9). Das gilt auch für Daten über Straftaten und Verurteilungen (Artikel 10)."
+    },
+    {
+      "en": "For journalism and similar purposes, each member state sets its own exceptions (Article 85). Check the law of your country.",
+      "de": "Für Journalismus und ähnliche Zwecke legt jeder Mitgliedstaat eigene Ausnahmen fest (Artikel 85). Prüfen Sie das Recht Ihres Landes."
+    }
+  ]
+}

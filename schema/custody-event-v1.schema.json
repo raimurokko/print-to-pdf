@@ -14,6 +14,7 @@
     "captureId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
     "action": { "enum": ["captured", "validated", "exported", "handed-over", "received", "copied", "redacted-copy", "deleted", "note"] },
     "actor": { "type": "string", "description": "Pseudonym or free name, only if given; never added automatically" },
+    "performerRole": { "enum": ["investigator", "examiner", "custodian", "recipient"], "description": "Part the actor played, only if given (from 0.23): investigator collects, examiner checks or analyses, custodian keeps, recipient receives; matches the performer roles of the CASE ontology" },
     "target": { "type": "string", "description": "Recipient, place or system" },
     "note": { "type": "string" },
     "manifestSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },

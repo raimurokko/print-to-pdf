@@ -8,7 +8,7 @@ export { baseNameFromUrl, filenameFromUrl, MAX_BASE_BYTES, sanitizeBaseName, san
 export { escapeHtml, footerTemplate, headerTemplate, tlpBadge, type FooterInput, type HeaderInput } from './template.ts';
 export { buildPrintSettings, type PrintInput, type PrintSettings, type PrintToPdfParams } from './print-options.ts';
 export {
-  buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, EVIDENCE_SCHEMA_VERSION, evidenceToJson, sha256Hex,
+  buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, EVIDENCE_SCHEMA_VERSION, evidenceToJson, sha1Hex, sha256Hex,
   type AdBlocking, type CaptureSource, type ClockInfo, type EvidenceFile, type PdfAStatus, type EvidenceInput, type EvidenceRecord, type PageRecord, type WebArchiveInfo, type PdfDocumentInfo,
 } from './evidence.ts';
 export { formatIsoWithOffset, formatPdfDate, localOffsetMinutes } from './time.ts';
@@ -72,9 +72,19 @@ export {
 export { CAPTURE_ID, captureEffectsFor, FILE_ORIGINS, type CaptureEffect, type Collector } from './evidence.ts';
 export { INDEX_SCHEMA, INDEX_SCHEMA_VERSION } from './bundle.ts';
 export {
-  checkCustody, CUSTODY_ACTIONS, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, custodyStampFolder, custodyStampName, nextCustodyLine,
-  type CustodyAction, type CustodyCheck, type CustodyEvent, type CustodyInput,
+  checkCustody, checkPerformerRole, CUSTODY_ACTIONS, PERFORMER_ROLES, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, custodyStampFolder, custodyStampName, nextCustodyLine,
+  type CustodyAction, type CustodyCheck, type PerformerRole, type CustodyEvent, type CustodyInput,
 } from './custody.ts';
 export { CAPTURE_REPORT_NAME, captureReport } from './report.ts';
 export { levelProfile, parseProtectionLevel, PROTECTION_LEVELS, type LevelDefaults, type LevelProfile, type PlannedProtection, type ProtectionLevel } from './profile.ts';
 export { buildCaseProof, CASE_ACTIONS, CASE_EVENT_SCHEMA, CASE_EVENT_SCHEMA_VERSION, CASE_FILE, CASE_LOG_FILE, CASE_PROOF_SCHEMA, CASE_STAMP_FOLDER, caseLeaf, caseRoot, checkCaseLog, inclusionPath, merkleRoot, nextCaseLine, nextCaseLineAfter, sortedMembers, verifyCaseProof, verifyInclusion, type CaseAction, type CaseEvent, type CaseInput, type CaseLogCheck, type CaseMember, type CaseProof, type CaseProofProblem } from './caselog.ts';
+export { EXPORT_FORMATS, EXPORT_NAMESPACE, exportName, exportUuid, STIX_EXTENSION_DEFINITION_ID, stixId, uuidV5, type ExportFormat } from './exportid.ts';
+export {
+  buildPersonalDataChoice, decidedPolicy, exportCollector, exportUrl, findPersonalData, openQuestions, parsePersonalDataSetting, PERSONAL_DATA_ACTIONS, PERSONAL_DATA_CHOICE_SCHEMA, PERSONAL_DATA_CHOICE_SCHEMA_VERSION,
+  PERSONAL_DATA_KINDS, REDACTED_MARKS, redactPersonalData, resolvePersonalDataPolicy,
+  type ChoiceFramework, type DecidedPolicy, type KnownValues, type PersonalDataAction, type PersonalDataChoice, type PersonalDataFinding, type PersonalDataKind, type PersonalDataPolicy, type PolicySource, type ResolvedPolicy,
+} from './personaldata.ts';
+export {
+  BUNDLED_LEGAL_FRAMEWORKS, LEGAL_FRAMEWORK_SCHEMA, LEGAL_FRAMEWORK_SCHEMA_VERSION, legalFrameworkAge, LegalFrameworkError, legalFrameworkNotice, NO_LEGAL_FRAMEWORK, parseLegalFramework,
+  type LegalCheckStatus, type LegalFramework, type LegalFrameworkAge, type LegalSource, type TwoLanguageText,
+} from './legalframework.ts';

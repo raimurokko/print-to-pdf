@@ -13,7 +13,7 @@
 import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, formatIsoWithOffset, localOffsetMinutes, MANIFEST_NAME, nextCustodyLine, TIMESTAMP_NAME, type CustodyAction, type CustodyEvent } from '@print-to-pdf/core';
+import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, formatIsoWithOffset, localOffsetMinutes, MANIFEST_NAME, nextCustodyLine, TIMESTAMP_NAME, type CustodyAction, type CustodyEvent, type PerformerRole } from '@print-to-pdf/core';
 import { openCapture } from './check.ts';
 
 /**
@@ -60,7 +60,7 @@ export class CustodyError extends Error {
  */
 export async function addCustodyEvent(
   capturePath: string,
-  event: { readonly action: CustodyAction; readonly actor?: string; readonly target?: string; readonly note?: string; readonly result?: string },
+  event: { readonly action: CustodyAction; readonly actor?: string; readonly performerRole?: PerformerRole; readonly target?: string; readonly note?: string; readonly result?: string },
   now: Date = new Date(),
   stamp?: LineStamper,
 ): Promise<{ file: string; event: CustodyEvent; stampedAt?: Date; stampFailed?: true }> {
@@ -82,6 +82,7 @@ export async function addCustodyEvent(
     captureId,
     action: event.action,
     ...(event.actor === undefined ? {} : { actor: event.actor }),
+    ...(event.performerRole === undefined ? {} : { performerRole: event.performerRole }),
     ...(event.target === undefined ? {} : { target: event.target }),
     ...(event.note === undefined ? {} : { note: event.note }),
     ...(event.result === undefined ? {} : { result: event.result }),

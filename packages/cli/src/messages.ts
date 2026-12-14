@@ -233,7 +233,7 @@ const de: CliMessages = {
     '        print-to-pdf [Optionen] -        (Liste von der Standardeingabe)',
     '        print-to-pdf index [Ordner]      (index.jsonl neu aufbauen)',
     '        print-to-pdf validate <Ordner>   (Beleg-Ordner nachprüfen)',
-    '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name>] [--note <Text>]',
+    '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name> [--role <Rolle>]] [--note <Text>]',
     '                                         (Ereignis an die Verwahrkette anhängen)',
     '        print-to-pdf wacz-key <Datei>    (neuen Schlüssel zum Signieren von WACZ anlegen)',
     '        print-to-pdf case init <Akte> [--title <Titel>] [--recipient … | --passphrase … | --shares …]',
@@ -595,7 +595,7 @@ const de: CliMessages = {
   waczSignatureLine: (file, status, detail) => `        ${file}: Signatur ${status === 'valid' ? `gültig (Schlüssel ${detail})` : `UNGÜLTIG (${detail})`}`,
   waczKeyRead: (ref) => `Schlüssel zum Signieren der WACZ gelesen aus ${ref}`,
   extraStampLine: (file, status, detail) => `        ${file}: weiterer Zeitstempel ${status === 'valid' ? 'gültig' : 'UNGÜLTIG'} (${detail})`,
-  badAction: 'Für custody: --action mit einer dieser Arten: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. Freie Angaben höchstens 200 Zeichen.',
+  badAction: 'Für custody: --action mit einer dieser Arten: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. Freie Angaben höchstens 200 Zeichen.',
   custodyAdded: (seq, action, file) => `Verwahrkette: Ereignis ${seq} (${action}) angehängt an ${file}`,
   custodyProblem: (reason, detail) =>
     ({
@@ -629,7 +629,7 @@ const en: CliMessages = {
     '       print-to-pdf [options] -          (read the list from standard input)',
     '       print-to-pdf index [folder]       (rebuild index.jsonl)',
     '       print-to-pdf validate <folder>    (check capture folders again)',
-    '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name>] [--note <text>]',
+    '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name> [--role <role>]] [--note <text>]',
     '                                         (add an event to the chain of custody)',
     '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
     '       print-to-pdf case init <case> [--title <title>] [--recipient … | --passphrase … | --shares …]',
@@ -990,7 +990,7 @@ const en: CliMessages = {
   waczSignatureLine: (file, status, detail) => `        ${file}: signature ${status === 'valid' ? `valid (key ${detail})` : `INVALID (${detail})`}`,
   waczKeyRead: (ref) => `Key for signing the WACZ read from ${ref}`,
   extraStampLine: (file, status, detail) => `        ${file}: extra time-stamp ${status === 'valid' ? 'valid' : 'INVALID'} (${detail})`,
-  badAction: 'For custody: --action with one of these kinds: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. Free values at most 200 characters.',
+  badAction: 'For custody: --action with one of these kinds: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. --role only with one of these roles: investigator, examiner, custodian, recipient. Free values at most 200 characters.',
   custodyAdded: (seq, action, file) => `Chain of custody: event ${seq} (${action}) added to ${file}`,
   custodyProblem: (reason, detail) =>
     ({

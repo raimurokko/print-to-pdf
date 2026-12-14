@@ -19,6 +19,7 @@
  *   hash. Free text is cleaned and capped. Pure functions; the caller writes
  *   the files.
  */
+import { checkPerformerRole, type PerformerRole } from './custody.ts';
 import { sha256Hex } from './evidence.ts';
 import { cleanText } from './text.ts';
 
@@ -56,6 +57,8 @@ export interface CaseEvent {
   readonly manifestSha256?: string;
   readonly folder?: string;
   readonly actor?: string;
+  /** Part the actor played (see PERFORMER_ROLES), only if given. */
+  readonly performerRole?: PerformerRole;
   readonly note?: string;
   /** Number of captures in the case after this event. */
   readonly members: number;
@@ -73,6 +76,7 @@ export interface CaseInput {
   /** For added and removed. */
   readonly member?: CaseMember;
   readonly actor?: string;
+  readonly performerRole?: PerformerRole;
   readonly note?: string;
 }
 
@@ -236,6 +240,7 @@ function body(seq: number, input: CaseInput, members: number, root: string, prev
     action: input.action,
     ...(m === undefined || input.action === 'opened' || input.action === 'note' ? {} : { captureId: m.captureId, manifestSha256: m.manifestSha256, folder: m.folder }),
     ...(actor === undefined ? {} : { actor }),
+    ...(input.performerRole === undefined ? {} : { performerRole: input.performerRole }),
     ...(note === undefined ? {} : { note }),
     members,
     root,
@@ -268,6 +273,7 @@ export async function nextCaseLine(previousLine: string | undefined, members: re
  */
 export async function nextCaseLineAfter(previous: { readonly seq: number; readonly sha256: string } | undefined, members: readonly CaseMember[], input: CaseInput): Promise<{ readonly line: string; readonly members: CaseMember[] }> {
   if (!CASE_ACTIONS.includes(input.action)) throw new TypeError('Unknown case action');
+  checkPerformerRole(input.performerRole);
   if (!UUID.test(input.caseId)) throw new TypeError('The case identifier must be a UUID');
   let seq = 1;
   let prev: string | null = null;

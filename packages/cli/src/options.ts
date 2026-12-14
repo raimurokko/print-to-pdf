@@ -9,7 +9,7 @@ import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { CUSTODY_ACTIONS, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic, levelProfile, parseProtectionLevel, type ProtectionLevel } from '@print-to-pdf/core';
+import { CUSTODY_ACTIONS, PERFORMER_ROLES, type PerformerRole, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic, levelProfile, parseProtectionLevel, type ProtectionLevel } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
 import { parseSecretRef, type AuthKind, type AuthSpec, type SecretRef } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
@@ -116,7 +116,7 @@ export interface CliOptions {
   /** Save straight into this case folder and record each capture in its log. */
   readonly caseDir?: string;
   /** For "custody": the event to add. */
-  readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly note?: string };
+  readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly performerRole?: PerformerRole; readonly note?: string };
   readonly help: boolean;
   readonly version: boolean;
 }
@@ -332,6 +332,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       action: { type: 'string' },
       to: { type: 'string' },
       actor: { type: 'string' },
+      role: { type: 'string' },
       note: { type: 'string' },
       tag: { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h', default: false },
@@ -464,7 +465,12 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const target = free(values.to);
     const actor = free(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
     const note = free(values.note);
-    custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(note === undefined ? {} : { note }) };
+    // The role is one of four fixed words (see PERFORMER_ROLES); anything
+    // else stops here, before a hashed line is written.
+    const roleValue = values.role?.trim().toLowerCase();
+    if (roleValue !== undefined && !(PERFORMER_ROLES as readonly string[]).includes(roleValue)) throw new OptionError('action');
+    const performerRole = roleValue as PerformerRole | undefined;
+    custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(performerRole === undefined ? {} : { performerRole }), ...(note === undefined ? {} : { note }) };
   }
   const input = command === 'save' ? positionals[0] : positionals[1];
   // Protection level: from the option, else the environment, else standard.

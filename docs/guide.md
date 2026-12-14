@@ -320,7 +320,7 @@ print-to-pdf links.txt --collector "Team-A/07" --private-record --collector-name
 print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action handed-over --to "Law firm X" --note "encrypted drive"
 ```
 
-Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. Every event gets a **time-stamp of its own** (`<capture>_custody/<number>.tsr`, same authority as for the capture, off with `--no-timestamp`); so no line can be rewritten later with an earlier time. When adding an event the tool shows a **receipt** (checksum and time) – give it to the other side. **Limit:** if someone deletes the last events together with their stamps, only a presented receipt shows it. Captures before version 0.11 have no chain.
+Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). `--role` says in which role (optional): `investigator` (collects), `examiner` (checks or analyses), `custodian` (keeps) or `recipient` (receives). Other programs (for example for the CASE format) can then take the role over without guessing. Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. Every event gets a **time-stamp of its own** (`<capture>_custody/<number>.tsr`, same authority as for the capture, off with `--no-timestamp`); so no line can be rewritten later with an earlier time. When adding an event the tool shows a **receipt** (checksum and time) – give it to the other side. **Limit:** if someone deletes the last events together with their stamps, only a presented receipt shows it. Captures before version 0.11 have no chain.
 
 ### 3.9 Protection levels
 
@@ -423,6 +423,23 @@ print-to-pdf case open /Volumes/Stick/Harbour ~/Work/Harbour --share part1.json 
 - Case files from version 0.18 (format 1) stay readable and checkable; `case rekey` moves them to the new format.
 - **Deleting for good:** `print-to-pdf case destroy <case> --confirm <identifier> [--note "reason"]` destroys the case's keys: all envelopes, the passphrase file and the case's own key (`casekey/`), and the sealed key shares. Afterwards nobody can open the data – not with the passphrase, paper shares or a personal key. If the case has key shares (variant A or B), destroying needs **k key shares** (`--share`); otherwise a key that opens the case. To confirm, you type the case identifier (in `case.json`; without `--confirm` the tool names it and deletes nothing). The encrypted data and the seal stay: `case check` shows without any key that the case existed, when it was destroyed (with a time-stamp from a time-stamp authority, if time-stamps are on) and that no keys came back afterwards. The reason (`--note`) is in the seal and stays readable without a key – no names or confidential details. If the case still holds unencrypted working folders from older versions (`.work-…`), the tool does not destroy; please look at them and remove them first. The tool enforces the "k shares" rule; whoever has write access can delete files anyway – only backups protect against unwanted loss. If destroying is cut short, `case check` says so; running it again finishes it. Important: copies of the case and backups (for example Time Machine, cloud folders) still hold the keys – delete the case there too. The tool overwrites the key files before removing them; but on SSDs and file systems such as APFS (macOS) this does not reliably reach old blocks, and snapshots stay too. So what counts is that all copies are gone. Only cases in the new format can be destroyed this way (otherwise run `case rekey` first).
 - Plain text cannot be deleted reliably on SSDs – use your operating system's encryption (FileVault, BitLocker, LUKS) as the base layer.
+
+### 3.11 Personal data and legal frameworks (preparing for exports)
+
+Captured pages often name people who have nothing to do with your case: names, e-mail addresses, phone numbers, accounts. Future exports (for other platforms) can carry these data further. The tool prepares two **separate** things for this:
+
+**1. Personal data filter (a switch of its own, independent of any law).** For each kind – `email`, `phone`, `identifiers` (accounts such as `@name`), `mentions` (names you list), `collector` (your pseudonym and persona from `--collector`/`--persona`) and `url-secrets` (sign-in codes, tokens and signed links in addresses; the address itself stays readable) – you choose: keep (`keep`), black out (`redact`) or ask (`ask`). The reason is the safety of sources, colleagues and bystanders ("do no harm"), not a particular law.
+- Without your choice everything stays on "ask". **At the first export of a case you choose explicitly**; the choice is written into the export log (structure: `schema/personal-data-choice-v1.schema.json`).
+- The level `high-risk` sets all kinds to "redact" – for safety reasons. You can change that.
+- Order: your own choice comes before the protection level's preset, and that before a legal framework profile's suggestion; whatever is still open is asked. So nobody loses the protection of their level just by picking a legal profile.
+- Limit: the tool finds names in running text only if you list them. E-mail addresses and phone numbers are found by fixed patterns; some may be missed.
+
+**2. Legal frameworks as profiles you choose.** The tool assumes **no** law. You can pick a profile – `gdpr` (EU), `uk-gdpr`, `ch-dsg`, `lgpd` (Brazil), `popia` (South Africa) – or `none`. No profile is the default; all rank equally. Own profiles start with `x-` (structure: `schema/legal-framework-v1.schema.json`).
+- A profile only shows **hints** and can **suggest** filter settings; you see and confirm them.
+- Each profile names its official source, **when it was last checked** and how far (`checkStatus`). If the check is older than planned, the tool warns.
+- **Important:** the profiles are a help, **not legal advice**. Laws change, and with many laws in many places not every rule can always be up to date. The law that applies where you work is what counts.
+
+The profiles that come with the tool are in the folder `legal-frameworks/`.
 
 ## 4. What is saved
 

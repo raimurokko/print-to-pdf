@@ -68,6 +68,12 @@ export interface EvidenceFile {
   readonly role: Exclude<FileRole, 'evidence-json' | 'evidence-pdfa3'>;
   readonly fileName: string;
   readonly sha256: string;
+  /**
+   * SHA-1 of the file, as a lookup key only (some archives and forensic
+   * tools index files by SHA-1). Integrity rests on SHA-256 and the
+   * time-stamp, never on this value.
+   */
+  readonly sha1?: string;
   readonly sizeBytes: number;
   /** True if made by our own processing (e.g. Markdown), not by the browser. */
   readonly derived?: boolean;
@@ -378,6 +384,19 @@ function freezePdfA(value: PdfAStatus): PdfAStatus {
 }
 
 /**
+ * What: Checks a SHA-1 value and returns it in lower case.
+ * Why: The value is copied into exports that look files up by SHA-1; a
+ *   wrong length or stray character would make the lookup fail silently.
+ * Security/quality: Only 40 hexadecimal digits pass. SHA-1 is broken for
+ *   collisions, so it is kept as a lookup key next to SHA-256, never instead.
+ */
+function requireSha1(value: string): string {
+  const lower = value.toLowerCase();
+  if (!/^[0-9a-f]{40}$/u.test(lower)) throw new TypeError('sha1 must be 40 hexadecimal digits');
+  return lower;
+}
+
+/**
  * What: Builds and validates the evidence record for one capture.
  * Why: One fixed structure lets later tools rely on field names and formats.
  * Security/quality: Rejects non-web URLs, malformed checksums, bad sizes,
@@ -400,6 +419,7 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
       role: file.role,
       fileName: checked.path,
       sha256: checked.sha256,
+      ...(file.sha1 === undefined ? {} : { sha1: requireSha1(file.sha1) }),
       sizeBytes: checked.sizeBytes,
       mediaType: checked.mediaType,
       ...(file.derived === undefined ? {} : { derived: file.derived }),
@@ -497,5 +517,19 @@ export function buildPdfDocumentInfo(input: {
  */
 export async function sha256Hex(data: Uint8Array): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new Uint8Array(data));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * What: Computes the SHA-1 checksum of bytes as lower-case hexadecimal text.
+ * Why: Some archives and investigation platforms identify documents by
+ *   SHA-1. Hashing at capture time is cheap; adding it later would mean
+ *   reading every archived file again.
+ * Security/quality: SHA-1 is no longer collision resistant, so the value is
+ *   only a lookup key; the record's integrity rests on SHA-256 and the
+ *   time-stamp. Uses Web Crypto like sha256Hex, no extra dependency.
+ */
+export async function sha1Hex(data: Uint8Array): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-1', new Uint8Array(data));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }

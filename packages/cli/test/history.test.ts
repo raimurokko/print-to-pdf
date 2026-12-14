@@ -61,8 +61,9 @@ describe('capture history (command line)', () => {
       assert.equal(good.ok, true);
       assert.deepEqual([good.custody?.status, good.custody?.events, good.privateRecord], ['valid', 1, 'matches']);
 
-      const added = await addCustodyEvent(saved.folder, { action: 'handed-over', target: 'Lawyer', actor: 'Team-A' }, date);
+      const added = await addCustodyEvent(saved.folder, { action: 'handed-over', target: 'Lawyer', actor: 'Team-A', performerRole: 'custodian' }, date);
       assert.equal(added.event.seq, 2);
+      assert.equal(added.event.performerRole, 'custodian');
       assert.equal((await checkFolder(saved.folder)).custody?.events, 2);
 
       // A changed private record or chain makes the capture fail validate.
@@ -111,6 +112,9 @@ describe('collector and custody options', () => {
   it('reads custody events and refuses "captured" and unknown kinds', () => {
     const o = readOptions(['custody', 'folder', '--action', 'handed-over', '--to', 'Court'], {});
     assert.deepEqual(o.custody, { action: 'handed-over', target: 'Court' });
+    const r = readOptions(['custody', 'folder', '--action', 'received', '--actor', 'Team-B', '--role', 'Recipient'], {});
+    assert.deepEqual(r.custody, { action: 'received', actor: 'Team-B', performerRole: 'recipient' });
+    assert.throws(() => readOptions(['custody', 'folder', '--action', 'note', '--role', 'boss'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
     for (const action of ['captured', 'stolen']) {
       assert.throws(() => readOptions(['custody', 'folder', '--action', action], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
     }

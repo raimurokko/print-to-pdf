@@ -11,8 +11,10 @@
  *   and proofs of the wrong length.
  */
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { buildCaseProof, caseLeaf, caseRoot, checkCaseLog, inclusionPath, merkleRoot, nextCaseLine, verifyCaseProof, verifyInclusion, type CaseMember } from '../src/caselog.ts';
+import { checkSchema } from './schema-check.ts';
 
 const hex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const sha = async (b: Uint8Array): Promise<Uint8Array> => new Uint8Array(await crypto.subtle.digest('SHA-256', b));
@@ -76,6 +78,16 @@ describe('case log', () => {
     const b = await build([['opened'], ['added', member(3)], ['added', member(1)]]);
     assert.equal(last.root, (JSON.parse(b.lines[2] as string) as { root: string }).root);
     assert.equal(last.root, await caseRoot([member(3), member(1)]));
+  });
+
+  it('writes an optional performer role that checks out and fits the schema', async () => {
+    const opened = await nextCaseLine(undefined, [], { at: '2026-12-14T10:00:00+01:00', caseId: CASE, action: 'opened', actor: 'Team-A', performerRole: 'investigator' });
+    const event = JSON.parse(opened.line) as Record<string, unknown>;
+    assert.equal(event['performerRole'], 'investigator');
+    assert.equal((await checkCaseLog(`${opened.line}\n`, CASE)).ok, true);
+    const schema = JSON.parse(readFileSync(new URL('../../../schema/case-event-v1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+    assert.deepEqual(checkSchema(event, schema), []);
+    await assert.rejects(nextCaseLine(undefined, [], { at: 'x', caseId: CASE, action: 'opened', performerRole: 'judge' as never }), TypeError);
   });
 
   it('refuses wrong steps when writing', async () => {

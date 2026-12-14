@@ -1,0 +1,37 @@
+{
+  "schema": "print-to-pdf/legal-framework",
+  "schemaVersion": 1,
+  "id": "ch-dsg",
+  "name": {
+    "en": "Swiss Federal Act on Data Protection (FADP)",
+    "de": "Bundesgesetz über den Datenschutz (DSG)"
+  },
+  "jurisdiction": {
+    "en": "Switzerland",
+    "de": "Schweiz"
+  },
+  "sources": [
+    {
+      "title": "DSG, SR 235.1, Fedlex",
+      "url": "https://www.fedlex.admin.ch/eli/cc/2022/491/de"
+    }
+  ],
+  "checkedAt": "2026-12-14",
+  "checkStatus": "unchecked",
+  "checkNote": {
+    "en": "The text on Fedlex could not be read automatically. The hints are general and name no articles.",
+    "de": "Der Text auf Fedlex ließ sich nicht automatisch lesen. Die Hinweise sind allgemein und nennen keine Artikel."
+  },
+  "checkEveryDays": 180,
+  "maintainer": "print-to-pdf",
+  "hints": [
+    {
+      "en": "Many captured pages name people who have nothing to do with your case. Ask yourself whether the export needs their names and contacts.",
+      "de": "Viele erfasste Seiten nennen Menschen, die mit Ihrem Fall nichts zu tun haben. Fragen Sie sich, ob der Export ihre Namen und Kontakte braucht."
+    },
+    {
+      "en": "Sensitive personal data (for example health, religion, political views, criminal proceedings) need special care. The act also has rules for the media. Check the current text.",
+      "de": "Besonders schützenswerte Personendaten (zum Beispiel Gesundheit, Religion, politische Ansichten, Strafverfahren) brauchen besondere Sorgfalt. Das Gesetz hat auch Regeln für Medien. Prüfen Sie den aktuellen Text."
+    }
+  ]
+}
