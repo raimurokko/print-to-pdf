@@ -82,6 +82,13 @@
     "manifestSha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "reason": {
+      "enum": [
+        "appended",
+        "resealed"
+      ],
+      "description": "For later 'locked' lines: why files changed."
     }
   }
 }

@@ -75,6 +75,8 @@ export interface CliMessages {
   readonly badProfile: string;
   readonly badCase: string;
   readonly plainShareWritten: (file: string) => string;
+  readonly caseResealed: (dir: string, count: number) => string;
+  readonly caseRekeyed: (from: string, to: string, members: number) => string;
   readonly caseKeyFilesWritten: (file: string, publicFile: string, kind: string) => string;
   readonly keyProblem: (reason: 'no-mceliece' | 'mceliece-failed' | 'bad-key' | 'no-way', detail: string) => string;
   readonly highRiskNeedsCase: string;
@@ -177,6 +179,10 @@ const de: CliMessages = {
     '        print-to-pdf case keygen <Datei>                     (neuer Post-Quanten-Schlüssel)',
     '        print-to-pdf case encrypt <Akte> <Ziel> --recipient <Empfänger|Datei> [--passphrase <Verweis>]',
     '                        [--shares <k> --holder <Empfänger> … --variant A|B]',
+    '        print-to-pdf case reseal <verschl. Akte> --passphrase <Verweis> | --share <Datei> …',
+    '                        (angehängte Belege auch an den Akten-Schlüssel binden)',
+    '        print-to-pdf case rekey <verschl. Akte> <Ziel> (Schlüssel zum Öffnen) --recipient … | --new-passphrase …',
+    '                        (neu verschlüsseln; auch von Format 1 nach 2)',
     '        print-to-pdf case open <verschl. Akte> <Ziel> --identity <Verweis> | --passphrase <Verweis>',
     '                        | --share <Datei> … | --age-identity <Datei>',
     '',
@@ -367,6 +373,9 @@ const de: CliMessages = {
       ? `Der Zielordner wird von ${service} abgeglichen (${where}). Belege würden auf fremde Server kopiert. Diese Schutzstufe speichert dort nicht. Bitte einen anderen Ordner wählen, oder bewusst --allow-synced-folder angeben.`
       : `Hinweis: Der Zielordner wird von ${service} abgeglichen (${where}). Alle Belege werden damit auch auf dessen Server kopiert.`,
   spotlightAdvice: 'Hinweis: Spotlight nimmt die Belege in seinen Suchindex auf. Ein Zielordner, dessen Name auf „.noindex“ endet (z. B. Belege.noindex), wird nicht erfasst.',
+  caseResealed: (dir, count) =>
+    count === 0 ? `Akte ${dir}: Alle Dateien lassen sich schon mit dem Akten-Schlüssel öffnen; nichts zu tun.` : `Akte ${dir}: ${count} Datei(en) zusätzlich mit dem Akten-Schlüssel umschlagen. Der Akten-Schlüssel öffnet jetzt alles rein symmetrisch.`,
+  caseRekeyed: (from, to, members) => `Akte neu verschlüsselt nach ${to} (${members} Beleg(e)). Die alte Akte in ${from} bleibt unverändert; löschen Sie sie, wenn die neue geprüft ist.`,
   plainShareWritten: (file) => `Teilschlüssel (Klartext, nur für Sie lesbar) in ${file}. Bitte außerhalb jedes Rechners weitergeben (Papier, Stick) und die Datei danach löschen.`,
   caseKeyFilesWritten: (file, pub, kind) =>
     [`Neuer Schlüssel (${kind}) gespeichert in ${file} (nur für Sie lesbar).`, 'Bitte an einem sicheren Ort aufbewahren (z. B. verschlüsselter Stick) – die Datei ist zu groß für manche Schlüsselbunde.', `Öffentlicher Empfänger zum Weitergeben (für --recipient): ${pub}`].join('\n'),
@@ -514,6 +523,10 @@ const en: CliMessages = {
     '       print-to-pdf case keygen <file>                         (new post-quantum key)',
     '       print-to-pdf case encrypt <case> <target> --recipient <recipient|file> [--passphrase <ref>]',
     '                        [--shares <k> --holder <recipient> … --variant A|B]',
+    '       print-to-pdf case reseal <encrypted case> --passphrase <ref> | --share <file> …',
+    '                        (also seal captures added later to the case key)',
+    '       print-to-pdf case rekey <encrypted case> <target> (keys to open) --recipient … | --new-passphrase …',
+    '                        (encrypt anew; also from format 1 to 2)',
     '       print-to-pdf case open <encrypted case> <target> --identity <ref> | --passphrase <ref>',
     '                        | --share <file> … | --age-identity <file>',
     '',
@@ -703,6 +716,9 @@ const en: CliMessages = {
       ? `The output folder is kept in step by ${service} (${where}). Captures would be copied to outside servers. This protection level does not save there. Please choose another folder, or knowingly add --allow-synced-folder.`
       : `Note: the output folder is kept in step by ${service} (${where}). Every capture is copied to its servers too.`,
   spotlightAdvice: 'Note: Spotlight adds the captures to its search index. An output folder whose name ends in ".noindex" (for example Evidence.noindex) is left out.',
+  caseResealed: (dir, count) =>
+    count === 0 ? `Case ${dir}: every file already opens with the case key; nothing to do.` : `Case ${dir}: ${count} file(s) now also sealed to the case key. The case key now opens everything purely symmetrically.`,
+  caseRekeyed: (from, to, members) => `Case encrypted anew into ${to} (${members} capture(s)). The old case in ${from} is left as it is; delete it once the new one is checked.`,
   plainShareWritten: (file) => `Key share (plain, only you can read it) in ${file}. Please pass it on outside any computer (paper, stick), then delete the file.`,
   caseKeyFilesWritten: (file, pub, kind) =>
     [`New key (${kind}) saved in ${file} (only you can read it).`, 'Please keep it in a safe place (for example an encrypted stick) – the file is too large for some keychains.', `Public recipient to pass on (for --recipient): ${pub}`].join('\n'),

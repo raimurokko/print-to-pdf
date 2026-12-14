@@ -92,6 +92,8 @@ export interface CliOptions {
     /** For encrypt: recipients (strings or files holding them), passphrase reference, k of n. */
     readonly recipients?: readonly string[];
     readonly passphrase?: SecretRef;
+    /** For rekey: passphrase of the new case. */
+    readonly newPassphrase?: SecretRef;
     readonly shares?: { readonly k: number; readonly holders: readonly string[]; readonly variant: 'A' | 'B'; readonly plainCount?: number; readonly plainOut?: string };
     /** For keygen: kind of key; for open: secret key files. */
     readonly kind?: 'pq' | 'mce' | 'pq+mce';
@@ -117,8 +119,8 @@ const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 
 export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case';
 
 /** Sub-commands of "case". */
-export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen';
-const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen'];
+export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey';
+const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey'];
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -299,6 +301,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       share: { type: 'string', multiple: true },
       'age-identity': { type: 'string', multiple: true },
       'key-file': { type: 'string', multiple: true },
+      'new-passphrase': { type: 'string' },
       kind: { type: 'string' },
       'plain-shares': { type: 'string' },
       'shares-out': { type: 'string' },
@@ -382,7 +385,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const target = positionals[2];
     if (sub === undefined || !CASE_SUBS.includes(sub) || target === undefined || target.trim() === '') throw new OptionError('case');
     const args = positionals.slice(3);
-    if ((sub === 'add' || sub === 'remove' || sub === 'prove' || sub === 'encrypt' || sub === 'open') && args.length === 0) throw new OptionError('case');
+    if ((sub === 'add' || sub === 'remove' || sub === 'prove' || sub === 'encrypt' || sub === 'open' || sub === 'rekey') && args.length === 0) throw new OptionError('case');
     // Secrets are named by reference only; a pasted key or passphrase is
     // refused instead of being echoed back.
     const ref = (v: string): SecretRef => {
@@ -413,7 +416,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     caseCommand = {
       sub,
       target: resolveOutDir(target, cwd),
-      args: sub === 'add' || sub === 'verify-proof' || sub === 'encrypt' || sub === 'open' ? args.map((a) => resolveOutDir(a, cwd)) : args,
+      args: sub === 'add' || sub === 'verify-proof' || sub === 'encrypt' || sub === 'open' || sub === 'rekey' ? args.map((a) => resolveOutDir(a, cwd)) : args,
+      ...(values['new-passphrase'] === undefined ? {} : { newPassphrase: ref(values['new-passphrase']) }),
       ...((values.recipient ?? []).length === 0 ? {} : { recipients: values.recipient }),
       ...(passphrase === undefined ? {} : { passphrase }),
       ...(k === undefined ? {} : { shares: { k, holders: values.holder ?? [], variant: variant as 'A' | 'B', ...(plainCount === undefined ? {} : { plainCount }), ...(values['shares-out'] === undefined ? {} : { plainOut: resolveOutDir(values['shares-out'], cwd) }) } }),
