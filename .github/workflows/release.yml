@@ -24,7 +24,13 @@ jobs:
         include:
           - os: ubuntu-latest
             name: linux-x64
-          - os: macos-latest
+          # macOS 27 (arm64) under its GitHub label "xcode-27": the
+          # "macos-latest" pool (macOS 26) gave this job no runner for hours,
+          # so the release could not be built. The programs are still built
+          # for macOS 26 and later (MACOSX_DEPLOYMENT_TARGET in the build
+          # script, which also checks every file), so users of macOS 26 lose
+          # nothing; the standard size keeps the job on free runners.
+          - os: xcode-27
             name: darwin-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
