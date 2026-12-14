@@ -1,6 +1,6 @@
 # Third-party components · Bausteine von Dritten
 
-print-to-pdf 0.22.1 itself is under the MIT licence (see LICENSE). It ships with the following components of other authors. · print-to-pdf 0.22.1 selbst steht unter der MIT-Lizenz (siehe LICENSE). Mitgeliefert werden die folgenden Bausteine anderer Urheberinnen und Urheber.
+print-to-pdf 0.22.2 itself is under the MIT licence (see LICENSE). It ships with the following components of other authors. · print-to-pdf 0.22.2 selbst steht unter der MIT-Lizenz (siehe LICENSE). Mitgeliefert werden die folgenden Bausteine anderer Urheberinnen und Urheber.
 
 Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (CycloneDX 1.6) and [`sbom/print-to-pdf.spdx.json`](sbom/print-to-pdf.spdx.json) (SPDX 2.3). Made with `npm run sbom`; do not edit by hand. · Maschinenlesbar in den zwei Dateien oben. Erzeugt mit `npm run sbom`; bitte nicht von Hand ändern.
 
@@ -73,3 +73,12 @@ Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (Cy
 | zod | 4.6.7 | MIT | cli | https://zod.dev |
 
 Development tools (TypeScript, esbuild, type definitions) are used to build and test but are not shipped, so they are not listed. · Entwicklungswerkzeuge werden nicht mitgeliefert und sind daher nicht aufgeführt.
+
+## Tools used only in CI · Werkzeuge nur für die CI
+
+These tools check the workflow files in GitHub Actions. They are not shipped and not in the SBOM. · Diese Werkzeuge prüfen in GitHub Actions die Workflow-Dateien. Sie werden nicht mitgeliefert und stehen nicht im SBOM.
+
+| Tool | Version | Licence | Website |
+|---|---|---|---|
+| actionlint | 1.7.12 | MIT | https://github.com/rhysd/actionlint |
+| zizmor | 1.33.1 | MIT | https://github.com/zizmorcore/zizmor |
