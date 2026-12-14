@@ -24,9 +24,19 @@ jobs:
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     strategy:
       fail-fast: false
+      # What: In pull requests, macOS is tested with Node 26 only; pushes to
+      #   main and manual runs still test both Node versions on macOS.
+      # Why: GitHub gives an account only a few macOS runners at once. With
+      #   three macOS jobs per pull request, open pull requests kept the
+      #   release job from getting one, and a job that waits too long for a
+      #   runner is cancelled, so the release could not be built.
+      # Security/quality: Linux and Windows keep both Node versions in every
+      #   pull request, and main is tested in full before any tag is made, so
+      #   nothing reaches a release that was not tested on macOS with Node 24.
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: [24, 26]
+        exclude: ${{ github.event_name == 'pull_request' && fromJSON('[{"os":"macos-latest","node":24}]') || fromJSON('[]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
