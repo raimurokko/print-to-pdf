@@ -1,0 +1,11 @@
+# What: settings for actionlint, which the CI job "Workflow files" runs
+# over every file in .github/workflows.
+# Why: the release workflow builds the macOS programs on GitHub's
+# "xcode-27" runner. actionlint does not know this label yet and would
+# fail the job with "label is unknown", so it is listed here by name.
+# Security/quality: only this one label is allowed; any other unknown or
+# mistyped runner label is still reported, so a typo cannot silently send
+# a job to a runner nobody intended.
+self-hosted-runner:
+  labels:
+    - xcode-27
