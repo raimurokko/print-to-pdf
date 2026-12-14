@@ -8,7 +8,7 @@
   "properties": {
     "schema": { "const": "print-to-pdf/event" },
     "schemaVersion": { "const": 1 },
-    "event": { "enum": ["start", "saved", "failed", "summary", "index", "validated", "custody", "wacz-key", "case", "error"] }
+    "event": { "enum": ["start", "saved", "failed", "summary", "index", "validated", "custody", "wacz-key", "case", "search", "error"] }
   },
   "allOf": [
     {
@@ -80,6 +80,35 @@
       "then": {
         "required": ["folder", "entries", "incomplete"],
         "properties": { "folder": { "type": "string" }, "entries": { "type": "integer" }, "incomplete": { "type": "array", "items": { "type": "string" } } }
+      }
+    },
+    {
+      "if": { "properties": { "event": { "const": "search" } } },
+      "then": {
+        "required": ["query", "searched", "hits", "skipped"],
+        "properties": {
+          "query": { "type": "string" },
+          "caseId": { "type": "string" },
+          "searched": { "type": "integer", "minimum": 0, "description": "Captures read into the in-memory index" },
+          "hits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["folder", "id", "title", "url", "retrievedAt", "snippet", "selectors"],
+              "properties": {
+                "folder": { "type": "string" },
+                "id": { "type": "string" },
+                "captureId": { "type": "string" },
+                "title": { "type": "string", "description": "Page title; hits between [[ and ]]. Untrusted page text." },
+                "url": { "type": "string" },
+                "retrievedAt": { "type": "string" },
+                "snippet": { "type": "string", "description": "Text around the best hit; hits between [[ and ]]. Untrusted page text." },
+                "selectors": { "type": "array", "items": { "type": "object", "required": ["value", "kind"], "properties": { "value": { "type": "string" }, "kind": { "type": "string" } } } }
+              }
+            }
+          },
+          "skipped": { "type": "array", "items": { "type": "object", "required": ["id", "reason"], "properties": { "id": { "type": "string" }, "reason": { "enum": ["no-manifest", "changed", "unreadable", "not-in-case", "missing"] } } } }
+        }
       }
     },
     {

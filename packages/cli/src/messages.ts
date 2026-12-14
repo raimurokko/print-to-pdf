@@ -110,6 +110,7 @@ export interface CliMessages {
   readonly badWaczKey: string;
   readonly badProfile: string;
   readonly badCase: string;
+  readonly badSearch: string;
   readonly plainShareWritten: (file: string) => string;
   readonly caseResealed: (dir: string, count: number) => string;
   readonly caseRekeyed: (from: string, to: string, members: number) => string;
@@ -256,6 +257,11 @@ const de: CliMessages = {
     '                        (endgültig löschen durch Vernichten der Schlüssel; der Grund bleibt ohne Schlüssel lesbar)',
     '        print-to-pdf case open <verschl. Akte> <Ziel> --identity <Verweis> | --passphrase <Verweis>',
     '                        | --share <Datei> … | --age-identity <Datei>',
+    '        print-to-pdf case selectors <Akte> [list | add <Wert …> | remove <Wert …>]',
+    '                        (Begriffe und Kennungen, deren Treffer markiert werden)',
+    '        print-to-pdf case report <Akte> [--out <Datei.pdf>]   (Fallbericht als PDF/A)',
+    '        print-to-pdf search "<Begriff>" [--case <Akte> | <Ordner …>] [--limit <n>]',
+    '                        (Volltextsuche in Text, Titel und Kennungen)',
     '',
     'Speichert jede Adresse der Liste in einem eigenen Beleg-Ordner',
     '(Datum_Uhrzeit_Name__ptp) mit PDF/A-2, JSON-Datei, PDF/A-3 und manifest.json.',
@@ -267,7 +273,8 @@ const de: CliMessages = {
     '  --profile <Stufe>     Schutzstufe: standard, elevated (erhöht), high-risk (hochrisiko);',
     '                        auch über PRINT_TO_PDF_PROFILE (Standard: standard)',
     '  --case <Akte>         direkt in eine Akte speichern (statt --out); jeder Beleg',
-    '                        wird im Akten-Protokoll vermerkt',
+    '                        wird im Akten-Protokoll vermerkt; bei search: in dieser Akte suchen',
+    '  --limit <n>           search: höchstens n Treffer zeigen (1–1000, Standard 50)',
     '  --allow-synced-folder auch in einen Cloud-Ordner speichern (iCloud, OneDrive …),',
     '                        den die Stufe sonst ablehnt',
     '  --case-fingerprint <Fingerabdruck>  Fingerabdruck der verschlüsselten Akte',
@@ -530,7 +537,8 @@ const de: CliMessages = {
       signature: `${SIGNATURE_DE[detail] ?? detail} Nichts wurde geändert.`,
       'work-left': `In der Akte liegen noch unverschlüsselte Arbeitsordner von fehlgeschlagenen Erfassungen: ${detail}. Bitte erst ansehen und entfernen (oder neu erfassen); sonst blieben sie nach dem Löschen lesbar.`,
     })[reason],
-  badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign oder destroy, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
+  badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors oder report, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg; selectors add und remove mindestens einen Wert. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
+  badSearch: 'Für search: zuerst den Suchbegriff (in Anführungszeichen, wenn er Leerzeichen hat), dann optional Ordner oder --case <Akte>. --limit ist eine Zahl von 1 bis 1000.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
@@ -652,6 +660,11 @@ const en: CliMessages = {
     '                        (delete for good by destroying the keys; the reason stays readable without a key)',
     '       print-to-pdf case open <encrypted case> <target> --identity <ref> | --passphrase <ref>',
     '                        | --share <file> … | --age-identity <file>',
+    '       print-to-pdf case selectors <case> [list | add <value …> | remove <value …>]',
+    '                        (terms and identifiers whose hits are marked)',
+    '       print-to-pdf case report <case> [--out <file.pdf>]   (case report as PDF/A)',
+    '       print-to-pdf search "<term>" [--case <case> | <folder …>] [--limit <n>]',
+    '                        (full-text search in text, titles and identifiers)',
     '',
     'Saves every address in the list in its own evidence folder',
     '(date_time_name__ptp) with PDF/A-2, JSON file, PDF/A-3 and manifest.json.',
@@ -663,7 +676,8 @@ const en: CliMessages = {
     '  --profile <level>     protection level: standard, elevated, high-risk;',
     '                        also via PRINT_TO_PDF_PROFILE (default: standard)',
     '  --case <case>         save straight into a case file (instead of --out); each',
-    '                        capture is recorded in the case log',
+    '                        capture is recorded in the case log; with search: search this case',
+    '  --limit <n>           search: show at most n hits (1–1000, default 50)',
     '  --allow-synced-folder save into a cloud folder (iCloud, OneDrive …) even',
     '                        where the level refuses it',
     '  --case-fingerprint <fingerprint>  fingerprint of the encrypted case',
@@ -925,7 +939,8 @@ const en: CliMessages = {
       signature: `${SIGNATURE_EN[detail] ?? detail} Nothing was changed.`,
       'work-left': `The case still holds unencrypted working folders from failed captures: ${detail}. Please look at them and remove them (or capture again) first; otherwise they would stay readable after the destruction.`,
     })[reason],
-  badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign or destroy, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. Not --case and --out together.',
+  badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors or report, then the case (or the proof file). add, remove and prove also need the capture; selectors add and remove at least one value. --event is a number from 1. Not --case and --out together.',
+  badSearch: 'For search: first the search term (in quotes if it has spaces), then optionally folders or --case <case>. --limit is a number from 1 to 1000.',
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,

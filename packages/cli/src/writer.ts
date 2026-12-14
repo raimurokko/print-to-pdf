@@ -271,7 +271,7 @@ function indexEntryFor(record: EvidenceRecord, timestampedAt?: Date, qualified?:
  *   it stamps exactly these manifest bytes); a copied or forged file means
  *   "no time-stamp" in the index.
  */
-async function savedStampTime(source: CaptureSource, manifestBytes: Uint8Array, anchors?: AnchorSource): Promise<{ genTime: Date; qualified?: string } | undefined> {
+export async function savedStampTime(source: CaptureSource, manifestBytes: Uint8Array, anchors?: AnchorSource): Promise<{ genTime: Date; qualified?: string } | undefined> {
   try {
     const tsr = (await source.read(TIMESTAMP_NAME)) ?? (await source.read(LEGACY_TIMESTAMP_NAME));
     if (tsr === undefined) return undefined;

@@ -179,7 +179,8 @@ If something went wrong, every affected address is listed under **Failed:** with
 | Option | Meaning | Example |
 |---|---|---|
 | `--out <folder>` or `-o` | output folder (created if needed) | `--out ~/Evidence/Cyber` |
-| `--case <case>` | save straight into a case file (instead of `--out`), see 3.10 | `--case ~/Cases/Harbour` |
+| `--case <case>` | save straight into a case file (instead of `--out`); with `search`: search this case; see 3.10 | `--case ~/Cases/Harbour` |
+| `--limit <n>` | `search`: show at most n hits (1–1000, default 50), see 3.10 | `--limit 10` |
 | `--profile <level>` | protection level `standard`, `elevated` or `high-risk`, see 3.9; also via the variable `PRINT_TO_PDF_PROFILE` | `--profile elevated` |
 | `--allow-synced-folder` | save into a cloud folder even where the level refuses it, see 3.9 | |
 | `--case-fingerprint <fingerprint>` | fingerprint of an encrypted case, received on another channel; stored on the device when capturing, see 3.10 | `--case-fingerprint ptp-fp1-abcd-…` |
@@ -234,7 +235,7 @@ pbpaste | node packages/cli/src/main.ts -
 
 ### 3.4 For programs: `--json`
 
-With `--json` the command line writes **one JSON line per event** to **standard output** and nothing else: `start`, `saved`, `failed`, `summary`, `index` for the `index` command, and `error` for wrong use. The usual messages still appear, but on **standard error**. So another program can read the results while you watch the progress:
+With `--json` the command line writes **one JSON line per event** to **standard output** and nothing else: `start`, `saved`, `failed`, `summary`, `index` for the `index` command, `search` for the `search` command (hits with marked places), and `error` for wrong use. The usual messages still appear, but on **standard error**. So another program can read the results while you watch the progress:
 
 ```bash
 node packages/cli/src/main.ts --json links.txt > results.jsonl
@@ -347,7 +348,8 @@ The level is written into the capture log (`settings.protectionLevel`).
 - folder and file names with date, time and page title;
 - `index.jsonl` in the output folder and `<capture>_custody.jsonl`, `<capture>_custody/` and `<capture>_private.json` next to the capture folders;
 - a cache for ad-filter and trusted lists (`~/Library/Caches/print-to-pdf` or `~/.cache/print-to-pdf`); it only shows *that* the tool was used;
-- your link lists and your command-line history (addresses you typed);
+- your link lists and your command-line history (addresses and search terms you typed);
+- in the case folder: `selectors.json` and case reports (`case-report_….pdf`), both readable only by you. The search itself leaves nothing: its index lives in memory only;
 - system services: thumbnails, "recent items", backups (for example Time Machine).
 
 ### 3.10 Case files: collections whose completeness can be proven
@@ -375,6 +377,41 @@ print-to-pdf case verify-proof proof.json 2026-…__ptp            # at the rece
 ```
 
 The proof shows that this capture was part of the case at the time of the event (with that event's time-stamp), without naming the other captures. With `--event <n>` it applies to an earlier event. Format: `schema/case-proof-v1.schema.json`; the method is openly described and can be recomputed with other tools.
+
+#### Search, selectors and case report
+
+```bash
+print-to-pdf search "Harbour North" --case ~/Cases/Harbour      # search a case
+print-to-pdf search cve-2024-3094 ~/Downloads                    # search a folder of captures
+print-to-pdf case selectors ~/Cases/Harbour add CVE-2024-3094 "evil[.]example" "Miller" "roadblock*"
+print-to-pdf case selectors ~/Cases/Harbour                      # show the list
+print-to-pdf case selectors ~/Cases/Harbour remove "Miller"
+print-to-pdf case report ~/Cases/Harbour                         # case report as PDF/A
+```
+
+**Search.** `search` looks in title, address, article text, identifiers (CVE, domains, IP addresses, hashes …) and page facts (description, authors, keywords, topics). Rules:
+- All words must occur. Several words in quotes count as a fixed phrase.
+- Upper and lower case and accents do not matter: `munchen` finds "München".
+- A `*` at the end of a word searches for the start of a word: `roadblock*` finds "roadblocks".
+- Defanged values are recognised: `evil.example` also finds `evil[.]example`.
+- Things like `OR`, `NEAR` or `:` are normal search words, not commands.
+
+Hits are marked with `»…«`, with `--json` with `[[…]]`. `--limit <n>` shows at most n hits (default 50). Without folders, `search` looks in the case given with `--case`, else in the output folder (`--out`, default `~/Downloads`).
+
+**The search index is built again for every search, in memory** (SQLite full-text search, built into Node) and is **never written to disk** – not even as a cache. The capture folders stay the only source. Only files the manifest lists with the right checksum are read; a changed capture is reported and not searched. In a case, only captures listed in the case log are searched. With 50 captures this takes less than a second.
+
+**Selectors** are terms and identifiers that matter to a case (names, places, domains, CVE numbers …). Every capture that contains a selector is marked in the search ("Selectors: …") and in the case report. Selectors follow the same rules as the search (fixed phrase, `*` at the end). The tool recognises whether a value is an identifier and shows domains and IP addresses defanged. The list is kept in `selectors.json` in the case folder, readable only by you. It is a working aid, not evidence: it is in no manifest and not in the case log.
+
+**Case report.** `case report` first checks the whole case (like `case check`) and then writes a PDF/A with:
+- **cover page:** case, identifier, times, number of captures and events, Merkle root, result of the check and the strictest TLP marking of the captures (also on every page);
+- **list of captures:** for each, title, address, folder, capture time, SHA-256 of `manifest.json`, time-stamp and its qualification, selector hits;
+- **selector hits:** for each selector the numbers of the captures;
+- **case log** with all events;
+- **annex:** notes on the procedure and how to check every value without this tool.
+
+The report goes into the case folder (`case-report_<date>_<time>.pdf`, readable only by you) or elsewhere with `--out <file.pdf>`. It needs Chrome; the page is printed without network and without scripts. If a validator (veraPDF) is available, the PDF/A level is checked (goal 2a); otherwise it is recorded as 2u without a check. If the case fails its check, the report is still written, lists the findings on its cover page, and the tool ends with exit code 1. The report is a summary, not evidence; the capture folders and the log are what counts.
+
+**Encrypted cases** are not searched directly. Open the case with `case open` into its own folder and work there (search, selectors, report). Note: `case encrypt` does **not** take `selectors.json` and case reports along – they stay in the plain folder. The tool says so when encrypting.
 
 #### Encrypted case files
 

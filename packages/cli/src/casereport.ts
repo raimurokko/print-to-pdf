@@ -1,0 +1,211 @@
+/**
+ * What: Writes the case report of a plain case as a PDF/A-2 file: checks
+ *   the case, reads every capture, finds selector hits, builds the report
+ *   page (core/casereport.ts) and prints it with the installed browser.
+ * Why: One readable document per case for courts, lawyers and colleagues,
+ *   archived in the same format as the captures.
+ * Security/quality:
+ *   - Encrypted cases are refused; the report is made from the plain copy
+ *     after "case open".
+ *   - The case check runs first and its result is printed on the cover, so
+ *     a report never hides a damaged or incomplete case.
+ *   - The page is printed in a fresh, empty browser context with every
+ *     request blocked; it holds no scripts and forbids loading anything
+ *     (content security policy), so printing cannot reach the network.
+ *   - The PDF claims only the PDF/A level a validator confirmed; without a
+ *     validator it is written as 2u and marked "not validated", like the
+ *     captures.
+ *   - The file is created new (never overwrites) with mode 0600, because it
+ *     lists titles, addresses and selectors of the case. By default it goes
+ *     into the case folder, so no copy is left elsewhere.
+ */
+import { createHash } from 'node:crypto';
+import { stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  caseReportFrame,
+  caseReportHtml,
+  CASE_STAMP_FOLDER,
+  displaySelector,
+  formatIsoWithOffset,
+  formatPdfDate,
+  localOffsetMinutes,
+  TOOL_NAME,
+  TOOL_VERSION,
+  toPdfA,
+  type CaseReportInput,
+  type Locale,
+  type PdfAStatus,
+  type PdfDocumentInfo,
+} from '@print-to-pdf/core';
+import { launchChrome } from './browser.ts';
+import { checkCase, readCase } from './case.ts';
+import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
+import { settle } from './pdfa.ts';
+import { CollectionIndex, loadCollection, SearchError } from './search.ts';
+import type { TrustedLists } from './trustedlist.ts';
+import type { Validator } from './validate.ts';
+
+/** Labels of the check findings printed on the cover. */
+const FINDINGS: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
+  de: { log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll' },
+  en: { log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid' },
+};
+
+/** Result of writing a case report. */
+export interface CaseReportResult {
+  readonly file: string;
+  readonly sha256: string;
+  readonly members: number;
+  readonly checkOk: boolean;
+  readonly selectorHits: number;
+  readonly pdfa: PdfAStatus;
+}
+
+/** File name of a report made at `now`: sortable, no colons. */
+export function caseReportName(now: Date): string {
+  return `case-report_${formatIsoWithOffset(now, localOffsetMinutes(now)).slice(0, 19).replace('T', '_').replace(/:/gu, '-')}.pdf`;
+}
+
+/**
+ * What: Prints HTML to PDF in a fresh browser context with all loading
+ *   blocked.
+ * Why: The browser lays out tables, fonts and page breaks well and makes a
+ *   tagged PDF (headings and tables for screen readers and PDF/A level A).
+ * Security/quality: See module comment. The context is closed in every case.
+ */
+async function printHtml(html: string, frame: { header: string; footer: string }, chromePath?: string): Promise<Uint8Array> {
+  const browser = await launchChrome(chromePath);
+  try {
+    const context = await browser.createBrowserContext();
+    try {
+      const page = await context.newPage();
+      await page.setJavaScriptEnabled(false);
+      await page.setRequestInterception(true);
+      page.on('request', (request) => {
+        void request.abort('blockedbyclient').catch(() => undefined);
+      });
+      await page.setContent(html, { waitUntil: 'load' });
+      return await page.pdf({
+        format: 'A4',
+        printBackground: false,
+        displayHeaderFooter: true,
+        headerTemplate: frame.header,
+        footerTemplate: frame.footer,
+        margin: { top: '18mm', bottom: '18mm', left: '14mm', right: '14mm' },
+        tagged: true,
+        outline: true,
+      });
+    } finally {
+      await context.close().catch(() => undefined);
+    }
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+}
+
+/**
+ * What: Gathers everything the report shows.
+ * Why: Kept apart from printing, so it can be tested without a browser.
+ * Security/quality: The case check and the reading of captures use the
+ *   same checks as "case check" and "search".
+ */
+export async function caseReportInput(dir: string, options: { readonly locale: Locale; readonly lists?: TrustedLists; readonly now?: Date }): Promise<CaseReportInput> {
+  if ((await isEncryptedCase(dir)) || (await hasEncryptedFiles(dir))) throw new SearchError('encrypted', dir);
+  let state: Awaited<ReturnType<typeof readCase>>;
+  try {
+    state = await readCase(dir);
+  } catch (error) {
+    throw new SearchError('broken-case', (error as Error).message);
+  }
+  const lists = options.lists;
+  const check = await checkCase(dir, lists);
+  const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
+  const collection = await loadCollection([dir], { withStamps: true, ...(anchors === undefined ? {} : { anchors }) });
+  const label = FINDINGS[options.locale];
+  const problems = [
+    ...(check.problem === undefined ? [] : [`${label['log']}: ${check.problem}`]),
+    ...check.missing.map((f) => `${f}: ${label['missing']}`),
+    ...check.unlisted.map((f) => `${f}: ${label['unlisted']}`),
+    ...check.changed.map((f) => `${f}: ${label['changed']}`),
+    ...check.invalid.map((f) => `${f}: ${label['invalid']}`),
+    ...(check.stamps.invalid > 0 ? [`${check.stamps.invalid} ${label['stamps']}`] : []),
+  ];
+  const index = await CollectionIndex.build(collection.captures);
+  try {
+    const hits = index.selectorHits(collection.selectors);
+    const events = await Promise.all(
+      state.events.map(async (e) => ({
+        seq: e.seq,
+        at: e.at,
+        action: e.action,
+        ...(e.folder === undefined ? {} : { folder: e.folder }),
+        ...(e.actor === undefined ? {} : { actor: e.actor }),
+        ...(e.note === undefined ? {} : { note: e.note }),
+        members: e.members,
+        stamped: await stat(join(dir, CASE_STAMP_FOLDER, `${e.seq}.tsr`)).then(() => true, () => false),
+      })),
+    );
+    const now = options.now ?? new Date();
+    return {
+      locale: options.locale,
+      createdAt: formatIsoWithOffset(now, localOffsetMinutes(now)),
+      tool: `${TOOL_NAME} ${TOOL_VERSION}`,
+      caseId: state.info.caseId,
+      ...(state.info.title === undefined ? {} : { caseTitle: state.info.title }),
+      caseCreatedAt: state.info.createdAt,
+      check: { ok: check.ok, members: check.members, events: check.events, ...(check.root === undefined ? {} : { root: check.root }), stampsValid: check.stamps.valid, stampsInvalid: check.stamps.invalid, problems },
+      captures: collection.captures.map((c, i) => {
+        const mine = collection.selectors.filter((s) => hits.get(s)?.has(i) === true);
+        return {
+          folder: c.id,
+          ...(c.captureId === undefined ? {} : { captureId: c.captureId }),
+          title: index.markText(c.title, mine),
+          url: c.url,
+          retrievedAt: c.retrievedAt,
+          tlp: c.tlp,
+          manifestSha256: c.manifestSha256,
+          ...(c.timestamp === undefined ? {} : { timestampedAt: formatIsoWithOffset(c.timestamp.genTime, localOffsetMinutes(c.timestamp.genTime)) }),
+          ...(c.timestamp?.qualified === undefined ? {} : { qualified: c.timestamp.qualified }),
+          selectors: mine.map(displaySelector),
+        };
+      }),
+      selectors: collection.selectors.map((s) => ({ value: s.value, kind: s.kind, addedAt: s.addedAt, rows: [...(hits.get(s) ?? [])].sort((a, b) => a - b).map((i) => i + 1) })),
+      events,
+      skipped: collection.skipped,
+    };
+  } finally {
+    index.close();
+  }
+}
+
+/**
+ * What: Writes the case report as PDF/A-2.
+ * Why: Entry point of "case report".
+ * Security/quality: See module comment.
+ */
+export async function writeCaseReport(dir: string, options: { readonly locale: Locale; readonly validator: Validator; readonly out?: string; readonly chromePath?: string; readonly lists?: TrustedLists; readonly now?: Date }): Promise<CaseReportResult> {
+  const now = options.now ?? new Date();
+  const input = await caseReportInput(dir, { locale: options.locale, now, ...(options.lists === undefined ? {} : { lists: options.lists }) });
+  const raw = await printHtml(caseReportHtml(input), caseReportFrame(input), options.chromePath);
+  const title = `${options.locale === 'de' ? 'Fallbericht' : 'Case report'} – ${input.caseTitle ?? input.caseId}`;
+  const info: PdfDocumentInfo = {
+    title,
+    subject: `${options.locale === 'de' ? 'Akte' : 'Case'} ${input.caseId}`,
+    keywords: [input.caseId, input.createdAt],
+    creator: `${TOOL_NAME} ${TOOL_VERSION}`,
+    creationDate: now,
+    creationDatePdf: formatPdfDate(now, localOffsetMinutes(now)),
+  };
+  const settled = await settle(2, options.validator.kind === 'none' ? 'U' : 'A', (level) => toPdfA(raw, info, { part: 2, level }), options.validator);
+  const file = options.out ?? join(dir, caseReportName(now));
+  await writeFile(file, settled.bytes, { flag: 'wx', mode: 0o600 });
+  return {
+    file,
+    sha256: createHash('sha256').update(settled.bytes).digest('hex'),
+    members: input.captures.length,
+    checkOk: input.check.ok,
+    selectorHits: input.selectors.filter((s) => s.rows.length > 0).length,
+    pdfa: settled.status,
+  };
+}

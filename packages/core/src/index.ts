@@ -78,3 +78,9 @@ export {
 export { CAPTURE_REPORT_NAME, captureReport } from './report.ts';
 export { levelProfile, parseProtectionLevel, PROTECTION_LEVELS, type LevelDefaults, type LevelProfile, type PlannedProtection, type ProtectionLevel } from './profile.ts';
 export { buildCaseProof, CASE_ACTIONS, CASE_EVENT_SCHEMA, CASE_EVENT_SCHEMA_VERSION, CASE_FILE, CASE_LOG_FILE, CASE_PROOF_SCHEMA, CASE_STAMP_FOLDER, caseLeaf, caseRoot, checkCaseLog, inclusionPath, merkleRoot, nextCaseLine, nextCaseLineAfter, sortedMembers, verifyCaseProof, verifyInclusion, type CaseAction, type CaseEvent, type CaseInput, type CaseLogCheck, type CaseMember, type CaseProof, type CaseProofProblem } from './caselog.ts';
+export {
+  addSelectors, classifySelector, displaySelector, ftsPhrase, ftsQuery, MARK_END, MARK_START, MAX_QUERY_LENGTH, MAX_QUERY_TERMS, MAX_SELECTOR_LENGTH, MAX_SELECTORS, parseSearchQuery,
+  parseSelectorsFile, removeSelectors, SELECTOR_KINDS, SelectorError, selectorQuery, SELECTORS_FILE, SELECTORS_SCHEMA, SELECTORS_SCHEMA_VERSION, selectorsToJson,
+  type QueryTerm, type Selector, type SelectorKind, type SelectorsFile,
+} from './selectors.ts';
+export { caseReportFrame, caseReportHtml, strictestTlp, type CaseReportCapture, type CaseReportEvent, type CaseReportInput, type CaseReportSelector } from './casereport.ts';
