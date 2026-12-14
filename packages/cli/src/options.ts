@@ -94,6 +94,8 @@ export interface CliOptions {
     readonly passphrase?: SecretRef;
     /** For rekey: passphrase of the new case. */
     readonly newPassphrase?: SecretRef;
+    /** For destroy: the case identifier, repeated by the user. */
+    readonly confirm?: string;
     readonly shares?: { readonly k: number; readonly holders: readonly string[]; readonly variant: 'A' | 'B'; readonly plainCount?: number; readonly plainOut?: string };
     /** For keygen: kind of key; for open: secret key files. */
     readonly kind?: 'pq' | 'mce' | 'pq+mce';
@@ -119,8 +121,8 @@ const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 
 export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case';
 
 /** Sub-commands of "case". */
-export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey';
-const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey'];
+export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy';
+const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy'];
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -302,6 +304,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'age-identity': { type: 'string', multiple: true },
       'key-file': { type: 'string', multiple: true },
       'new-passphrase': { type: 'string' },
+      confirm: { type: 'string' },
       kind: { type: 'string' },
       'plain-shares': { type: 'string' },
       'shares-out': { type: 'string' },
@@ -418,6 +421,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       target: resolveOutDir(target, cwd),
       args: sub === 'add' || sub === 'verify-proof' || sub === 'encrypt' || sub === 'open' || sub === 'rekey' ? args.map((a) => resolveOutDir(a, cwd)) : args,
       ...(values['new-passphrase'] === undefined ? {} : { newPassphrase: ref(values['new-passphrase']) }),
+      ...(values.confirm === undefined ? {} : { confirm: values.confirm.trim() }),
       ...((values.recipient ?? []).length === 0 ? {} : { recipients: values.recipient }),
       ...(passphrase === undefined ? {} : { passphrase }),
       ...(k === undefined ? {} : { shares: { k, holders: values.holder ?? [], variant: variant as 'A' | 'B', ...(plainCount === undefined ? {} : { plainCount }), ...(values['shares-out'] === undefined ? {} : { plainOut: resolveOutDir(values['shares-out'], cwd) }) } }),

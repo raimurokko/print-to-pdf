@@ -24,8 +24,8 @@
  *     plugin, as an outside program with a fixed argument list.
  */
 import { execFile } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
-import { cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { Decrypter, identityToRecipient } from 'age-encryption';
 import { combine, split } from 'shamir-secret-sharing';
@@ -57,7 +57,7 @@ export const MIN_PASSPHRASE = 20;
 
 /** Why an encryption step failed; messages name files or kinds, never secrets. */
 export class CryptError extends Error {
-  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program';
+  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left';
   constructor(reason: CryptError['reason'], message: string) {
     super(message);
     this.name = 'CryptError';
@@ -89,7 +89,7 @@ export interface SealLine {
   readonly caseId: string;
   /** Time of the case event (as in the locked log). */
   readonly at: string;
-  readonly action: 'event' | 'locked';
+  readonly action: 'event' | 'locked' | 'destroyed';
   /** For "event": SHA-256 of the exact log line, which its time-stamp covers. */
   readonly eventSha256?: string;
   /**
@@ -107,6 +107,10 @@ export interface SealLine {
   readonly files?: Readonly<Record<string, string>>;
   /** For "locked": why the files changed (absent when the case was first locked). */
   readonly reason?: 'appended' | 'resealed';
+  /** For "destroyed": the key files that were destroyed (the files listed stay). */
+  readonly destroyed?: readonly string[];
+  /** For "destroyed": the reason the user gave. */
+  readonly note?: string;
   readonly prev: string | null;
   readonly sha256: string;
 }
@@ -320,6 +324,8 @@ export interface SealCheck {
   readonly root?: string;
   readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date };
   readonly problem?: string;
+  /** Set if the case was destroyed by destroying its keys. */
+  readonly destroyed?: { readonly at: string; readonly stampedAt?: Date; readonly unfinished?: true };
 }
 
 /** True if the folder holds an encrypted case. */
@@ -374,8 +380,34 @@ export async function checkSeal(dir: string, lists?: TrustedLists): Promise<Seal
     if (s.change === 'removed') members = members.filter((m) => m.captureId !== s.captureId);
     if (s.members !== members.length || s.root !== (await caseRoot(members))) return { ...empty, ok: false, problem: `line ${s.seq}: member count or root does not follow from the seal` };
   }
-  const locked = [...seals].reverse().find((s) => s.action === 'locked');
+  // The last line with a file list is the current state: the last
+  // "locked" line, or a final "destroyed" line after which nothing may
+  // follow and whose destroyed key files must be gone.
+  const locked = [...seals].reverse().find((s) => s.action === 'locked' || s.action === 'destroyed');
   if (locked?.files === undefined) return { ...empty, ok: false, problem: 'no "locked" line' };
+  // A destruction must be the last line; it must name every key file the
+  // case had (and only key files), and afterwards no key folder and no
+  // plain working folder may exist. Leftovers mean the destruction did not
+  // finish (or keys came back, for example from a backup): reported, never
+  // passed as a clean destruction.
+  const destroyedLine = seals.find((s) => s.action === 'destroyed');
+  let unfinished: string | undefined;
+  if (destroyedLine !== undefined) {
+    if (destroyedLine !== seals[seals.length - 1]) return { ...empty, ok: false, problem: `line ${destroyedLine.seq}: lines follow the destruction` };
+    const named = new Set(destroyedLine.destroyed ?? []);
+    for (const name of named) {
+      if (!isKeyFile(name) || /(^|\/)\.\.(\/|$)/u.test(name)) return { ...empty, ok: false, problem: `bad file name ${name}` };
+    }
+    const before = [...seals].reverse().find((s) => s.action === 'locked');
+    for (const name of Object.keys(before?.files ?? {})) {
+      if (isKeyFile(name) && !named.has(name)) return { ...empty, ok: false, problem: `${name}: key file not listed as destroyed` };
+    }
+    for (const name of Object.keys(destroyedLine.files ?? {})) {
+      if (isKeyFile(name)) return { ...empty, ok: false, problem: `${name}: key file listed as kept` };
+    }
+    const left = await leftovers(dir);
+    if (left.length > 0) unfinished = left.join(', ');
+  }
   for (const [name, hash] of Object.entries(locked.files)) {
     if (/(^|\/)\.\.(\/|$)/u.test(name) || name.startsWith('/')) return { ...empty, ok: false, problem: `bad file name ${name}` };
     const data = await readFile(join(dir, name)).catch(() => undefined);
@@ -400,7 +432,35 @@ export async function checkSeal(dir: string, lists?: TrustedLists): Promise<Seal
       invalid += 1;
     }
   }
-  return { ok: invalid === 0, caseId: locked.caseId, events: events.length, members: locked.members, root: locked.root, stamps: { valid, invalid, ...(last === undefined ? {} : { last }) } };
+  // A stamp file for a seal line that does not exist means lines were cut
+  // off the end (for example to hide a destruction).
+  for (const name of await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[])) {
+    const n = /^seal-(\d+)\.tsr$/u.exec(name);
+    if (n !== null && Number(n[1]) > lines.length) return { ...empty, ok: false, problem: `${SEAL_STAMPS}/${name}: time-stamp for a missing seal line` };
+  }
+  // A destruction line may carry its own time-stamp over the exact line.
+  let destroyedStampedAt: Date | undefined;
+  if (destroyedLine !== undefined) {
+    const tsr = await readFile(join(dir, SEAL_STAMPS, `seal-${destroyedLine.seq}.tsr`)).catch(() => undefined);
+    if (tsr !== undefined) {
+      try {
+        const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
+        destroyedStampedAt = (await verifyTimeStamp(new Uint8Array(tsr), Buffer.from(sha(lines[destroyedLine.seq - 1] as string), 'hex'), undefined, anchors)).token.genTime;
+      } catch {
+        invalid += 1;
+      }
+    }
+  }
+  return {
+    ok: invalid === 0 && unfinished === undefined,
+    ...(unfinished === undefined ? {} : { problem: `destruction unfinished; still present: ${unfinished}` }),
+    caseId: locked.caseId,
+    events: events.length,
+    members: locked.members,
+    root: locked.root,
+    stamps: { valid, invalid, ...(last === undefined ? {} : { last }) },
+    ...(destroyedLine === undefined ? {} : { destroyed: { at: destroyedLine.at, ...(destroyedStampedAt === undefined ? {} : { stampedAt: destroyedStampedAt }), ...(unfinished === undefined ? {} : { unfinished: true as const }) } }),
+  };
 }
 
 /** Runs the age program to decrypt with a plugin identity file. */
@@ -494,6 +554,7 @@ async function openingKeys(dir: string, caseId: string, keys: CaseKeys, external
  */
 export async function openCase(dir: string, target: string, keys: CaseKeys, lists?: TrustedLists): Promise<{ members: number; root: string }> {
   const seal = await checkSeal(dir, lists);
+  if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
   if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
   const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { recipients: Array<{ sha256: string }> } };
   if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
@@ -605,6 +666,7 @@ export async function appendToEncryptedCase(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
   const seal = await checkSeal(dir, options.lists);
+  if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
   if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
   const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { format?: string; recipients: Array<{ id?: string }> } };
   if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
@@ -696,6 +758,7 @@ export async function appendToEncryptedCase(
  */
 export async function resealCase(dir: string, keys: CaseKeys, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<{ resealed: number }> {
   const seal = await checkSeal(dir, lists);
+  if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
   if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
   const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { format?: string } };
   if (info.encrypted?.format !== FORMAT_V2) throw new CryptError('not-encrypted', 'reseal needs format 2; use case rekey first');
@@ -752,5 +815,173 @@ export async function rekeyCase(dir: string, target: string, keys: CaseKeys, nex
     return await encryptCase(join(staging, 'case'), target, next, lists, env);
   } finally {
     await rm(staging, { recursive: true, force: true });
+  }
+}
+
+/** Key folders: everything that can turn ciphertext back into data. */
+const KEY_FOLDERS = [KEYS, 'casekey', SHARES] as const;
+
+/**
+ * What: Tells whether a seal file name lies in a key folder.
+ * Why: The destruction line must list all of these and keep none.
+ * Security/quality: Plain prefix test on names already checked for "..".
+ */
+function isKeyFile(name: string): boolean {
+  return KEY_FOLDERS.some((f) => name.startsWith(`${f}/`));
+}
+
+/**
+ * What: Lists what must not exist in a destroyed case: key folders and
+ *   plain working folders (".work-*").
+ * Why: Both would let someone read data that the seal says is destroyed.
+ * Security/quality: Read-only; used by the seal check and to resume an
+ *   unfinished destruction.
+ */
+async function leftovers(dir: string): Promise<string[]> {
+  const left: string[] = [];
+  for (const f of KEY_FOLDERS) if (await stat(join(dir, f)).then(() => true, () => false)) left.push(`${f}/`);
+  for (const n of await readdir(dir).catch(() => [] as string[])) if (n.startsWith('.work-')) left.push(`${n}/`);
+  return left;
+}
+
+/**
+ * What: Overwrites every file below a path with random bytes (in place,
+ *   then flushed to disk) and removes it.
+ * Why: Makes old key bytes harder to recover on disks that write in place.
+ * Security/quality: Best effort only. Copy-on-write file systems (APFS,
+ *   Btrfs, ZFS), SSDs, snapshots and backups keep old blocks; the guide
+ *   says that only removing every copy counts. Folders are walked, links
+ *   are removed without being followed.
+ */
+async function shred(path: string): Promise<void> {
+  const info = await lstat(path).catch(() => undefined);
+  if (info === undefined) return;
+  if (info.isDirectory()) {
+    for (const n of await readdir(path)) await shred(join(path, n));
+  } else if (info.isFile() && info.size > 0) {
+    const handle = await open(path, 'r+');
+    try {
+      await handle.write(randomBytes(info.size), 0, info.size, 0);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  }
+  await rm(path, { recursive: true, force: true });
+}
+
+/**
+ * What: Destroys an encrypted case (format 2) by destroying its keys: every
+ *   key envelope, the case key's passphrase file, the case's own key and the
+ *   sealed key shares. The encrypted data and the seal stay.
+ * Why: In format 2 each file key exists only in its envelopes; without them
+ *   no key anyone still holds (personal keys, passphrase, paper shares)
+ *   opens anything. The seal then shows, without any key, that the case
+ *   existed, when it was destroyed, and that nothing changed afterwards.
+ * Security/quality:
+ *   - Proof of authority before anything is touched: k key shares where the
+ *     case has shares (variants A and B), otherwise a key; either way the
+ *     key must really open this case's log envelope, so self-made shares
+ *     fail. The user must also repeat the case identifier.
+ *   - Plain working folders left by failed captures stop the destruction,
+ *     so no readable capture survives it unnoticed.
+ *   - The "destroyed" seal line is written first (atomic rename, refused if
+ *     the seal changed meanwhile), then the keys are shredded. If this is
+ *     cut short, the seal check reports an unfinished destruction and a
+ *     second run finishes it.
+ *   - The reason (note) is public: it stays readable without a key.
+ */
+export async function destroyCase(
+  dir: string,
+  keys: CaseKeys,
+  options: { readonly confirm: string; readonly note?: string; readonly stamp?: (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>; readonly lists?: TrustedLists },
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ destroyed: number; seq: number; resumed?: true; stampedAt?: Date; stampFailed?: true }> {
+  const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { format?: string; shares?: { k: number } } };
+  if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
+  if (info.encrypted.format !== FORMAT_V2) throw new CryptError('old-format', dir);
+  if (options.confirm !== info.caseId) throw new CryptError('not-confirmed', info.caseId);
+  const seal = await checkSeal(dir, options.lists);
+  const text = await readFile(join(dir, SEAL_FILE), 'utf8');
+  const lines = text.split('\n').filter((l) => l !== '');
+  let seq = lines.length;
+  let doomed: string[];
+  let resumed = false;
+  if (seal.destroyed?.unfinished === true) {
+    // Finishing an earlier, cut-short destruction: the authority was proven
+    // then and the line is written; only leftovers remain to be removed.
+    resumed = true;
+    doomed = await leftovers(dir);
+  } else {
+    if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
+    if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
+    const work = (await leftovers(dir)).filter((n) => n.startsWith('.work-'));
+    if (work.length > 0) throw new CryptError('work-left', work.join(', '));
+    let opening: OpeningKeys;
+    if (info.encrypted.shares !== undefined) {
+      if ((keys.shares ?? []).length === 0) throw new CryptError('needs-shares', String(info.encrypted.shares.k));
+      opening = await openingKeys(dir, info.caseId, { shares: keys.shares ?? [] });
+    } else opening = await openingKeys(dir, info.caseId, keys);
+    const envelope = JSON.parse(await readFile(join(dir, envelopeName(LOG_AGE)), 'utf8')) as Envelope;
+    const fileKey = await fileKeyOf(envelope, opening, env).catch((error: unknown) => {
+      if (error instanceof KeyError && error.reason === 'no-mceliece') throw error;
+      return undefined;
+    });
+    if (fileKey === undefined) throw new CryptError('wrong-key', dir);
+    const seals = lines.map((l) => JSON.parse(l) as SealLine);
+    const lastLocked = [...seals].reverse().find((x) => x.action === 'locked');
+    const files: Record<string, string> = {};
+    const named = new Set<string>();
+    for (const [name, hash] of Object.entries(lastLocked?.files ?? {})) {
+      if (isKeyFile(name)) named.add(name);
+      else files[name] = hash;
+    }
+    for (const folder of KEY_FOLDERS) for (const n of await readdir(join(dir, folder)).catch(() => [] as string[])) named.add(`${folder}/${n}`);
+    doomed = [...named].sort();
+    const last = seals[seals.length - 1] as SealLine;
+    const now = new Date();
+    const note = options.note?.trim().slice(0, 500);
+    seq = lines.length + 1;
+    const line = sealLine({
+      schema: 'print-to-pdf/case-seal' as const,
+      schemaVersion: 1 as const,
+      seq,
+      caseId: info.caseId,
+      at: formatIsoWithOffset(now, localOffsetMinutes(now)),
+      action: 'destroyed' as const,
+      members: last.members,
+      root: last.root,
+      files,
+      destroyed: doomed,
+      ...(note === undefined || note === '' ? {} : { note }),
+      prev: sha(lines[lines.length - 1] as string),
+    });
+    const tmp = join(dir, `${SEAL_FILE}.${randomUUID()}.tmp`);
+    await writeFile(tmp, `${[...lines, line].join('\n')}\n`, { flag: 'wx', mode: 0o644 });
+    // Refuse if another run (for example a keyless capture) changed the
+    // seal since it was read; nothing has been destroyed yet.
+    if ((await readFile(join(dir, SEAL_FILE), 'utf8')) !== text) {
+      await rm(tmp, { force: true });
+      throw new CryptError('broken', 'the case changed meanwhile; please try again');
+    }
+    await rename(tmp, join(dir, SEAL_FILE));
+    lines.push(line);
+  }
+  for (const folder of KEY_FOLDERS) await shred(join(dir, folder));
+  for (const n of await readdir(dir)) if (n.startsWith('.work-')) await shred(join(dir, n));
+  const result = { destroyed: doomed.length, seq, ...(resumed ? { resumed: true as const } : {}) };
+  // The time-stamp is extra evidence; once the line is written, a failure
+  // here never hides that the destruction happened.
+  if (options.stamp === undefined) return result;
+  const stampFile = join(dir, SEAL_STAMPS, `seal-${seq}.tsr`);
+  if (await stat(stampFile).then(() => true, () => false)) return result;
+  try {
+    const got = await options.stamp(new TextEncoder().encode(lines[seq - 1] as string));
+    if (got === undefined) return { ...result, stampFailed: true };
+    await mkdir(join(dir, SEAL_STAMPS), { recursive: true });
+    await writeFile(stampFile, got.response, { flag: 'wx', mode: 0o644 });
+    return { ...result, stampedAt: got.genTime };
+  } catch {
+    return { ...result, stampFailed: true };
   }
 }

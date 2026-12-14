@@ -21,7 +21,7 @@ import { after, describe, it } from 'node:test';
 import { generateHybridIdentity, generateIdentity, identityToRecipient } from 'age-encryption';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase } from '../src/casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase } from '../src/casecrypt.ts';
 import { fileKeyOf, KeyError, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
@@ -209,6 +209,70 @@ describe('encrypted case files (format 2)', () => {
     await assert.rejects(openCase(join(root, 'locked-new'), join(root, 'open-new-old'), { identities: [oldKey.identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
     assert.equal((await checkSeal(locked)).ok, true, 'the old case is left as it is');
     assert.deepEqual(await readdir(tmpdir()).then((n) => n.filter((x) => x.startsWith('ptp-rekey-'))), [], 'no plain staging folder is left');
+  });
+
+  it('destroys a case by destroying its keys: nobody can open it, the seal records it', async () => {
+    const plain = await plainCase();
+    const me = await pqPair();
+    const pass = 'long enough passphrase for the case key';
+    const locked = join(root, 'locked-destroy');
+    const made = await encryptCase(plain, locked, { recipients: [me.recipient], passphrase: pass });
+    await assert.rejects(destroyCase(locked, { identities: [me.identity] }, { confirm: 'wrong' }), (e: unknown) => e instanceof CryptError && e.reason === 'not-confirmed');
+    await assert.rejects(destroyCase(locked, { identities: [(await pqPair()).identity] }, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
+    const r = await destroyCase(locked, { identities: [me.identity] }, { confirm: made.caseId, note: 'retention period over' });
+    assert.ok(r.destroyed >= 4);
+    for (const gone of ['keys', 'casekey', 'shares']) assert.equal(await stat(join(locked, gone)).then(() => true, () => false), false, gone);
+    const seal = await checkSeal(locked);
+    assert.equal(seal.ok, true, seal.problem);
+    assert.ok(seal.destroyed !== undefined);
+    for (const keys of [{ identities: [me.identity] }, { passphrase: pass }]) {
+      await assert.rejects(openCase(locked, join(root, `open-destroyed-${Object.keys(keys)[0]}`), keys), (e: unknown) => e instanceof CryptError && e.reason === 'destroyed');
+    }
+    await assert.rejects(resealCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'destroyed');
+    await assert.rejects(appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'destroy-extra-')), 6), {}), (e: unknown) => e instanceof CryptError && e.reason === 'destroyed');
+    // Keys that come back (any name), or a line after the destruction, break the seal.
+    await mkdir(join(locked, 'keys'));
+    await writeFile(join(locked, 'keys', 'items__new.age.json'), '{}');
+    const back = await checkSeal(locked);
+    assert.equal(back.ok, false);
+    assert.equal(back.destroyed?.unfinished, true);
+    // A second run finishes the job without any key.
+    const again = await destroyCase(locked, {}, { confirm: made.caseId });
+    assert.equal(again.resumed, true);
+    assert.equal((await checkSeal(locked)).ok, true);
+    // Cutting off the destruction line while its stamp file stays is noticed.
+    await mkdir(join(locked, 'seal-stamps'), { recursive: true });
+    await writeFile(join(locked, 'seal-stamps', 'seal-99.tsr'), 'x');
+    assert.match((await checkSeal(locked)).problem ?? '', /missing seal line/u);
+    await rm(join(locked, 'seal-stamps', 'seal-99.tsr'));
+    const text = await readFile(join(locked, 'seal.jsonl'), 'utf8');
+    await writeFile(join(locked, 'seal.jsonl'), text.replace(/"action":"destroyed"/u, '"action":"locked"'));
+    assert.equal((await checkSeal(locked)).ok, false);
+    await writeFile(join(locked, 'seal.jsonl'), text);
+    const schema = JSON.parse(await readFile(new URL('../../../schema/case-seal-v1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+    for (const line of text.split('\n').filter((l) => l !== '')) assert.deepEqual(checkSchema(JSON.parse(line), schema), []);
+  });
+
+  it('needs k key shares to destroy a case that has shares', async () => {
+    const holders = await Promise.all([1, 2].map(pqPair));
+    const me = await pqPair();
+    const locked = join(root, 'locked-destroy-a');
+    const made = await encryptCase(await plainCase(), locked, { recipients: [me.recipient], shares: { k: 2, holders: holders.map((h) => h.recipient), plainCount: 1, plainOut: join(root, 'destroy-paper'), variant: 'A' } });
+    await assert.rejects(destroyCase(locked, { identities: [me.identity] }, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'needs-shares');
+    const paper = await readFile(made.plainShares?.[0] as string, 'utf8');
+    const s1 = await holderShare(locked, 1, (holders[0] as { identity: string }).identity);
+    await assert.rejects(destroyCase(locked, { shares: [paper] }, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'bad-share');
+    // Self-made shares that agree with each other but not with the case are refused.
+    const fake = await encryptCase(await plainCase(), join(root, 'locked-destroy-fake'), { recipients: [me.recipient], shares: { k: 2, holders: [], plainCount: 2, plainOut: join(root, 'destroy-fake-paper'), variant: 'A' } });
+    const forged = await Promise.all((fake.plainShares ?? []).map(async (f) => (await readFile(f, 'utf8')).replaceAll(fake.caseId, made.caseId)));
+    await assert.rejects(destroyCase(locked, { shares: forged }, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && (e.reason === 'wrong-key' || e.reason === 'bad-share'));
+    assert.equal((await checkSeal(locked)).destroyed, undefined);
+    // A plain working folder left by a failed capture stops the destruction.
+    await mkdir(join(locked, '.work-test'));
+    await assert.rejects(destroyCase(locked, { shares: [paper, paper] }, { confirm: made.caseId }), (e: unknown) => e instanceof CryptError && e.reason === 'work-left');
+    await rm(join(locked, '.work-test'), { recursive: true });
+    assert.ok((await destroyCase(locked, { shares: [s1, paper] }, { confirm: made.caseId })).destroyed > 0);
+    await assert.rejects(openCase(locked, join(root, 'open-destroyed-a'), { identities: [me.identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'destroyed');
   });
 
   it('refuses high-risk captures outside an encrypted case and opens new cases encrypted', async () => {
