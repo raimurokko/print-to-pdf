@@ -400,7 +400,9 @@ print-to-pdf case open /Volumes/Stick/Harbour ~/Work/Harbour --share part1.json 
 - **Variants with shares:** `--variant A` (default) next to personal keys – for emergencies, unsealing, deletion; `--variant B` **only** with shares – nobody can open the case alone. Shares can also be encrypted to holders' recipients (`--holder <recipient>`).
 - **Classic McEliece** needs three small libmceliece programs. They come with every release (`mceliece-tools-…-darwin-arm64.tar.gz`, `…-linux-x64.tar.gz`, with build provenance). Unpack and set `PRINT_TO_PDF_MCELIECE_DIR` to their `bin` folder. On Windows: through WSL. Build them yourself: `scripts/build-mceliece.sh` (pinned sources with checksums; on macOS with a small patch that is published alongside).
 - **Secret keys** (`*.key`) are too large for some keychains: keep them on an encrypted stick (`--key-file`). A plain age key or the case key also works through `--identity keychain:…`.
-- Case files from version 0.18 (format 1) stay readable and checkable.
+- **Purely symmetric afterwards:** captures made without a key are sealed to the case's own recipient (pq+mce). Whoever holds the case key makes them purely symmetric again with `print-to-pdf case reseal <case> --passphrase …` (or `--share …`); the data stays unchanged, the seal records the step.
+- **Changing keys:** `print-to-pdf case rekey <case> <new folder> --key-file old.key --recipient new.key.pub [--new-passphrase …] [--shares …]` writes the case with new recipients, passphrase or shares into a new folder – for example when someone leaves or a key was lost. Log, root and time-stamps stay the same. The old case stays until you delete it. Meanwhile the case is briefly plain text in a private staging folder – use it only with disk encryption.
+- Case files from version 0.18 (format 1) stay readable and checkable; `case rekey` moves them to the new format.
 - Plain text cannot be deleted reliably on SSDs – use your operating system's encryption (FileVault, BitLocker, LUKS) as the base layer.
 
 ## 4. What is saved

@@ -21,7 +21,7 @@ import { after, describe, it } from 'node:test';
 import { generateHybridIdentity, generateIdentity, identityToRecipient } from 'age-encryption';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase } from '../src/casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase } from '../src/casecrypt.ts';
 import { fileKeyOf, KeyError, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
@@ -174,6 +174,41 @@ describe('encrypted case files (format 2)', () => {
     assert.deepEqual(await openCase(locked, join(root, 'open-append'), { identities: [me.identity] }), { members: 3, root: added.event.root });
     // The case key (here through the passphrase) also opens captures added without it.
     assert.deepEqual(await openCase(locked, join(root, 'open-append-pass'), { passphrase: 'long enough passphrase for the case key' }), { members: 3, root: added.event.root });
+  });
+
+  it('reseals captures added without a key, so the case key alone opens them', async () => {
+    const plain = await plainCase();
+    const me = await pqPair();
+    const pass = 'long enough passphrase for the case key';
+    const locked = join(root, 'locked-reseal');
+    await encryptCase(plain, locked, { recipients: [me.recipient], passphrase: pass });
+    await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'reseal-extra-')), 5), {});
+    const itemEnvelopes = async (): Promise<Envelope[]> => Promise.all((await readdir(join(locked, 'keys'))).filter((n) => n.startsWith('items__') || n.startsWith('log__')).map(async (n) => JSON.parse(await readFile(join(locked, 'keys', n), 'utf8')) as Envelope));
+    assert.ok((await itemEnvelopes()).some((e) => e.caseKey === undefined), 'appended files lack the case key at first');
+    await assert.rejects(resealCase(locked, { identities: [me.identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'no-key');
+    const r = await resealCase(locked, { passphrase: pass });
+    assert.equal(r.resealed, 2);
+    assert.ok((await itemEnvelopes()).every((e) => e.caseKey !== undefined));
+    const seal = await checkSeal(locked);
+    assert.equal(seal.ok, true, seal.problem);
+    assert.match(await readFile(join(locked, 'seal.jsonl'), 'utf8'), /"reason":"resealed"/u);
+    assert.equal((await resealCase(locked, { passphrase: pass })).resealed, 0);
+    assert.equal((await openCase(locked, join(root, 'open-resealed'), { passphrase: pass })).members, 3);
+  });
+
+  it('rekeys a case to new recipients, keeping its log and root', async () => {
+    const plain = await plainCase();
+    const oldKey = await pqPair();
+    const newKey = await pqPair();
+    const locked = join(root, 'locked-old');
+    const made = await encryptCase(plain, locked, { recipients: [oldKey.recipient] });
+    const moved = await rekeyCase(locked, join(root, 'locked-new'), { identities: [oldKey.identity] }, { recipients: [newKey.recipient] });
+    assert.equal(moved.root, made.root);
+    assert.equal(moved.caseId, made.caseId);
+    assert.equal((await openCase(join(root, 'locked-new'), join(root, 'open-new'), { identities: [newKey.identity] })).members, 2);
+    await assert.rejects(openCase(join(root, 'locked-new'), join(root, 'open-new-old'), { identities: [oldKey.identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
+    assert.equal((await checkSeal(locked)).ok, true, 'the old case is left as it is');
+    assert.deepEqual(await readdir(tmpdir()).then((n) => n.filter((x) => x.startsWith('ptp-rekey-'))), [], 'no plain staging folder is left');
   });
 
   it('refuses high-risk captures outside an encrypted case and opens new cases encrypted', async () => {

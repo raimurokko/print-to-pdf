@@ -105,6 +105,8 @@ export interface SealLine {
   readonly root: string;
   /** For "locked": hashes of every encrypted file. */
   readonly files?: Readonly<Record<string, string>>;
+  /** For "locked": why the files changed (absent when the case was first locked). */
+  readonly reason?: 'appended' | 'resealed';
   readonly prev: string | null;
   readonly sha256: string;
 }
@@ -452,6 +454,38 @@ async function caseKeyFromShares(caseId: string, shares: readonly string[]): Pro
 }
 
 /**
+ * What: Works out every key the user holds for a format 2 case: the case
+ *   key (given, from the passphrase or from shares), the case's own
+ *   recipient that the case key unlocks, and personal keys.
+ * Why: Opening and resealing need the same keys.
+ * Security/quality: A wrong passphrase or case key is reported as such;
+ *   keys stay in memory only.
+ */
+async function openingKeys(dir: string, caseId: string, keys: CaseKeys, external?: (data: Uint8Array) => Promise<Uint8Array>): Promise<OpeningKeys> {
+  let caseKey: string | undefined = keys.caseKeys?.[0];
+  if (keys.passphrase !== undefined) {
+    try {
+      caseKey = new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, CASEKEY_PASS))), keys.passphrase));
+    } catch {
+      throw new CryptError('wrong-key', 'passphrase');
+    }
+  }
+  if ((keys.shares ?? []).length > 0) caseKey = await caseKeyFromShares(caseId, keys.shares ?? []);
+  let own: OpeningKeys = {};
+  if (caseKey !== undefined) {
+    const wrapped = await readFile(join(dir, CASE_RECIPIENT)).catch(() => undefined);
+    if (wrapped !== undefined) {
+      try {
+        own = parseSecret(new TextDecoder().decode(await openWithKey(new Uint8Array(wrapped), caseKey)));
+      } catch {
+        throw new CryptError('wrong-key', 'case key');
+      }
+    }
+  }
+  return joinKeys(own, caseKey === undefined ? {} : { caseKey }, { pqIdentities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] }, external === undefined ? {} : { pqExternal: external });
+}
+
+/**
  * What: Opens an encrypted case into a new plain case folder and checks it.
  * Why: To work with a case again, or to hand it over in plain form.
  * Security/quality: The seal is checked first; each decrypted log line
@@ -476,32 +510,7 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
   let openFile: (name: string) => Promise<Uint8Array>;
   if ((info.encrypted as { format?: string }).format === FORMAT_V2) {
     // Format 2: find each file's key in its envelope, then open it.
-    let caseKey: string | undefined = keys.caseKeys?.[0];
-    if (keys.passphrase !== undefined) {
-      try {
-        caseKey = new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, CASEKEY_PASS))), keys.passphrase));
-      } catch {
-        throw new CryptError('wrong-key', 'passphrase');
-      }
-    }
-    if ((keys.shares ?? []).length > 0) caseKey = await caseKeyFromShares(info.caseId, keys.shares ?? []);
-    let own: OpeningKeys = {};
-    if (caseKey !== undefined) {
-      const wrapped = await readFile(join(dir, CASE_RECIPIENT)).catch(() => undefined);
-      if (wrapped !== undefined) {
-        try {
-          own = parseSecret(new TextDecoder().decode(await openWithKey(new Uint8Array(wrapped), caseKey)));
-        } catch {
-          throw new CryptError('wrong-key', 'case key');
-        }
-      }
-    }
-    const opening = joinKeys(
-      own,
-      caseKey === undefined ? {} : { caseKey },
-      { pqIdentities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] },
-      external === undefined ? {} : { pqExternal: external },
-    );
+    const opening = await openingKeys(dir, info.caseId, keys, external);
     if (opening.caseKey === undefined && (opening.pqIdentities ?? []).length === 0 && (opening.mceSecretKeys ?? []).length === 0 && external === undefined) throw new CryptError('no-key', dir);
     openFile = async (name) => {
       const envelope = JSON.parse(await readFile(join(dir, envelopeName(name)), 'utf8')) as Envelope;
@@ -665,10 +674,83 @@ export async function appendToEncryptedCase(
     out.push(sealLine({ ...body, seq: out.length + 1, prev: sha(out[out.length - 1] as string) } as Omit<SealLine, 'sha256'>));
   };
   push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at: event.at, action: 'event', eventSha256: sha(next.line), change: 'added', captureId, manifestSha256: sha(manifest), members: event.members, root: event.root });
-  push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at: event.at, action: 'locked', members: event.members, root: event.root, files: { ...previousFiles, ...Object.fromEntries(Object.entries(newFiles).map(([name, data]) => [name, sha(data)])) } });
+  push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at: event.at, action: 'locked', reason: 'appended', members: event.members, root: event.root, files: { ...previousFiles, ...Object.fromEntries(Object.entries(newFiles).map(([name, data]) => [name, sha(data)])) } });
   // Written to a new file and then renamed, so a crash never leaves half a seal.
   const tmp = join(dir, `${SEAL_FILE}.${randomUUID()}.tmp`);
   await writeFile(tmp, `${out.join('\n')}\n`, { flag: 'wx', mode: 0o644 });
   await rename(tmp, join(dir, SEAL_FILE));
   return { event, ...(stampedAt === undefined ? {} : { stampedAt }), ...(stampFailed ? { stampFailed: true as const } : {}) };
+}
+
+/**
+ * What: Gives every file that lacks one an envelope for the symmetric case
+ *   key, so the case key alone opens the whole case without any public-key
+ *   method; the data files stay as they are.
+ * Why: Captures added without a key are sealed only to public recipients
+ *   (the case's own one included). Whoever holds the case key can make them
+ *   purely symmetric again.
+ * Security/quality: The seal must be intact; every file key is checked by
+ *   opening its file; envelopes are replaced through a new file and a
+ *   rename; the seal gets a "locked" line with the new hashes and the
+ *   reason "resealed". Key shares stay sealed to their holders only.
+ */
+export async function resealCase(dir: string, keys: CaseKeys, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<{ resealed: number }> {
+  const seal = await checkSeal(dir, lists);
+  if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
+  const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { format?: string } };
+  if (info.encrypted?.format !== FORMAT_V2) throw new CryptError('not-encrypted', 'reseal needs format 2; use case rekey first');
+  const opening = await openingKeys(dir, info.caseId, keys);
+  if (opening.caseKey === undefined) throw new CryptError('no-key', 'reseal needs the case key (passphrase or shares)');
+  const lines = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '');
+  const seals = lines.map((l) => JSON.parse(l) as SealLine);
+  const lastLocked = [...seals].reverse().find((x) => x.action === 'locked');
+  const files: Record<string, string> = { ...(lastLocked?.files ?? {}) };
+  let resealed = 0;
+  for (const name of Object.keys(files).filter((n) => n.startsWith(`${KEYS}/`) && !n.startsWith(`${KEYS}/${SHARES}__`))) {
+    const envelope = JSON.parse(await readFile(join(dir, name), 'utf8')) as Envelope;
+    if (envelope.caseKey !== undefined) continue;
+    const fileKey = await fileKeyOf(envelope, opening, env);
+    if (fileKey === undefined) throw new CryptError('wrong-key', envelope.file);
+    // The key must really open its file before the new envelope is written.
+    await openWithKey(new Uint8Array(await readFile(join(dir, envelope.file))), fileKey);
+    const updated: Envelope = { ...envelope, caseKey: Buffer.from(await lockWithKey(new TextEncoder().encode(fileKey), opening.caseKey, true)).toString('base64') };
+    const data = new TextEncoder().encode(`${JSON.stringify(updated)}\n`);
+    const tmp = join(dir, `${name}.${randomUUID()}.tmp`);
+    await writeFile(tmp, data, { flag: 'wx', mode: 0o644 });
+    await rename(tmp, join(dir, name));
+    files[name] = sha(data);
+    resealed += 1;
+  }
+  if (resealed === 0) return { resealed };
+  const last = seals[seals.length - 1] as SealLine;
+  const now = new Date();
+  const body = { schema: 'print-to-pdf/case-seal' as const, schemaVersion: 1 as const, seq: lines.length + 1, caseId: info.caseId, at: formatIsoWithOffset(now, localOffsetMinutes(now)), action: 'locked' as const, reason: 'resealed' as const, members: last.members, root: last.root, files, prev: sha(lines[lines.length - 1] as string) };
+  const tmp = join(dir, `${SEAL_FILE}.${randomUUID()}.tmp`);
+  await writeFile(tmp, `${[...lines, sealLine(body)].join('\n')}\n`, { flag: 'wx', mode: 0o644 });
+  await rename(tmp, join(dir, SEAL_FILE));
+  return { resealed };
+}
+
+/**
+ * What: Writes an encrypted case anew into another folder, with other
+ *   recipients, passphrase or shares; also turns format 1 into format 2.
+ * Why: People leave or join, keys get lost or exposed, and older cases
+ *   should move to the format without lattice dependence.
+ * Security/quality: The case is opened (and fully checked) into a private
+ *   temporary folder, encrypted into the target and the temporary folder
+ *   removed; the case log, its time-stamps and the case identity stay the
+ *   same. The old case is left as it is (deleting it is the user's step).
+ *   Plain text touches the disk briefly; the guide asks for disk
+ *   encryption.
+ */
+export async function rekeyCase(dir: string, target: string, keys: CaseKeys, next: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<Awaited<ReturnType<typeof encryptCase>>> {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const staging = await mkdtemp(join(tmpdir(), 'ptp-rekey-'));
+  try {
+    await openCase(dir, join(staging, 'case'), keys, lists);
+    return await encryptCase(join(staging, 'case'), target, next, lists, env);
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
 }

@@ -29,7 +29,7 @@ import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qual
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, readCase, recordCaptured, removeOrNote } from './case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase } from './casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase } from './casecrypt.ts';
 import { joinKeys, KeyError, makeKeyFiles, parseRecipient, parseSecret, type PublicRecipient } from './casekeys.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
@@ -307,6 +307,44 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
         return out;
       };
+      // Opening keys from references and key files: age identities, key
+      // files with McEliece keys, or the case key itself.
+      const openingOf = async (): Promise<Parameters<typeof openCase>[2]> => {
+        const sets = [...(await Promise.all((c.identities ?? []).map(async (ref) => parseSecret(await secret(ref))))), ...(await Promise.all((c.keyFiles ?? []).map(async (f) => parseSecret(await readFile(f, 'utf8')))))];
+        const all = joinKeys(...sets);
+        return {
+          identities: all.pqIdentities ?? [],
+          mceSecretKeys: all.mceSecretKeys ?? [],
+          ...(all.caseKey === undefined ? {} : { caseKeys: [all.caseKey] }),
+          ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
+          shares: await Promise.all((c.shareFiles ?? []).map((f) => readFile(f, 'utf8'))),
+          ...(c.ageIdentityFiles === undefined ? {} : { ageIdentityFiles: c.ageIdentityFiles }),
+        };
+      };
+      if (c.sub === 'reseal') {
+        const r = await resealCase(c.target, await openingOf(), lists, env);
+        io.out(m.caseResealed(c.target, r.resealed));
+        emit('case', { action: 'reseal', resealed: r.resealed });
+        return EXIT.ok;
+      }
+      if (c.sub === 'rekey') {
+        const made = await rekeyCase(
+          c.target,
+          c.args[0] as string,
+          await openingOf(),
+          {
+            recipients: await recipientsOf(c.recipients ?? []),
+            ...(c.newPassphrase === undefined ? {} : { passphrase: await secret(c.newPassphrase) }),
+            ...(c.shares === undefined ? {} : { shares: { k: c.shares.k, holders: await recipientsOf(c.shares.holders), variant: c.shares.variant, ...(c.shares.plainCount === undefined ? {} : { plainCount: c.shares.plainCount }), ...(c.shares.plainOut === undefined ? {} : { plainOut: c.shares.plainOut }) } }),
+          },
+          lists,
+          env,
+        );
+        for (const f of made.plainShares ?? []) io.out(m.plainShareWritten(f));
+        io.out(m.caseRekeyed(c.target, c.args[0] as string, made.members));
+        emit('case', { action: 'rekey', members: made.members, root: made.root, files: made.files });
+        return EXIT.ok;
+      }
       if (c.sub === 'encrypt' || c.sub === 'open') {
         if (c.sub === 'encrypt') {
           const made = await encryptCase(
