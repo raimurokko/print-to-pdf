@@ -86,7 +86,12 @@ export interface CliMessages {
   readonly caseOpenedPlain: (target: string, members: number) => string;
   readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseKeyWritten: (file: string, recipient: string) => string;
-  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program', detail: string) => string;
+  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left', detail: string) => string;
+  readonly destroyStamped: (time: string) => string;
+  readonly destroyStampFailed: string;
+  readonly destroyUnfinished: string;
+  readonly caseDestroyed: (dir: string, count: number) => string;
+  readonly sealDestroyed: (at: string, stampedAt: string | undefined, members: number) => string;
   readonly caseDone: (action: string, seq: number, members: number, root: string) => string;
   readonly caseOpened: (dir: string, caseId: string) => string;
   readonly caseStamped: (seq: number, time: string) => string;
@@ -183,6 +188,8 @@ const de: CliMessages = {
     '                        (angehängte Belege auch an den Akten-Schlüssel binden)',
     '        print-to-pdf case rekey <verschl. Akte> <Ziel> (Schlüssel zum Öffnen) --recipient … | --new-passphrase …',
     '                        (neu verschlüsseln; auch von Format 1 nach 2)',
+    '        print-to-pdf case destroy <verschl. Akte> --confirm <Kennung> [--share <Datei> … | --key-file …] [--note <Grund>]',
+    '                        (endgültig löschen durch Vernichten der Schlüssel; der Grund bleibt ohne Schlüssel lesbar)',
     '        print-to-pdf case open <verschl. Akte> <Ziel> --identity <Verweis> | --passphrase <Verweis>',
     '                        | --share <Datei> … | --age-identity <Datei>',
     '',
@@ -373,6 +380,13 @@ const de: CliMessages = {
       ? `Der Zielordner wird von ${service} abgeglichen (${where}). Belege würden auf fremde Server kopiert. Diese Schutzstufe speichert dort nicht. Bitte einen anderen Ordner wählen, oder bewusst --allow-synced-folder angeben.`
       : `Hinweis: Der Zielordner wird von ${service} abgeglichen (${where}). Alle Belege werden damit auch auf dessen Server kopiert.`,
   spotlightAdvice: 'Hinweis: Spotlight nimmt die Belege in seinen Suchindex auf. Ein Zielordner, dessen Name auf „.noindex“ endet (z. B. Belege.noindex), wird nicht erfasst.',
+  caseDestroyed: (dir, count) =>
+    `Akte ${dir} gelöscht: ${count} Schlüsseldatei(en) überschrieben und entfernt. Niemand kann die Daten mehr öffnen – auch nicht mit Passphrase, Teilschlüsseln oder persönlichen Schlüsseln. Achtung: Kopien der Akte oder Sicherungen (z. B. Time Machine) enthalten die Schlüssel weiter; bitte auch dort löschen. Das Siegel bleibt und belegt das Löschen.`,
+  sealDestroyed: (at, stamped, members) =>
+    `OK      Akte durch Vernichten der Schlüssel gelöscht am ${at}${stamped === undefined ? '' : ` (Zeitstempel ${stamped})`}. Siegel unversehrt; ${members} Beleg(e) waren enthalten und sind nicht mehr lesbar.`,
+  destroyStamped: (time) => `      Löschung mit Zeitstempel vom ${time}`,
+  destroyStampFailed: '      Löschung vermerkt, aber kein Zeitstempel erhalten. Ein neuer Aufruf von „case destroy“ holt ihn nach.',
+  destroyUnfinished: 'Das Löschen wurde nicht beendet (oder Schlüssel sind zurückgekehrt, z. B. aus einer Sicherung). „case destroy“ mit derselben Bestätigung beendet es.',
   caseResealed: (dir, count) =>
     count === 0 ? `Akte ${dir}: Alle Dateien lassen sich schon mit dem Akten-Schlüssel öffnen; nichts zu tun.` : `Akte ${dir}: ${count} Datei(en) zusätzlich mit dem Akten-Schlüssel umschlagen. Der Akten-Schlüssel öffnet jetzt alles rein symmetrisch.`,
   caseRekeyed: (from, to, members) => `Akte neu verschlüsselt nach ${to} (${members} Beleg(e)). Die alte Akte in ${from} bleibt unverändert; löschen Sie sie, wenn die neue geprüft ist.`,
@@ -409,8 +423,13 @@ const de: CliMessages = {
       exists: `Der Zielordner ist nicht leer: ${detail}`,
       broken: `Die Akte ist nicht unversehrt: ${detail}`,
       'age-program': `Das Programm age (mit Plugin) konnte nicht entschlüsseln: ${detail}`,
+      destroyed: `Diese Akte wurde am ${detail} durch Vernichten der Schlüssel gelöscht. Sie lässt sich nicht mehr öffnen oder ändern.`,
+      'not-confirmed': `Das Löschen ist endgültig. Bitte zur Bestätigung die Kennung der Akte angeben: --confirm ${detail}`,
+      'old-format': `Nur Akten im neuen Format lassen sich durch Vernichten der Schlüssel löschen. Bitte vorher „case rekey“ nutzen: ${detail}`,
+      'needs-shares': `Diese Akte hat Teilschlüssel. Zum Löschen braucht es ${detail} davon (--share).`,
+      'work-left': `In der Akte liegen noch unverschlüsselte Arbeitsordner von fehlgeschlagenen Erfassungen: ${detail}. Bitte erst ansehen und entfernen (oder neu erfassen); sonst blieben sie nach dem Löschen lesbar.`,
     })[reason],
-  badCase: 'Für case: init, add, remove, note, check, prove oder verify-proof, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
+  badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey oder destroy, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
@@ -527,6 +546,8 @@ const en: CliMessages = {
     '                        (also seal captures added later to the case key)',
     '       print-to-pdf case rekey <encrypted case> <target> (keys to open) --recipient … | --new-passphrase …',
     '                        (encrypt anew; also from format 1 to 2)',
+    '       print-to-pdf case destroy <encrypted case> --confirm <identifier> [--share <file> … | --key-file …] [--note <reason>]',
+    '                        (delete for good by destroying the keys; the reason stays readable without a key)',
     '       print-to-pdf case open <encrypted case> <target> --identity <ref> | --passphrase <ref>',
     '                        | --share <file> … | --age-identity <file>',
     '',
@@ -716,6 +737,13 @@ const en: CliMessages = {
       ? `The output folder is kept in step by ${service} (${where}). Captures would be copied to outside servers. This protection level does not save there. Please choose another folder, or knowingly add --allow-synced-folder.`
       : `Note: the output folder is kept in step by ${service} (${where}). Every capture is copied to its servers too.`,
   spotlightAdvice: 'Note: Spotlight adds the captures to its search index. An output folder whose name ends in ".noindex" (for example Evidence.noindex) is left out.',
+  caseDestroyed: (dir, count) =>
+    `Case ${dir} destroyed: ${count} key file(s) overwritten and removed. Nobody can open the data any more – not with the passphrase, key shares or personal keys. Note: copies of the case or backups (for example Time Machine) still hold the keys; please delete them there too. The seal stays and records the destruction.`,
+  sealDestroyed: (at, stamped, members) =>
+    `OK      Case destroyed by destroying its keys on ${at}${stamped === undefined ? '' : ` (time-stamp ${stamped})`}. Seal intact; it held ${members} capture(s), which can no longer be read.`,
+  destroyStamped: (time) => `      Destruction time-stamped at ${time}`,
+  destroyStampFailed: '      Destruction recorded, but no time-stamp received. Running "case destroy" again adds it.',
+  destroyUnfinished: 'The destruction did not finish (or keys came back, for example from a backup). Running "case destroy" with the same confirmation finishes it.',
   caseResealed: (dir, count) =>
     count === 0 ? `Case ${dir}: every file already opens with the case key; nothing to do.` : `Case ${dir}: ${count} file(s) now also sealed to the case key. The case key now opens everything purely symmetrically.`,
   caseRekeyed: (from, to, members) => `Case encrypted anew into ${to} (${members} capture(s)). The old case in ${from} is left as it is; delete it once the new one is checked.`,
@@ -752,8 +780,13 @@ const en: CliMessages = {
       exists: `The target folder is not empty: ${detail}`,
       broken: `The case is not intact: ${detail}`,
       'age-program': `The age program (with plugin) could not decrypt: ${detail}`,
+      destroyed: `This case was destroyed on ${detail} by destroying its keys. It can no longer be opened or changed.`,
+      'not-confirmed': `Destroying is final. Please repeat the case identifier to confirm: --confirm ${detail}`,
+      'old-format': `Only cases in the new format can be destroyed by destroying their keys. Please run "case rekey" first: ${detail}`,
+      'needs-shares': `This case has key shares. Destroying it needs ${detail} of them (--share).`,
+      'work-left': `The case still holds unencrypted working folders from failed captures: ${detail}. Please look at them and remove them (or capture again) first; otherwise they would stay readable after the destruction.`,
     })[reason],
-  badCase: 'For case: init, add, remove, note, check, prove or verify-proof, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. Not --case and --out together.',
+  badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey or destroy, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,

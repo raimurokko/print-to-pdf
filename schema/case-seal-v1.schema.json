@@ -37,7 +37,8 @@
     "action": {
       "enum": [
         "event",
-        "locked"
+        "locked",
+        "destroyed"
       ]
     },
     "eventSha256": {
@@ -89,6 +90,17 @@
         "resealed"
       ],
       "description": "For later 'locked' lines: why files changed."
+    },
+    "destroyed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "For a final 'destroyed' line: the key files (envelopes, case key, sealed shares) that were overwritten and removed. 'files' then lists what stays (encrypted data, public recipients). No line may follow; an optional RFC 3161 time-stamp over the exact line lies in seal-stamps/seal-<seq>.tsr."
+    },
+    "note": {
+      "type": "string",
+      "description": "For 'destroyed': the reason the user gave."
     }
   }
 }

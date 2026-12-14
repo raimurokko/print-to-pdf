@@ -29,7 +29,7 @@ import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qual
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, readCase, recordCaptured, removeOrNote } from './case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase } from './casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase } from './casecrypt.ts';
 import { joinKeys, KeyError, makeKeyFiles, parseRecipient, parseSecret, type PublicRecipient } from './casekeys.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
@@ -284,12 +284,13 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       }
       if (c.sub === 'check' && (await isEncryptedCase(c.target))) {
         const r = await checkSeal(c.target, lists);
-        if (r.ok) io.out(m.sealOk(r.members, r.events, r.root ?? '', r.stamps.valid));
+        if (r.ok) io.out(r.destroyed === undefined ? m.sealOk(r.members, r.events, r.root ?? '', r.stamps.valid) : m.sealDestroyed(r.destroyed.at, r.destroyed.stampedAt === undefined ? undefined : formatIsoWithOffset(r.destroyed.stampedAt, localOffsetMinutes(r.destroyed.stampedAt)), r.members));
         else {
           io.err(m.caseCheckBad);
           io.err(m.caseCheckDetail('log', r.problem ?? `${r.stamps.invalid}`));
+          if (r.destroyed?.unfinished === true) io.err(m.destroyUnfinished);
         }
-        emit('case', { action: 'check', encrypted: true, ok: r.ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
+        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ok: r.ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
         return r.ok ? EXIT.ok : EXIT.someFailed;
       }
       // Secrets are read once, from references only, and never printed.
@@ -321,6 +322,16 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           ...(c.ageIdentityFiles === undefined ? {} : { ageIdentityFiles: c.ageIdentityFiles }),
         };
       };
+      if (c.sub === 'destroy') {
+        const made = await singleStamper();
+        if (typeof made === 'number') return made;
+        const r = await destroyCase(c.target, await openingOf(), { confirm: c.confirm ?? '', ...(c.note === undefined ? {} : { note: c.note }), ...(made.stamper === undefined ? {} : { stamp: made.stamper }), ...(lists === undefined ? {} : { lists }) }, env);
+        io.out(m.caseDestroyed(c.target, r.destroyed));
+        if (r.stampedAt !== undefined) io.out(m.destroyStamped(formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
+        if (r.stampFailed === true) io.err(m.destroyStampFailed);
+        emit('case', { action: 'destroy', destroyed: r.destroyed, seq: r.seq, ...(r.resumed === true ? { resumed: true } : {}), ...(r.stampedAt === undefined ? {} : { stampedAt: formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt)) }), ...(r.stampFailed === true ? { stampFailed: true } : {}) });
+        return EXIT.ok;
+      }
       if (c.sub === 'reseal') {
         const r = await resealCase(c.target, await openingOf(), lists, env);
         io.out(m.caseResealed(c.target, r.resealed));
@@ -604,6 +615,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     try {
       if (await isEncryptedCase(options.caseDir)) {
         const seal = await checkSeal(options.caseDir);
+        if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
         if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
         encryptedCase = true;
         folder = join(options.caseDir, `.work-${randomUUID()}`);
