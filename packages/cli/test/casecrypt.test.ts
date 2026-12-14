@@ -448,12 +448,15 @@ describe('encrypted case files (format 2)', () => {
     await plantRecipient(JSON.stringify(stripped));
     assert.equal((await checkSeal(locked)).signature?.state, 'none');
     assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.problem, 'no-signing');
-    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'not-anchored');
+    // The case's own key still names the signing key: the downgrade is found
+    // at once (before anything about adding a key is considered).
+    await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'state-changed');
     // Even when asked to add a key: the case's own key (wrapped with the
     // case key) names the signing key, so the downgrade is found.
     await makeOld(locked);
     await plantRecipient(await readFile(join(locked, 'case.json'), 'utf8'));
     await assert.rejects(signCase(locked, { passphrase: pass }, undefined, process.env, undefined, true), (e: unknown) => e instanceof CryptError && e.reason === 'state-changed');
+    await assert.rejects(resealCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && (e.reason === 'state-changed' || e.reason === 'signature'));
     await restore();
     // Key swap: another public key in case.json, signed by the attacker.
     const swap = newSigningKey();
