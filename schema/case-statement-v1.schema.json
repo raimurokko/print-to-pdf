@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-statement-v1.schema.json",
+  "title": "Signed statement of an encrypted case's public state",
+  "description": "Stored as signatures/<seq>.json in an encrypted case. 'signed' is the exact JSON text of 'statement' that the SLH-DSA-SHA2-128s signature covers (key in case.json encrypted.signing). A checker verifies the signature, that the seal line number seq has the hash sealLineSha256, that case.json and every recipients/ file still have the listed hashes, and that only lines written by captures without a key follow.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "statement",
+    "signature",
+    "signed"
+  ],
+  "properties": {
+    "statement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "schemaVersion",
+        "caseId",
+        "seq",
+        "sealLineSha256",
+        "caseJsonSha256",
+        "recipients",
+        "stamps",
+        "at"
+      ],
+      "properties": {
+        "schema": {
+          "const": "print-to-pdf/case-statement"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "caseId": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sealLineSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "caseJsonSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "sha256"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "description": "The recipient files case.json names."
+        },
+        "at": {
+          "type": "string"
+        },
+        "stamps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "sha256"
+            ],
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
+            }
+          },
+          "description": "Every time-stamp file of the seal at that moment."
+        }
+      }
+    },
+    "signature": {
+      "type": "string",
+      "description": "Base64 of the 7856-byte signature."
+    },
+    "signed": {
+      "type": "string"
+    }
+  }
+}

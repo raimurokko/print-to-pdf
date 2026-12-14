@@ -87,9 +87,11 @@
     "reason": {
       "enum": [
         "appended",
-        "resealed"
+        "confirmed",
+        "resealed",
+        "signing-key"
       ],
-      "description": "For later 'locked' lines: why files changed."
+      "description": "For later 'locked' lines: why files changed ('appended': a capture added without a key; 'resealed'; 'signing-key': a case from before signatures got its signing key; 'confirmed': a key holder opened, checked and signed the captures added without a key)."
     },
     "destroyed": {
       "type": "array",
@@ -101,6 +103,11 @@
     "note": {
       "type": "string",
       "description": "For 'destroyed': the reason the user gave."
+    },
+    "nonce": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "Random value on lines a key holder writes (destroyed, confirmed, resealed, signing-key), so a signature written before its line never fits a line someone else rebuilds."
     }
   }
 }

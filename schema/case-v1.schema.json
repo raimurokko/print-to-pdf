@@ -119,6 +119,24 @@
               "minimum": 2
             }
           }
+        },
+        "signing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "alg",
+            "publicKey"
+          ],
+          "description": "Public key of the case's signing key (SLH-DSA-SHA2-128s, FIPS 205). Signed statements of the public state lie in signatures/<seq>.json (schema case-statement-v1). The fingerprint printed by the tool is derived from the case identifier and this key.",
+          "properties": {
+            "alg": {
+              "const": "slh-dsa-sha2-128s"
+            },
+            "publicKey": {
+              "type": "string",
+              "description": "Base64 of the 32-byte public key."
+            }
+          }
         }
       }
     }

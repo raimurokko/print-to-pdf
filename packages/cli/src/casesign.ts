@@ -1,0 +1,575 @@
+/**
+ * What: Signs and checks the public state of an encrypted case file with a
+ *   hash-based signature (SLH-DSA-SHA2-128s, FIPS 205), gives each case a
+ *   short fingerprint, and lets capture devices pin that fingerprint.
+ * Why: The public part of an encrypted case (case.json, recipients, seal,
+ *   time-stamps) is otherwise protected only by a hash chain anyone can
+ *   recompute. Whoever could write to the storage could then redirect
+ *   future captures made without a key, roll the case back or forge seal
+ *   lines. A device that captures holds no key, so it needs something it
+ *   can check without a secret: a signature under a key whose fingerprint
+ *   it knows.
+ * Security/quality:
+ *   - SLH-DSA rests on hash functions only, no lattices; 128-bit level, as
+ *     the data itself. The implementation (@noble/post-quantum) has not
+ *     been audited independently; the guide says so.
+ *   - The signed statement names the exact bytes of case.json, of every
+ *     recipient file case.json names, of every time-stamp file and of the
+ *     last covered seal line. Lines after the newest signature are allowed
+ *     only in the exact shape a capture without a key writes.
+ *   - Trust comes from outside the folder: the fingerprint, passed on
+ *     another channel, for everyone; for key holders also the case key,
+ *     which no attacker without a key can use to wrap a forged signing key.
+ *   - The encrypted signing key carries the recipient list it was made
+ *     for, so key holders can tell a changed list before they sign.
+ */
+
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { slh_dsa_sha2_128s as slh } from '@noble/post-quantum/slh-dsa.js';
+
+/** Name of the signature method, as written into case.json. */
+export const SIGNING_ALG = 'slh-dsa-sha2-128s';
+/** Folder of the signed statements inside an encrypted case. */
+export const SIGNATURES = 'signatures';
+
+/** Public signing data kept in case.json. */
+export interface SigningInfo {
+  readonly alg: typeof SIGNING_ALG;
+  /** Base64 of the 32-byte public key. */
+  readonly publicKey: string;
+}
+
+/** A file named in a statement, with the SHA-256 of its bytes. */
+export interface FileHash {
+  readonly file: string;
+  readonly sha256: string;
+}
+
+/** What a signature confirms about a case at one moment. */
+export interface CaseStatement {
+  readonly schema: 'print-to-pdf/case-statement';
+  readonly schemaVersion: 1;
+  readonly caseId: string;
+  /** Number of seal lines the statement covers. */
+  readonly seq: number;
+  /** SHA-256 of the last covered seal line. */
+  readonly sealLineSha256: string;
+  /** SHA-256 of the exact bytes of case.json. */
+  readonly caseJsonSha256: string;
+  /** The recipient files case.json names, sorted by name. */
+  readonly recipients: readonly FileHash[];
+  /** Every time-stamp file of the seal at that moment, sorted by name. */
+  readonly stamps: readonly FileHash[];
+  readonly at: string;
+}
+
+/** A signed statement as stored in signatures/<seq>.json. */
+export interface SignedStatement {
+  readonly statement: CaseStatement;
+  /** Base64 of the SLH-DSA signature over the statement's JSON text. */
+  readonly signature: string;
+  /** The exact JSON text that was signed. */
+  readonly signed: string;
+}
+
+/**
+ * The encrypted content of casekey/signing.age: the secret key and the
+ * recipient list it was made for.
+ */
+export interface SigningSecret {
+  readonly schema: 'print-to-pdf/case-signing-key';
+  readonly schemaVersion: 1;
+  readonly caseId: string;
+  readonly publicKey: string;
+  readonly secretKey: string;
+  readonly recipients: readonly FileHash[];
+  /** SHA-256 of case.json as the key holder wrote it. */
+  readonly caseJsonSha256: string;
+}
+
+/**
+ * The public part of a case read once into memory: case.json, the
+ * recipient files it names, and the seal.
+ */
+export interface Snapshot {
+  readonly caseJson: Uint8Array;
+  readonly recipients: ReadonlyMap<string, Uint8Array>;
+  readonly sealText: string;
+  /** Hashes of the time-stamp files, sorted by name. */
+  readonly stamps: readonly FileHash[];
+}
+
+/** Names in seal-stamps/ that are time-stamps; anything else is ignored. */
+export const STAMP_NAME = /^(seal-)?\d+\.tsr$/u;
+
+const sha = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
+const b64 = (data: Uint8Array): string => Buffer.from(data).toString('base64');
+const unb64 = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, 'base64'));
+
+/**
+ * What: Makes a new signing key pair.
+ * Why: Each encrypted case gets its own key when it is made or upgraded.
+ * Security/quality: Randomness from the system (through the library); the
+ *   secret half is returned as Base64 text and only ever written encrypted.
+ */
+export function newSigningKey(): { publicKey: string; secretKey: string } {
+  const keys = slh.keygen();
+  return { publicKey: b64(keys.publicKey), secretKey: b64(keys.secretKey) };
+}
+
+/**
+ * What: The public key that belongs to a secret signing key, after the
+ *   whole key was derived again from its seeds.
+ * Why: A key holder must see that the secret they opened is a real key
+ *   for the public key the case names, not a record someone put together
+ *   (the public key is stored inside the secret and could be copied).
+ * Security/quality: FIPS 205 derives the whole key from its first 48
+ *   bytes; a secret that does not derive back to itself is refused
+ *   (undefined).
+ */
+export function publicKeyOfSecret(secretKey: string): string | undefined {
+  const bytes = unb64(secretKey);
+  if (bytes.length !== 64) return undefined;
+  const again = slh.keygen(bytes.slice(0, 48));
+  return Buffer.from(again.secretKey).equals(Buffer.from(bytes)) ? b64(again.publicKey) : undefined;
+}
+
+/**
+ * What: RFC 4648 Base32 without padding, lower case.
+ * Why: Fingerprints must be easy to read aloud and to type from paper.
+ * Security/quality: Plain encoding; no secret is involved.
+ */
+function base32(data: Uint8Array): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  let bits = 0;
+  let value = 0;
+  let out = '';
+  for (const byte of data) {
+    value = ((value << 8) | byte) & 0xffff;
+    bits += 8;
+    while (bits >= 5) {
+      out += alphabet[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += alphabet[(value << (5 - bits)) & 31];
+  return out;
+}
+
+/**
+ * What: The fingerprint of a case: its identifier and signing key, hashed
+ *   and written as 8 groups of 4 letters or digits (160 bits).
+ * Why: Short enough to read out over the phone or copy from paper, long
+ *   enough that nobody can make a second key with the same fingerprint.
+ * Security/quality: Domain-separated SHA-256; compared as text.
+ */
+export function fingerprintOf(caseId: string, signing: SigningInfo): string {
+  const digest = createHash('sha256').update(`print-to-pdf/case-fingerprint\n${caseId}\n${signing.alg}\n${signing.publicKey}`).digest();
+  const text = base32(new Uint8Array(digest)).slice(0, 32);
+  return `ptp-fp1-${text.match(/.{4}/gu)?.join('-') ?? text}`;
+}
+
+/**
+ * What: Brings a fingerprint the user typed into the form the tool prints.
+ * Why: People copy fingerprints from paper or a phone call, with other
+ *   case, spaces or missing dashes.
+ * Security/quality: Only case, spaces and dashes are tolerated; every
+ *   letter and digit stays and the comparison afterwards is exact.
+ */
+export function normaliseFingerprint(text: string): string {
+  const core = text.toLowerCase().replace(/[\s-]/gu, '').replace(/^ptpfp1/u, '');
+  return `ptp-fp1-${core.match(/.{1,4}/gu)?.join('-') ?? core}`;
+}
+
+/**
+ * What: Reads the public part of a case once into memory.
+ * Why: What is checked must be exactly what is then used, for example the
+ *   recipients a capture is encrypted to; reading twice would let someone
+ *   swap a file in between.
+ * Security/quality: Only recipient files that case.json names are read
+ *   (other files there, such as system files on a stick, are ignored);
+ *   a name that is not a plain file name is refused.
+ */
+export async function takeSnapshot(dir: string): Promise<Snapshot> {
+  const caseJson = new Uint8Array(await readFile(join(dir, 'case.json')));
+  const info = JSON.parse(new TextDecoder().decode(caseJson)) as { encrypted?: { recipients?: Array<{ id?: unknown }> } };
+  const recipients = new Map<string, Uint8Array>();
+  for (const r of info.encrypted?.recipients ?? []) {
+    if (typeof r.id !== 'string' || !/^[0-9a-f]{64}$/u.test(r.id)) throw new Error('bad recipient id in case.json');
+    recipients.set(`recipients/${r.id}.pub`, new Uint8Array(await readFile(join(dir, 'recipients', `${r.id}.pub`))));
+  }
+  const sealText = await readFile(join(dir, 'seal.jsonl'), 'utf8');
+  return { caseJson, recipients, sealText, stamps: await stampHashes(dir) };
+}
+
+/**
+ * What: Tells whether two snapshots show the same public state.
+ * Why: Key holders check the case, open it (which takes a while), and must
+ *   then sign exactly what they checked; a change in between is refused.
+ * Security/quality: Compares every byte that a statement covers.
+ */
+export function sameSnapshot(a: Snapshot, b: Snapshot): boolean {
+  return a.sealText === b.sealText && sha(a.caseJson) === sha(b.caseJson) && JSON.stringify(recipientHashes(a)) === JSON.stringify(recipientHashes(b)) && JSON.stringify(a.stamps) === JSON.stringify(b.stamps);
+}
+
+/** Hashes of the recipient files of a snapshot, sorted by name. */
+export function recipientHashes(snapshot: Snapshot): FileHash[] {
+  return [...snapshot.recipients.entries()].map(([file, data]) => ({ file, sha256: sha(data) })).sort((a, b) => (a.file < b.file ? -1 : 1));
+}
+
+/**
+ * What: Hashes of the time-stamp files of the seal.
+ * Why: Time-stamps prove when captures were made; the statement keeps
+ *   them, so deleting or swapping one after a signature is found.
+ * Security/quality: Plain files with time-stamp names only, sorted by
+ *   name; system files (".DS_Store", "._1.tsr" on sticks) are ignored.
+ */
+export async function stampHashes(dir: string): Promise<FileHash[]> {
+  const out: FileHash[] = [];
+  for (const n of (await readdir(join(dir, 'seal-stamps')).catch(() => [] as string[])).sort()) {
+    if (!STAMP_NAME.test(n)) continue;
+    const full = join(dir, 'seal-stamps', n);
+    if (!(await stat(full)).isFile()) continue;
+    out.push({ file: `seal-stamps/${n}`, sha256: sha(new Uint8Array(await readFile(full))) });
+  }
+  return out;
+}
+
+/**
+ * What: Builds the statement for a given public state.
+ * Why: Signing and checking must look at exactly the same things.
+ * Security/quality: Pure function of its inputs.
+ */
+export function statementOf(caseId: string, snapshot: Snapshot, sealLines: readonly string[], at: string, stamps: readonly FileHash[] = snapshot.stamps): CaseStatement {
+  return {
+    schema: 'print-to-pdf/case-statement',
+    schemaVersion: 1,
+    caseId,
+    seq: sealLines.length,
+    sealLineSha256: sha(sealLines[sealLines.length - 1] ?? ''),
+    caseJsonSha256: sha(snapshot.caseJson),
+    recipients: recipientHashes(snapshot),
+    stamps,
+    at,
+  };
+}
+
+/**
+ * What: Signs a public state and stores it as signatures/<seq>.json.
+ * Why: Called by every step a key holder takes (encrypt, reseal, sign,
+ *   destroy). Callers sign the new state before they put the new seal in
+ *   place: a signature for a line that is not there yet is ignored, so a
+ *   step cut short never leaves an unsigned line.
+ * Security/quality: New file and rename; signing twice is harmless.
+ */
+export async function signState(dir: string, statement: CaseStatement, secretKey: string): Promise<SignedStatement> {
+  const signed = JSON.stringify(statement);
+  const signature = b64(slh.sign(new TextEncoder().encode(signed), unb64(secretKey)));
+  const record: SignedStatement = { statement, signature, signed };
+  await mkdir(join(dir, SIGNATURES), { recursive: true });
+  const file = join(dir, SIGNATURES, `${statement.seq}.json`);
+  // A new, unguessable name created exclusively, so a link someone placed
+  // in the folder is never followed.
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(record)}\n`, { flag: 'wx', mode: 0o644 });
+  await rename(tmp, file);
+  return record;
+}
+
+/** Why a signature check failed (each has a German and an English text). */
+export type SignatureProblem =
+  | 'no-signing'
+  | 'signatures-missing'
+  | 'fingerprint-mismatch'
+  | 'bad-key'
+  | 'signature-invalid'
+  | 'rolled-back'
+  | 'case-json-changed'
+  | 'recipients-changed'
+  | 'stamps-changed'
+  | 'unsigned-line'
+  | 'signing-key-swapped';
+
+/** Result of checking the signatures of a case. */
+export interface SignatureCheck {
+  /**
+   * "none": no signing key in case.json (older case); "valid": the newest
+   * signature covers this state; "invalid": see problem.
+   */
+  readonly state: 'none' | 'valid' | 'invalid';
+  readonly fingerprint?: string;
+  /** Seal lines covered by the newest valid signature. */
+  readonly seq?: number;
+  /** Captures added without a key after it. */
+  readonly unsignedCaptures?: number;
+  /** Set when an expected fingerprint was given: whether it matched. */
+  readonly matches?: boolean;
+  readonly problem?: SignatureProblem;
+  /** Detail for the problem (a file or line), not translated. */
+  readonly detail?: string;
+}
+
+/** A seal line as far as this module needs it. */
+interface Line {
+  readonly seq: number;
+  readonly action?: string;
+  readonly change?: string;
+  readonly reason?: string;
+  readonly members?: number;
+  readonly root?: string;
+  readonly files?: Readonly<Record<string, string>>;
+}
+
+/**
+ * What: Checks that the lines after a signature are exactly what captures
+ *   without a key write: pairs of an "event" line that adds one capture
+ *   and a "locked" line with the reason "appended" that keeps every
+ *   earlier file as it was and adds exactly the new log line, one item and
+ *   their two envelopes.
+ * Why: Anything else (dropping a file, a new count or root, a destruction
+ *   or reseal line) needs a key holder's signature.
+ * Security/quality: Returns the number of captures, or the first line that
+ *   does not fit.
+ */
+function keylessTail(signed: Line, eventsBefore: number, tail: readonly Line[]): { captures: number } | { bad: number } {
+  let files = signed.files ?? {};
+  let members = signed.members ?? 0;
+  let captures = 0;
+  // Log files are numbered by case event, not by seal line.
+  let eventNumber = eventsBefore;
+  for (let i = 0; i < tail.length; i += 2) {
+    const event = tail[i] as Line;
+    const locked = tail[i + 1];
+    if (event.action !== 'event' || event.change !== 'added' || event.members !== members + 1) return { bad: event.seq };
+    if (locked === undefined || locked.action !== 'locked' || locked.reason !== 'appended' || locked.members !== event.members || locked.root !== event.root || locked.files === undefined) return { bad: locked?.seq ?? event.seq };
+    const next = locked.files;
+    for (const [name, hash] of Object.entries(files)) if (next[name] !== hash) return { bad: locked.seq };
+    const added = Object.keys(next).filter((n) => files[n] === undefined).sort();
+    eventNumber += 1;
+    const log = `log/${eventNumber}.age`;
+    const item = added.find((n) => /^items\/[0-9a-f-]{36}\.age$/u.test(n));
+    if (item === undefined) return { bad: locked.seq };
+    const expected = [`keys/${item.replace('/', '__')}.json`, `keys/log__${eventNumber}.age.json`, item, log].sort();
+    if (JSON.stringify(added) !== JSON.stringify(expected)) return { bad: locked.seq };
+    files = next;
+    members = event.members ?? members;
+    captures += 1;
+  }
+  return { captures };
+}
+
+/**
+ * What: Checks the newest signature of a case against a snapshot of its
+ *   public part and the time-stamp files on disk.
+ * Why: Used by the seal check, before every capture without a key and
+ *   before a key holder signs again.
+ * Security/quality:
+ *   - A case that names a signing key must have a valid signature; a
+ *     missing one counts as a problem (it is never legitimate).
+ *   - The newest signature for a line that exists is used; signatures for
+ *     lines not (yet) in the seal belong to a step cut short and are
+ *     ignored. Whether newer lines were cut off is the pin's job.
+ *   - The covered line must be in the chain at its place; case.json, the
+ *     recipient files and every time-stamp file of that moment must be
+ *     unchanged; later lines must be captures without a key only.
+ *   - With an expected fingerprint, the key must match it.
+ */
+export async function checkSignatures(dir: string, caseId: string, snapshot: Snapshot, sealLines: readonly string[], expected?: string): Promise<SignatureCheck> {
+  const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { encrypted?: { signing?: SigningInfo } };
+  const signing = info.encrypted?.signing;
+  if (signing === undefined) return expected === undefined ? { state: 'none' } : { state: 'invalid', matches: false, problem: 'no-signing' };
+  if (signing.alg !== SIGNING_ALG || typeof signing.publicKey !== 'string' || unb64(signing.publicKey).length !== 32) return { state: 'invalid', problem: 'bad-key' };
+  const fingerprint = fingerprintOf(caseId, signing);
+  const matches = expected === undefined ? undefined : normaliseFingerprint(expected) === fingerprint;
+  const base = { fingerprint, ...(matches === undefined ? {} : { matches }) };
+  if (matches === false) return { ...base, state: 'invalid', problem: 'fingerprint-mismatch' };
+  const numbers = (await readdir(join(dir, SIGNATURES)).catch(() => [] as string[]))
+    .map((n) => /^(\d+)\.json$/u.exec(n)?.[1])
+    .filter((n): n is string => n !== undefined)
+    .map(Number)
+    .filter((n) => n >= 1 && n <= sealLines.length)
+    .sort((a, b) => b - a);
+  // The newest signature that verifies and covers the line at its place
+  // counts. Others are left over from steps cut short (written before
+  // their line) and are skipped; deleting the newest one on purpose does
+  // not help an attacker, because every signature belongs to a line only
+  // a key holder writes, which then fails the rule for later lines.
+  let s: CaseStatement | undefined;
+  for (const n of numbers) {
+    const record = await readFile(join(dir, SIGNATURES, `${n}.json`), 'utf8').then((t) => JSON.parse(t) as SignedStatement, () => undefined);
+    let good = false;
+    try {
+      good = record !== undefined && typeof record.signed === 'string' && typeof record.signature === 'string' && slh.verify(unb64(record.signature), new TextEncoder().encode(record.signed), unb64(signing.publicKey));
+    } catch {
+      good = false;
+    }
+    if (!good || record === undefined) continue;
+    const candidate = JSON.parse(record.signed) as CaseStatement;
+    if (candidate.schema === 'print-to-pdf/case-statement' && candidate.caseId === caseId && candidate.seq === n && sha(sealLines[n - 1] ?? '') === candidate.sealLineSha256) {
+      s = candidate;
+      break;
+    }
+  }
+  if (s === undefined) return { ...base, state: 'invalid', problem: numbers.length === 0 ? 'signatures-missing' : 'signature-invalid' };
+  if (sha(snapshot.caseJson) !== s.caseJsonSha256) return { ...base, state: 'invalid', problem: 'case-json-changed' };
+  if (JSON.stringify(recipientHashes(snapshot)) !== JSON.stringify(s.recipients)) return { ...base, state: 'invalid', problem: 'recipients-changed' };
+  const stamps = new Map(snapshot.stamps.map((x) => [x.file, x.sha256]));
+  // The stamp over a destruction line is written right after the line; if
+  // the run stopped in between, the stamp is missing (never different).
+  const destroyedStamp = (lines0: readonly string[]): string | undefined => {
+    const covered = JSON.parse(lines0[s.seq - 1] as string) as { action?: string };
+    return covered.action === 'destroyed' ? `seal-stamps/seal-${s.seq}.tsr` : undefined;
+  };
+  const mayMiss = destroyedStamp(sealLines);
+  for (const x of s.stamps ?? []) {
+    const now = stamps.get(x.file);
+    if (now === x.sha256 || (now === undefined && x.file === mayMiss)) continue;
+    return { ...base, state: 'invalid', problem: 'stamps-changed', detail: x.file };
+  }
+  const lines = sealLines.map((l) => JSON.parse(l) as Line);
+  const tail = keylessTail(lines[s.seq - 1] as Line, lines.slice(0, s.seq).filter((l) => l.action === 'event').length, lines.slice(s.seq));
+  if ('bad' in tail) return { ...base, state: 'invalid', problem: 'unsigned-line', detail: String(tail.bad) };
+  // Time-stamps added later may only belong to captures added later.
+  const signedStamps = new Set((s.stamps ?? []).map((x) => x.file));
+  const eventsBefore = lines.slice(0, s.seq).filter((l) => l.action === 'event').length;
+  for (const file of stamps.keys()) {
+    if (signedStamps.has(file)) continue;
+    const n = /^seal-stamps\/(\d+)\.tsr$/u.exec(file)?.[1];
+    if (n === undefined || Number(n) <= eventsBefore) return { ...base, state: 'invalid', problem: 'stamps-changed', detail: file };
+  }
+  return { ...base, state: 'valid', seq: s.seq, unsignedCaptures: tail.captures };
+}
+
+/** One pinned case on a capture device. */
+export interface Pin {
+  readonly fingerprint: string;
+  /** Last seal line this device has seen, and its hash. */
+  readonly seq: number;
+  readonly lineSha256: string;
+  /** True only if the fingerprint was given by the user (another channel). */
+  readonly verified: boolean;
+}
+
+/** Everything a device has pinned. */
+interface PinStore {
+  readonly cases: Record<string, Pin>;
+  /** Case folder (as typed and as resolved) to the case identifiers seen there. */
+  readonly locations: Record<string, string[]>;
+}
+
+/**
+ * What: Where this device keeps its pinned cases.
+ * Why: A capture device must remember each case's fingerprint, the last
+ *   state it saw and which cases it found in which folder.
+ * Security/quality: In the user's own configuration folder, never inside
+ *   a case. PRINT_TO_PDF_CONFIG_DIR overrides it (tests); it must not
+ *   point at the medium that holds the case.
+ */
+export function pinFile(env: NodeJS.ProcessEnv = process.env): string {
+  const own = env['PRINT_TO_PDF_CONFIG_DIR'];
+  if (own !== undefined && own !== '') return join(own, 'case-pins.json');
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'print-to-pdf', 'case-pins.json');
+  if (process.platform === 'win32') return join(env['APPDATA'] ?? join(homedir(), 'AppData', 'Roaming'), 'print-to-pdf', 'case-pins.json');
+  return join(env['XDG_CONFIG_HOME'] ?? join(homedir(), '.config'), 'print-to-pdf', 'case-pins.json');
+}
+
+/**
+ * What: Reads the pin store.
+ * Why: Shared by reading and writing pins.
+ * Security/quality: A missing file is an empty store; a damaged one throws
+ *   (fail closed), so a broken file never silently means "first contact".
+ *   Objects without prototype, so identifiers such as "__proto__" cannot
+ *   reach built-in properties.
+ */
+async function readStore(env: NodeJS.ProcessEnv): Promise<PinStore> {
+  const text = await readFile(pinFile(env), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return undefined;
+    throw error;
+  });
+  const cases = Object.create(null) as Record<string, Pin>;
+  const locations = Object.create(null) as Record<string, string[]>;
+  if (text === undefined) return { cases, locations };
+  const parsed = JSON.parse(text) as { cases?: Record<string, Pin>; locations?: Record<string, string[] | string> };
+  Object.assign(cases, parsed.cases ?? {});
+  for (const [k, v] of Object.entries(parsed.locations ?? {})) locations[k] = Array.isArray(v) ? v : [v];
+  return { cases, locations };
+}
+
+/**
+ * What: Reads the pin of one case and which cases were seen before in the
+ *   given folder names (as typed and as resolved).
+ * Why: Before capturing, checking or signing, the device compares the case
+ *   with what it knows: another, unknown case in a known folder means the
+ *   folder may have been swapped (also through a link).
+ * Security/quality: See readStore (fails closed on a damaged file).
+ */
+export async function readPin(caseId: string, locations: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<{ pin?: Pin; folderKnown: boolean; otherCasesThere: boolean }> {
+  const store = await readStore(env);
+  const pin = store.cases[caseId];
+  const seen = locations.flatMap((l) => store.locations[l] ?? []);
+  return { ...(pin === undefined ? {} : { pin }), folderKnown: seen.length > 0, otherCasesThere: seen.length > 0 && !seen.includes(caseId) };
+}
+
+/**
+ * What: Stores the pin of one case and the folders it was found in.
+ * Why: After the first contact and after every capture.
+ * Security/quality:
+ *   - Folder 0700, file 0600; an exclusive lock file around reading and
+ *     writing, so two runs never lose each other's pins; new file and
+ *     rename.
+ *   - Merged with what is stored: for the same fingerprint the further
+ *     state and the "verified" mark are kept, so an older run never moves
+ *     a pin back. Another fingerprint replaces the pin only when asked.
+ */
+export async function writePin(caseId: string, locations: readonly string[], pin: Pin, env: NodeJS.ProcessEnv = process.env, replace = false): Promise<void> {
+  const file = pinFile(env);
+  await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
+  const lock = `${file}.lock`;
+  for (let i = 0; ; i += 1) {
+    try {
+      await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const age = await stat(lock).then((x) => Date.now() - x.mtimeMs, () => 0);
+      if (age > 30_000) await rm(lock, { force: true });
+      else if (i > 200) throw new Error(`the pin file is locked by another run: ${lock}`);
+      else await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+  try {
+    const store = await readStore(env);
+    const old = store.cases[caseId];
+    if (old === undefined || replace) store.cases[caseId] = pin;
+    else if (old.fingerprint === pin.fingerprint) store.cases[caseId] = { ...(pin.seq >= old.seq ? pin : old), verified: old.verified || pin.verified };
+    for (const l of locations) store.locations[l] = [...new Set([...(store.locations[l] ?? []), caseId])];
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    await writeFile(tmp, `${JSON.stringify(store, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    await rename(tmp, file);
+  } finally {
+    await rm(lock, { force: true });
+  }
+}
+
+/**
+ * What: Tells whether the seal continues the state a device last saw.
+ * Why: A case that was rolled back must be refused before anything is
+ *   captured into it.
+ * Security/quality: Compares the hash of the remembered line at its place.
+ */
+export function continuesPin(pin: Pin, sealLines: readonly string[]): boolean {
+  return pin.seq <= sealLines.length && sha(sealLines[pin.seq - 1] ?? '') === pin.lineSha256;
+}
+
+/**
+ * What: The pin entry for the current end of a seal.
+ * Why: Written after the first contact and after every capture.
+ * Security/quality: "verified" is passed through unchanged; only a
+ *   fingerprint the user typed may set it.
+ */
+export function pinAt(fingerprint: string, sealLines: readonly string[], verified: boolean): Pin {
+  return { fingerprint, seq: sealLines.length, lineSha256: sha(sealLines[sealLines.length - 1] ?? ''), verified };
+}
