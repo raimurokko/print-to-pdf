@@ -240,6 +240,31 @@ describe('encrypted case files (format 2)', () => {
     assert.equal((await openCase(locked, join(root, 'open-resealed'), { passphrase: pass })).members, 3);
   });
 
+  it('takes the selector list along encrypted, restores it privately and keeps it through rekey', async () => {
+    const plain = await plainCase();
+    const caseId = (JSON.parse(await readFile(join(plain, 'case.json'), 'utf8')) as { caseId: string }).caseId;
+    const list = `${JSON.stringify({ schema: 'print-to-pdf/case-selectors', schemaVersion: 1, caseId, selectors: [{ value: 'secret-target.example', kind: 'domain', addedAt: '2026-12-14T10:00:00+01:00' }] }, null, 2)}\n`;
+    await writeFile(join(plain, 'selectors.json'), list, { mode: 0o600 });
+    const me = await pqPair();
+    const next = await pqPair();
+    const locked = join(root, 'locked-selectors');
+    const made = await encryptCase(plain, locked, { recipients: [me.recipient] });
+    assert.ok(!(await allBytes(locked)).includes('secret-target'), 'the list is not readable without a key');
+    const seal = await checkSeal(locked);
+    assert.equal(seal.ok, true, seal.problem);
+    const opened = join(root, 'opened-selectors');
+    await openCase(locked, opened, { identities: [me.identity] });
+    assert.equal(await readFile(join(opened, 'selectors.json'), 'utf8'), list);
+    if (process.platform !== 'win32') assert.equal((await stat(join(opened, 'selectors.json'))).mode & 0o777, 0o600);
+    await rekeyCase(locked, join(root, 'locked-selectors-2'), { identities: [me.identity] }, { recipients: [next.recipient] }, undefined, process.env, made.fingerprint);
+    await openCase(join(root, 'locked-selectors-2'), join(root, 'opened-selectors-2'), { identities: [next.identity] });
+    assert.equal(await readFile(join(root, 'opened-selectors-2', 'selectors.json'), 'utf8'), list);
+    // A list of another case is not taken along silently.
+    const other = await plainCase();
+    await writeFile(join(other, 'selectors.json'), list);
+    await assert.rejects(encryptCase(other, join(root, 'locked-selectors-other'), { recipients: [me.recipient] }), (e: unknown) => e instanceof CryptError && e.reason === 'broken');
+  });
+
   it('rekeys a case to new recipients, keeping its log and root', async () => {
     const plain = await plainCase();
     const oldKey = await pqPair();

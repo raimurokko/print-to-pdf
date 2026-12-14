@@ -42,7 +42,7 @@ import { removeOnSignal } from './cleanup.ts';
 import { continuesPin, fingerprintOf, newSigningKey, pinAt, recipientHashes, sameSnapshot, signState, SIGNING_ALG, stampHashes, statementOf, takeSnapshot, type Pin, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
-import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
+import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, SELECTORS_PLAIN, SELECTORS_SCHEMA, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
 import { commitStaged, finishInterrupted, replaceSeal, signedStep, withCaseLock } from './casejournal.ts';
 import { ageProgram, downgradeError, ownKeyOf, resolveKeys, sharedIdentity, trustedSigning } from './casekeyring.ts';
 import { checkSeal, inspectCase, leftovers, type CaseInfo } from './caseseal.ts';
@@ -51,6 +51,23 @@ import { checkSeal, inspectCase, leftovers, type CaseInfo } from './caseseal.ts'
 export { type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, MIN_PASSPHRASE, SEAL_FILE, SEAL_STAMPS, type SealLine, recipientKind } from './caseformat.ts';
 export { finishInterrupted } from './casejournal.ts';
 export { type SealCheck, checkSeal, hasEncryptedFiles, isEncryptedCase } from './caseseal.ts';
+
+/**
+ * What: Checks that a selector list belongs to the given case.
+ * Why: The list is taken into the encrypted case and restored on opening;
+ *   a list of another case, or a file that is not a list at all, must not
+ *   travel along unnoticed.
+ * Security/quality: Only the format name and the case identifier are
+ *   checked here; the values themselves are checked where they are used.
+ */
+function isSelectorListOf(data: Uint8Array, caseId: string): boolean {
+  try {
+    const list = JSON.parse(new TextDecoder().decode(data)) as { schema?: unknown; caseId?: unknown; selectors?: unknown };
+    return list.schema === SELECTORS_SCHEMA && list.caseId === caseId && Array.isArray(list.selectors);
+  } catch {
+    return false;
+  }
+}
 
 /** Files of a folder, recursively, as ZIP entries (relative names). */
 async function folderEntries(root: string, base: string): Promise<Array<{ name: string; data: Uint8Array; deflate: boolean }>> {
@@ -151,6 +168,14 @@ export async function encryptCase(plain: string, target: string, options: Encryp
   await put(SIGNING_AGE, new TextEncoder().encode(JSON.stringify(secretRecord)));
   await put(INFO_AGE, new Uint8Array(await readFile(join(plain, CASE_FILE))));
   await put(LOG_AGE, new Uint8Array(await readFile(join(plain, CASE_LOG_FILE))));
+  // The selector list of the case, if there is one, is encrypted like the
+  // log (and listed in the seal), so it never stays behind in plain text
+  // only. A list that does not belong to this case stops the encryption.
+  const selectors = await readFile(join(plain, SELECTORS_PLAIN)).catch(() => undefined);
+  if (selectors !== undefined) {
+    if (!isSelectorListOf(new Uint8Array(selectors), state.info.caseId)) throw new CryptError('broken', `${SELECTORS_PLAIN} does not belong to this case`);
+    await put(SELECTORS_AGE, new Uint8Array(selectors));
+  }
   const names = await readdir(plain);
   for (const m of state.members) {
     const entries = await folderEntries(join(plain, m.folder), plain);
@@ -387,6 +412,13 @@ async function openInto(target: string, caseId: string, sealText: readonly strin
   if (!(await checkCaseLog(logLines.join('\n'), caseId)).ok) throw new CryptError('broken', 'log');
   await writeFile(join(target, CASE_FILE), await openFile(INFO_AGE), { flag: 'wx', mode: 0o644 });
   await writeFile(join(target, CASE_LOG_FILE), log, { flag: 'wx', mode: 0o644 });
+  // The selector list comes back private (0600), as the search tools write
+  // it; it must name this case.
+  if (listed.includes(SELECTORS_AGE)) {
+    const selectors = await openFile(SELECTORS_AGE);
+    if (!isSelectorListOf(selectors, caseId)) throw new CryptError('broken', `${SELECTORS_AGE}: not the selector list of this case`);
+    await writeFile(join(target, SELECTORS_PLAIN), selectors, { flag: 'wx', mode: 0o600 });
+  }
   // Only real time-stamp files are taken over (no system files or links).
   for (const n of (await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[])).filter((x) => /^\d+\.tsr$/u.test(x))) {
     const info = await lstat(join(dir, SEAL_STAMPS, n)).catch(() => undefined);

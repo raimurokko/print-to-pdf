@@ -27,6 +27,15 @@ export const KEYS = 'keys';
 export const RECIPIENTS = 'recipients';
 export const CASEKEY_PASS = 'casekey/passphrase.age';
 export const CASE_RECIPIENT = 'casekey/case-recipient.age';
+/**
+ * Selector list of the plain case (terms and identifiers the search and the
+ * case report mark) and its encrypted form. It reveals what an
+ * investigation looks for, so it travels encrypted with the case.
+ */
+export const SELECTORS_PLAIN = 'selectors.json';
+export const SELECTORS_AGE = 'selectors.age';
+/** Format name of selectors.json; the list must name the case it belongs to. */
+export const SELECTORS_SCHEMA = 'print-to-pdf/case-selectors';
 /** Format name of encrypted cases with symmetric data and key envelopes. */
 export const FORMAT_V2 = 'print-to-pdf/case-v2';
 
