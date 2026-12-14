@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { BUNDLED_LEGAL_FRAMEWORKS, legalFrameworkAge, LegalFrameworkError, legalFrameworkNotice, parseLegalFramework } from '../src/index.ts';
+import { BUNDLED_LEGAL_FRAMEWORKS, legalFrameworkAge, LegalFrameworkError, legalFrameworkNotice, legalFrameworkProblems, parseLegalFramework } from '../src/index.ts';
 import { checkSchema } from './schema-check.ts';
 
 const folder = new URL('../../../legal-frameworks/', import.meta.url);
@@ -83,5 +83,17 @@ describe('age and notice', () => {
     assert.match(notice.en, /last checked 2026-12-14/u);
     assert.match(notice.en, /Not fully checked/u);
     assert.doesNotMatch(notice.en, /Warning/u);
+  });
+});
+
+describe('problems for upkeep', () => {
+  it('reports an old check and an incomplete check, and nothing for a fresh, confirmed one', () => {
+    const profile = parseLegalFramework(read('gdpr.json'), { bundled: true });
+    assert.deepEqual(legalFrameworkProblems(profile, new Date('2026-12-20T00:00:00Z')), []);
+    const old = legalFrameworkProblems(profile, new Date('2027-12-20T00:00:00Z'));
+    assert.equal(old.length, 1);
+    assert.match(old[0] as string, /days ago \(planned: every 180 days\)/u);
+    const partly = parseLegalFramework({ ...read('gdpr.json'), id: 'x-p', checkStatus: 'partly', checkNote: { en: 'Article 9 not read.', de: 'Artikel 9 nicht gelesen.' } });
+    assert.deepEqual(legalFrameworkProblems(partly, new Date('2026-12-20T00:00:00Z')), ['check status is "partly": Article 9 not read.']);
   });
 });

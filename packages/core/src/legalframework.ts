@@ -228,3 +228,19 @@ export function legalFrameworkNotice(profile: LegalFramework, now: Date): TwoLan
   }
   return Object.freeze({ en: en.join(' '), de: de.join(' ') });
 }
+
+/**
+ * What: Lists what needs a person's attention for one profile: a check
+ *   older than planned, or a check that did not cover everything.
+ * Why: Shared by the upkeep script (legal:check) and by any front end that
+ *   wants to warn before an export.
+ * Security/quality: Pure; reports, never changes the profile. Only a
+ *   person who has read the sources may set a new check date.
+ */
+export function legalFrameworkProblems(profile: LegalFramework, now: Date): string[] {
+  const problems: string[] = [];
+  const age = legalFrameworkAge(profile, now);
+  if (age.stale) problems.push(`last checked ${profile.checkedAt}, ${age.days} days ago (planned: every ${profile.checkEveryDays} days)`);
+  if (profile.checkStatus !== 'confirmed') problems.push(`check status is "${profile.checkStatus}": ${profile.checkNote?.en ?? ''}`.trim());
+  return problems;
+}

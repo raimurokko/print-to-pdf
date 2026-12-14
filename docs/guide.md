@@ -439,7 +439,7 @@ Captured pages often name people who have nothing to do with your case: names, e
 - Each profile names its official source, **when it was last checked** and how far (`checkStatus`). If the check is older than planned, the tool warns.
 - **Important:** the profiles are a help, **not legal advice**. Laws change, and with many laws in many places not every rule can always be up to date. The law that applies where you work is what counts.
 
-The profiles that come with the tool are in the folder `legal-frameworks/`.
+The profiles that come with the tool are in the folder `legal-frameworks/`. Whoever keeps them checks them with `npm run legal:check`: it reports profiles whose last check is older than planned, that were not fully checked, or whose source no longer answers. Only a person sets a new check date, after reading the official text. Some official sites refuse programs; then open the address in a browser.
 
 ## 4. What is saved
 

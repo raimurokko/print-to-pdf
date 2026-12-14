@@ -441,7 +441,7 @@ Erfasste Seiten nennen oft Menschen, die mit Ihrem Fall nichts zu tun haben: Nam
 - Jedes Profil nennt seine amtliche Quelle, **wann es zuletzt geprüft wurde** und wie weit (`checkStatus`). Ist die Prüfung älter als geplant, warnt das Werkzeug.
 - **Wichtig:** Die Profile sind Hilfen, **keine Rechtsberatung**. Gesetze ändern sich, und bei vielen Gesetzen an vielen Orten kann nicht jede Regel immer aktuell sein. Maßgeblich ist das Recht, das dort gilt, wo Sie arbeiten.
 
-Die mitgelieferten Profile liegen im Ordner `legal-frameworks/`.
+Die mitgelieferten Profile liegen im Ordner `legal-frameworks/`. Wer sie pflegt, prüft sie mit `npm run legal:check`: Das meldet Profile, deren letzte Prüfung älter als geplant ist, die nicht vollständig geprüft sind oder deren Quelle nicht mehr antwortet. Ein neues Prüfdatum trägt nur ein Mensch ein, nachdem er den amtlichen Text gelesen hat. Manche amtlichen Seiten weisen Programme ab; dann die Adresse im Browser öffnen.
 
 ## 4. Was gespeichert wird
 

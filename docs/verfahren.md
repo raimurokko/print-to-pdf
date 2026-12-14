@@ -328,6 +328,7 @@ Jede Version wird vor der Veröffentlichung geprüft:
 - Typprüfung;
 - Stückliste (SBOM) und Lizenzliste;
 - Prüfung der Referenzdaten (`npm run refs:check`, höchstens 7 Tage vor dem Release);
+- Prüfung der Rechtsrahmen-Profile (`npm run legal:check`): Alter der letzten Prüfung, Prüfumfang und Erreichbarkeit der amtlichen Quellen;
 - eine öffentliche **Medienliste** mit über 100 Quellen aus allen Kontinenten und ihrem Prüfergebnis ([`media.md`](media.md)).
 
 Jedem Release liegt ein **Testbericht** (`test-report.md`) bei, mit Prüfsumme in `SHA256SUMS.txt`.

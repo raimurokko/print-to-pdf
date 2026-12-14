@@ -1,6 +1,7 @@
 # What: Once a month, checks the built-in reference data live (EU trusted
 #   lists and their keys, Official Journal, veraPDF image, time-stamp
-#   authorities, time servers, filter lists) and runs a long fuzz test of
+#   authorities, time servers, filter lists) and the legal framework
+#   profiles (age of their check, official sources), and runs a long fuzz test of
 #   the XML signature check.
 # Why: Keys, addresses and lists change; a failed run tells the maintainers
 #   before a user meets the problem.
@@ -27,6 +28,8 @@ jobs:
           node-version: 26
       - run: npm ci
       - run: npm run refs:check -- --dry-run
+      - run: npm run legal:check
+        if: ${{ !cancelled() }}
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 60

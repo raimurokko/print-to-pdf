@@ -85,6 +85,6 @@ export {
   type ChoiceFramework, type DecidedPolicy, type KnownValues, type PersonalDataAction, type PersonalDataChoice, type PersonalDataFinding, type PersonalDataKind, type PersonalDataPolicy, type PolicySource, type ResolvedPolicy,
 } from './personaldata.ts';
 export {
-  BUNDLED_LEGAL_FRAMEWORKS, LEGAL_FRAMEWORK_SCHEMA, LEGAL_FRAMEWORK_SCHEMA_VERSION, legalFrameworkAge, LegalFrameworkError, legalFrameworkNotice, NO_LEGAL_FRAMEWORK, parseLegalFramework,
+  BUNDLED_LEGAL_FRAMEWORKS, LEGAL_FRAMEWORK_SCHEMA, LEGAL_FRAMEWORK_SCHEMA_VERSION, legalFrameworkAge, LegalFrameworkError, legalFrameworkNotice, legalFrameworkProblems, NO_LEGAL_FRAMEWORK, parseLegalFramework,
   type LegalCheckStatus, type LegalFramework, type LegalFrameworkAge, type LegalSource, type TwoLanguageText,
 } from './legalframework.ts';

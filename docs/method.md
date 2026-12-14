@@ -328,6 +328,7 @@ Every version is checked before it is published:
 - type checking;
 - bill of materials (SBOM) and licence list;
 - check of the reference data (`npm run refs:check`, at most 7 days before the release);
+- check of the legal framework profiles (`npm run legal:check`): age of the last check, how far it went, and whether the official sources still answer;
 - a public **media list** with more than 100 sources from all continents and their check result ([`media.md`](media.md)).
 
 Every release comes with a **test report** (`test-report.md`), with checksum in `SHA256SUMS.txt`.
