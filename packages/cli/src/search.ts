@@ -36,6 +36,7 @@ import {
   parseSelectorsFile,
   selectorQuery,
   SELECTORS_FILE,
+  stripSectionIds,
   type EvidenceRecord,
   type Selector,
 } from '@print-to-pdf/core';
@@ -111,7 +112,9 @@ function unmark(text: string): string {
  *   lines) of an article file.
  * Why: The front matter repeats title and address, which are indexed in
  *   their own fields, and would distort ranking.
- * Security/quality: Only a block at the very start is removed.
+ * Security/quality: Only a block at the very start is removed. Section
+ *   marker lines are removed afterwards (stripSectionIds), so neither is
+ *   indexed or shown in snippets.
  */
 function stripFrontMatter(md: string): string {
   if (!md.startsWith('---\n')) return md;
@@ -180,7 +183,7 @@ async function readOne(path: string, anchors: AnchorSource | undefined, withStam
     manifestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
     ...(stamp === undefined ? {} : { timestamp: stamp }),
     record,
-    body: articleBytes === undefined ? '' : stripFrontMatter(new TextDecoder().decode(articleBytes)).slice(0, MAX_BODY),
+    body: articleBytes === undefined ? '' : stripSectionIds(stripFrontMatter(new TextDecoder().decode(articleBytes))).slice(0, MAX_BODY),
     identifiers,
   };
 }

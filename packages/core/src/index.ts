@@ -71,7 +71,7 @@ export {
 } from './classification.ts';
 export { ASSESSMENT_KINDS, CAPTURE_ID, captureEffectsFor, FILE_ORIGINS, type Assessment, type CaptureEffect, type Collector, type OriginalNote } from './evidence.ts';
 export { statedManifestHash, TIMESTAMP_REPORT_NAME, timestampReport, type StampReportEntry } from './stampreport.ts';
-export { addSectionIds, MAX_LISTED_SECTIONS, SECTION_KINDS, normaliseSectionText, SECTION_ID, type ArticleSection, type SectionKind } from './sections.ts';
+export { addSectionIds, MAX_LISTED_SECTIONS, SECTION_KINDS, normaliseSectionText, SECTION_ID, stripSectionIds, type ArticleSection, type SectionKind } from './sections.ts';
 export { INDEX_SCHEMA, INDEX_SCHEMA_VERSION } from './bundle.ts';
 export {
   checkCustody, checkPerformerRole, CUSTODY_ACTIONS, PERFORMER_ROLES, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, custodyStampFolder, custodyStampName, nextCustodyLine,

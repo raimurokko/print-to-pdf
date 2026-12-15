@@ -40,6 +40,26 @@ export interface ArticleSection {
 /** Form of a section identifier. */
 export const SECTION_ID = /^s-[0-9a-f]{8}(?:-[1-9][0-9]{0,4})?$/u;
 
+/** A marker line as addSectionIds writes it: "<!-- s-1a2b3c4d -->". */
+const SECTION_MARKER_LINE = new RegExp(`^<!-- (?:${SECTION_ID.source.slice(1, -1)}) -->$`, 'u');
+
+/**
+ * What: Removes the section marker lines from an article's Markdown and
+ *   leaves every other line as it was.
+ * Why: The markers are anchors for citing, not page text. Search must not
+ *   index them, or a query such as "s" or a prefix like "c2*" would match
+ *   random identifiers and mark captures as hits that never said so.
+ * Security/quality: Only whole lines of the exact written form are taken
+ *   out, so page text that merely mentions a comment stays searchable.
+ *   The evidence files themselves are never changed; this is for reading.
+ */
+export function stripSectionIds(markdown: string): string {
+  return markdown
+    .split('\n')
+    .filter((line) => !SECTION_MARKER_LINE.test(line.replace(/\r$/u, '')))
+    .join('\n');
+}
+
 /**
  * What: Splits Markdown into blocks separated by blank lines, keeping fenced
  *   code blocks whole.

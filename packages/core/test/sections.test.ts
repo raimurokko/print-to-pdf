@@ -7,11 +7,19 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
-import { addSectionIds, MAX_LISTED_SECTIONS, normaliseSectionText, SECTION_ID } from '../src/index.ts';
+import { addSectionIds, MAX_LISTED_SECTIONS, normaliseSectionText, SECTION_ID, stripSectionIds } from '../src/index.ts';
 
 const TEXT = ['## Lage', '', 'Erster Absatz\nmit Umbruch.', '', '- eins\n- zwei', '', '> Zitat', '', '```\ncode\n\nmit Leerzeile\n```', '', 'Erster Absatz mit Umbruch.'].join('\n');
 
 describe('section identifiers', () => {
+  it('removes only whole marker lines for reading', async () => {
+    const md = '# Title\n\nSame.\n\nSame.\n\nText <!-- s-1a2b3c4d --> inline\n\n<!-- s-zzzzzzzz -->';
+    const marked = (await addSectionIds(md)).markdown;
+    assert.ok(marked.includes('-2 -->'), 'repeated block marker present');
+    assert.equal(stripSectionIds(marked).replace(/\n{3,}/gu, '\n\n').trim(), md);
+    assert.equal(stripSectionIds('<!-- s-1a2b3c4d -->\r\nText'), 'Text');
+  });
+
   it('puts an identifier before every block and lists kind, level and checksum', async () => {
     const { markdown, sections } = await addSectionIds(TEXT);
     assert.deepEqual(sections.map((s) => s.kind), ['heading', 'paragraph', 'list', 'quote', 'code', 'paragraph']);
