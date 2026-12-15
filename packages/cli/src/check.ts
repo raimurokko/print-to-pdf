@@ -14,7 +14,7 @@ import { checkWaczSignature } from './waczsign.ts';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, EXTRA_TIMESTAMP, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, statedManifestHash, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME } from '@print-to-pdf/core';
+import { checkCustody, custodyFileName, custodyLateStampName, custodyStampFolder, custodyStampName, EXTRA_TIMESTAMP, MAX_EVENT_STAMPS, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, statedManifestHash, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME } from '@print-to-pdf/core';
 import { qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { ListCheck, TrustedLists } from './trustedlist.ts';
@@ -103,6 +103,15 @@ export interface FolderCheck {
     /** Time of the last stamped event (compare with receipts of others). */
     readonly lastStampedAt?: Date;
     readonly problem?: string;
+    /** Further stamps (other authorities) that do not fit their line. */
+    readonly extraInvalid?: number;
+    /** Stamps added later (--stamp-missing): valid ones, and ones that do not fit. */
+    readonly late?: number;
+    readonly lateInvalid?: number;
+    /** Hand-overs without a receipt in this chain. */
+    readonly openHandovers?: readonly number[];
+    /** Receipts from before receipts had to name their hand-over. */
+    readonly unlinkedReceipts?: readonly number[];
   };
   /** Private record next to the folder against the manifest's commitment. */
   readonly privateRecord?: 'matches' | 'differs' | 'not-present';
@@ -171,10 +180,30 @@ export async function checkCustodyStamps(
   const lines = chain.split('\n').filter((l) => l !== '');
   const anchors = lists === undefined ? undefined : (c: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(c);
   let stamped = 0;
+  let extraInvalid = 0;
+  let late = 0;
+  let lateInvalid = 0;
   let last: Date | undefined = captureStampedAt;
   let lastStampedAt: Date | undefined;
   for (const [index, line] of lines.entries()) {
     const seq = index + 1;
+    // Further stamps from other authorities (--timestamp-all) must each fit
+    // the line; a bad one is counted and reported, the main one decides.
+    for (let n = 2; n <= MAX_EVENT_STAMPS; n += 1) {
+      const more = await readFile(join(side, custodyStampFolder(id), custodyStampName(seq, n))).catch(() => undefined);
+      if (more === undefined) continue;
+      await verify(new Uint8Array(more), createHash('sha256').update(line, 'utf8').digest(), anchors).catch(() => {
+        extraInvalid += 1;
+      });
+    }
+    // A stamp added later only shows that the line existed by then; it is
+    // checked against its line but kept out of the order check.
+    const lateTsr = await readFile(join(side, custodyStampFolder(id), custodyLateStampName(seq))).catch(() => undefined);
+    if (lateTsr !== undefined) {
+      const fits = await verify(new Uint8Array(lateTsr), createHash('sha256').update(line, 'utf8').digest(), anchors).then(() => true, () => false);
+      if (fits) late += 1;
+      else lateInvalid += 1;
+    }
     const tsr = await readFile(join(side, custodyStampFolder(id), custodyStampName(seq))).catch(() => undefined);
     if (tsr === undefined) continue;
     let genTime: Date;
@@ -190,7 +219,7 @@ export async function checkCustodyStamps(
     lastStampedAt = genTime;
     stamped += 1;
   }
-  return { ...custody, stamped, ...(lastStampedAt === undefined ? {} : { lastStampedAt }) };
+  return { ...custody, stamped, ...(lastStampedAt === undefined ? {} : { lastStampedAt }), ...(extraInvalid === 0 ? {} : { extraInvalid }), ...(late === 0 ? {} : { late }), ...(lateInvalid === 0 ? {} : { lateInvalid }) };
 }
 
 /**
@@ -309,7 +338,14 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
       ...(captureId === undefined ? {} : { captureId }),
       manifestSha256: createHash('sha256').update(manifestBytes).digest('hex'),
     });
-    custody = { status: result.ok ? 'valid' : 'invalid', events: result.events.length, stamped: 0, ...(result.problem === undefined ? {} : { problem: result.problem }) };
+    custody = {
+      status: result.ok ? 'valid' : 'invalid',
+      events: result.events.length,
+      stamped: 0,
+      ...(result.problem === undefined ? {} : { problem: result.problem }),
+      ...((result.openHandovers ?? []).length === 0 ? {} : { openHandovers: result.openHandovers }),
+      ...((result.unlinkedReceipts ?? []).length === 0 ? {} : { unlinkedReceipts: result.unlinkedReceipts }),
+    };
     if (result.ok) custody = await checkCustodyStamps(side, id, chain, custody, timestamp.genTime, lists);
   }
   let privateRecord: FolderCheck['privateRecord'];

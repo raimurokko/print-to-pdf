@@ -74,12 +74,12 @@ export { statedManifestHash, TIMESTAMP_REPORT_NAME, timestampReport, type StampR
 export { addSectionIds, MAX_LISTED_SECTIONS, SECTION_KINDS, normaliseSectionText, SECTION_ID, stripSectionIds, type ArticleSection, type SectionKind } from './sections.ts';
 export { INDEX_SCHEMA, INDEX_SCHEMA_VERSION } from './bundle.ts';
 export {
-  checkCustody, checkPerformerRole, CUSTODY_ACTIONS, PERFORMER_ROLES, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, custodyStampFolder, custodyStampName, nextCustodyLine,
-  type CustodyAction, type CustodyCheck, type PerformerRole, type CustodyEvent, type CustodyInput,
+  checkCustody, checkLineRef, checkPairs, checkPerformerRole, CUSTODY_ACTIONS, PERFORMER_ROLES, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, custodyLateStampName, custodyShapeProblem, custodyStampFolder, custodyStampName, MAX_EVENT_STAMPS, nextCustodyLine,
+  type CustodyAction, type CustodyCheck, type PerformerRole, type CustodyEvent, type CustodyInput, type LineRef,
 } from './custody.ts';
 export { CAPTURE_REPORT_NAME, captureReport } from './report.ts';
 export { levelProfile, parseProtectionLevel, PROTECTION_LEVELS, type LevelDefaults, type LevelProfile, type PlannedProtection, type ProtectionLevel } from './profile.ts';
-export { buildCaseProof, CASE_ACTIONS, CASE_EVENT_SCHEMA, CASE_EVENT_SCHEMA_VERSION, CASE_FILE, CASE_LOG_FILE, CASE_PROOF_SCHEMA, CASE_STAMP_FOLDER, caseLeaf, caseRoot, checkCaseLog, inclusionPath, merkleRoot, nextCaseLine, nextCaseLineAfter, sortedMembers, verifyCaseProof, verifyInclusion, type CaseAction, type CaseEvent, type CaseInput, type CaseLogCheck, type CaseMember, type CaseProof, type CaseProofProblem } from './caselog.ts';
+export { buildCaseProof, CASE_ACTIONS, CASE_EVENT_SCHEMA, CASE_EVENT_SCHEMA_VERSION, CASE_FILE, CASE_LOG_FILE, CASE_PROOF_SCHEMA, CASE_STAMP_FOLDER, caseLeaf, caseRoot, checkCaseLog, inclusionPath, merkleRoot, nextCaseLine, nextCaseLineAfter, roleHints, sortedMembers, verifyCaseProof, verifyInclusion, type CaseAction, type OtherCase, type RoleHint, type ShareCount, type CaseEvent, type CaseInput, type CaseLogCheck, type CaseMember, type CaseProof, type CaseProofProblem } from './caselog.ts';
 export {
   addSelectors, classifySelector, displaySelector, ftsPhrase, ftsQuery, MARK_END, MARK_START, MAX_QUERY_LENGTH, MAX_QUERY_TERMS, MAX_SELECTOR_LENGTH, MAX_SELECTORS, parseSearchQuery,
   parseSelectorsFile, removeSelectors, SELECTOR_KINDS, SelectorError, selectorQuery, SELECTORS_FILE, SELECTORS_SCHEMA, SELECTORS_SCHEMA_VERSION, selectorsToJson,

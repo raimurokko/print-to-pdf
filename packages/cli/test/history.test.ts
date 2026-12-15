@@ -111,9 +111,30 @@ describe('collector and custody options', () => {
 
   it('reads custody events and refuses "captured" and unknown kinds', () => {
     const o = readOptions(['custody', 'folder', '--action', 'handed-over', '--to', 'Court'], {});
-    assert.deepEqual(o.custody, { action: 'handed-over', target: 'Court' });
-    const r = readOptions(['custody', 'folder', '--action', 'received', '--actor', 'Team-B', '--role', 'Recipient'], {});
-    assert.deepEqual(r.custody, { action: 'received', actor: 'Team-B', performerRole: 'recipient' });
+    assert.deepEqual(o.custody, { mode: 'add', action: 'handed-over', target: 'Court' });
+    const r = readOptions(['custody', 'folder', '--action', 'received', '--actor', 'Team-B', '--role', 'Recipient', '--event', '2', '--location', 'Berlin'], {});
+    assert.deepEqual(r.custody, { mode: 'add', action: 'received', actor: 'Team-B', performerRole: 'recipient', location: 'Berlin', answers: 2 });
+    // A hand-over needs its recipient; --event only for a receipt.
+    assert.throws(() => readOptions(['custody', 'folder', '--action', 'handed-over'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
+    assert.throws(() => readOptions(['custody', 'folder', '--action', 'note', '--event', '2'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
+    // List and catching up stamps are modes of their own, never mixed with an event.
+    assert.equal(readOptions(['custody', 'folder', '--list'], {}).custody?.mode, 'list');
+    assert.equal(readOptions(['custody', 'folder', '--stamp-missing'], {}).custody?.mode, 'stamp-missing');
+    assert.throws(() => readOptions(['custody', 'folder', '--list', '--action', 'note'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
+    assert.throws(() => readOptions(['custody', 'folder'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
+    assert.throws(() => readOptions(['custody', 'folder', '--action', 'exported', '--result-file', 'a', '--result-capture', 'b'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
+    // Case-wide hand-over and roles.
+    assert.equal(readOptions(['case', 'hand-over', 'akte', '--to', 'Kanzlei'], {}).caseCommand?.to, 'Kanzlei');
+    assert.throws(() => readOptions(['case', 'hand-over', 'akte'], {}), (e: unknown) => e instanceof OptionError && e.option === 'case');
+    assert.equal(readOptions(['case', 'role', 'akte', '--actor', 'A', '--role', 'examiner', '--revoke'], {}).caseCommand?.revoke, true);
+    assert.throws(() => readOptions(['case', 'role', 'akte', '--actor', 'A'], {}), (e: unknown) => e instanceof OptionError && e.option === 'case');
+    // Options a sub-command would not use are refused, not silently dropped.
+    for (const args of [['case', 'receive', 'akte', '--to', 'X'], ['case', 'role', 'akte', '--actor', 'A', '--role', 'examiner', '--location', 'X'], ['case', 'note', 'akte', '--note', 'x', '--revoke'], ['case', 'hand-over', 'akte', '--to', 'X', '--event', '2']]) {
+      assert.throws(() => readOptions(args, {}), (e: unknown) => e instanceof OptionError && e.option === 'case', args.join(' '));
+    }
+    assert.throws(() => readOptions(['custody', 'folder', '--list', '--note', 'x'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
+    // --role when saving names the collector's part.
+    assert.equal(readOptions(['--role', 'investigator', 'list.txt'], {}).performerRole, 'investigator');
     assert.throws(() => readOptions(['custody', 'folder', '--action', 'note', '--role', 'boss'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
     // The same roles for case events.
     assert.equal(readOptions(['case', 'note', 'akte', '--note', 'x', '--role', 'Examiner'], {}).caseCommand?.performerRole, 'examiner');

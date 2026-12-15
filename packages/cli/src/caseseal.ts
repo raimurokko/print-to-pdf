@@ -168,7 +168,7 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
   for (const name of await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[])) {
     if (!STAMP_NAME.test(name)) continue;
     const sealStamp = /^seal-(\d+)\.tsr$/u.exec(name);
-    const eventStamp = /^(\d+)\.tsr$/u.exec(name);
+    const eventStamp = /^(\d+)(?:\.[2-9]|\.late)?\.tsr$/u.exec(name);
     if (sealStamp !== null ? Number(sealStamp[1]) > lines.length || seals[Number(sealStamp[1]) - 1]?.action !== 'destroyed' : Number(eventStamp?.[1]) > events.length) {
       return { ...empty, ok: false, problem: `${SEAL_STAMPS}/${name}: time-stamp for a missing seal line` };
     }

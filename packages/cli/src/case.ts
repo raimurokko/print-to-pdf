@@ -23,13 +23,19 @@ import {
   CASE_LOG_FILE,
   CASE_STAMP_FOLDER,
   checkCaseLog,
+  checkCustody,
   custodyFileName,
   custodyStampFolder,
+  custodyStampName,
   formatIsoWithOffset,
   isBundleFolderName,
   localOffsetMinutes,
   MANIFEST_NAME,
+  MAX_EVENT_STAMPS,
   nextCaseLine,
+  nextCustodyLine,
+  roleHints,
+  TIMESTAMP_NAME,
   TOOL_NAME,
   TOOL_VERSION,
   verifyCaseProof,
@@ -38,16 +44,19 @@ import {
   type CaseMember,
   type CaseProof,
   type CaseProofProblem,
+  type CustodyEvent,
+  type LineRef,
   type PerformerRole,
+  type RoleHint,
 } from '@print-to-pdf/core';
 import { checkFolder } from './check.ts';
-import type { LineStamper } from './custody.ts';
+import { stampCustodyLine, writeLineStamps, type LineStamper } from './custody.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
 
 /** Why a case operation failed; the message names files, never content. */
 export class CaseError extends Error {
-  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate';
+  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover';
   constructor(reason: CaseError['reason'], message: string) {
     super(message);
     this.name = 'CaseError';
@@ -94,24 +103,33 @@ export async function readCase(dir: string): Promise<{ info: CaseInfo; lines: st
  * Why: One place writes log lines and their stamps.
  * Security/quality: The stamp file is created new (never overwritten).
  */
-async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, input: { action: CaseAction; member?: CaseMember; actor?: string; performerRole?: PerformerRole; note?: string }, now: Date, stamp?: LineStamper): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
-  const next = await nextCaseLine(state.lines[state.lines.length - 1], state.members, {
-    at: iso(now),
-    caseId: state.info.caseId,
-    action: input.action,
-    ...(input.member === undefined ? {} : { member: input.member }),
-    ...(input.actor === undefined ? {} : { actor: input.actor }),
-    ...(input.performerRole === undefined ? {} : { performerRole: input.performerRole }),
-    ...(input.note === undefined ? {} : { note: input.note }),
-  });
+type CaseFields = Omit<Parameters<typeof nextCaseLine>[2], 'at' | 'caseId'>;
+
+async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, input: CaseFields, now: Date, stamp?: LineStamper): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  const next = await nextCaseLine(state.lines[state.lines.length - 1], state.members, { ...input, at: iso(now), caseId: state.info.caseId });
   await appendFile(join(dir, CASE_LOG_FILE), `${next.line}\n`, { mode: 0o644 });
   const event = JSON.parse(next.line) as CaseEvent;
   if (stamp === undefined) return { event };
   const got = await stamp(new TextEncoder().encode(next.line));
   if (got === undefined) return { event, stampFailed: true };
-  await mkdir(join(dir, CASE_STAMP_FOLDER), { recursive: true, mode: 0o755 });
-  await writeFile(join(dir, CASE_STAMP_FOLDER, `${event.seq}.tsr`), got.response, { flag: 'wx', mode: 0o644 });
+  await writeLineStamps(join(dir, CASE_STAMP_FOLDER), event.seq, got);
   return { event, stampedAt: got.genTime };
+}
+
+/**
+ * What: The last line of a capture's chain in the case, as a reference.
+ * Why: "added" and "custody" events name the chain's head, so the stamped
+ *   case log fixes how far the chain had come.
+ * Security/quality: The chain is checked against the capture first; a
+ *   missing or broken chain gives no reference (and the check of the
+ *   capture reports it).
+ */
+async function chainHead(dir: string, folder: string, captureId: string): Promise<LineRef | undefined> {
+  const text = await readFile(join(dir, custodyFileName(folder)), 'utf8').catch(() => undefined);
+  if (text === undefined) return undefined;
+  const check = await checkCustody(text, { captureId });
+  const last = check.events[check.events.length - 1];
+  return check.ok && last !== undefined ? { seq: last.seq, sha256: last.sha256 } : undefined;
 }
 
 /**
@@ -170,10 +188,11 @@ async function memberOf(folder: string): Promise<CaseMember> {
  * Why: "--case" saves into the case folder; this adds the log line.
  * Security/quality: The capture must already lie inside the case.
  */
-export async function recordCaptured(dir: string, folderName: string, options: { actor?: string; now?: Date; stamp?: LineStamper } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+export async function recordCaptured(dir: string, folderName: string, options: { actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
   const state = await readCase(dir);
   const member = await memberOf(join(dir, folderName));
-  return append(dir, state, { action: 'added', member, ...(options.actor === undefined ? {} : { actor: options.actor }) }, options.now ?? new Date(), options.stamp);
+  const custodyHead = await chainHead(dir, folderName, member.captureId);
+  return append(dir, state, { action: 'added', member, ...who(options), ...(custodyHead === undefined ? {} : { custodyHead }) }, options.now ?? new Date(), options.stamp);
 }
 
 /**
@@ -187,7 +206,7 @@ export async function recordCaptured(dir: string, folderName: string, options: {
  *   copy must not overwrite anything; the original is left as it is. A
  *   private record left behind is reported, so the user knows it exists.
  */
-export async function addToCase(dir: string, capture: string, options: { actor?: string; performerRole?: PerformerRole; note?: string; now?: Date; stamp?: LineStamper; lists?: TrustedLists; withPrivateRecord?: boolean } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true; privateRecordLeft?: true }> {
+export async function addToCase(dir: string, capture: string, options: { actor?: string; performerRole?: PerformerRole; note?: string; now?: Date; stamp?: LineStamper; lists?: TrustedLists; withPrivateRecord?: boolean } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true; privateRecordLeft?: true; chainNotContinued?: 'none' | 'broken'; copiedStampFailed?: number }> {
   const state = await readCase(dir);
   if (!(await stat(capture).then((s) => s.isDirectory(), () => false))) throw new CaseError('bad-capture', capture);
   const result = await checkFolder(capture, undefined, options.lists);
@@ -202,8 +221,108 @@ export async function addToCase(dir: string, capture: string, options: { actor?:
     if (await exists(join(side, extra))) await cp(join(side, extra), join(dir, extra), { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
   }
   const privateRecordLeft = options.withPrivateRecord !== true && (await exists(join(side, `${name}_private.json`)));
-  const added = await append(dir, state, { action: 'added', member, ...who(options), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
-  return privateRecordLeft ? { ...added, privateRecordLeft: true } : added;
+  const now = options.now ?? new Date();
+  // The copy continues the chain with "copied" (to this case); the event
+  // in the case log then names that line as the chain's head.
+  const copied = await continueCopiedChain(dir, name, member, state.info.caseId, now, options);
+  const head = 'head' in copied ? copied.head : undefined;
+  const added = await append(dir, state, { action: 'added', member, ...who(options), ...(options.note === undefined ? {} : { note: options.note }), ...(head === undefined ? {} : { custodyHead: head }) }, now, options.stamp);
+  return {
+    ...added,
+    ...(privateRecordLeft ? { privateRecordLeft: true as const } : {}),
+    ...('missing' in copied ? { chainNotContinued: copied.missing } : {}),
+    ...('head' in copied && copied.stampFailed === true ? { copiedStampFailed: copied.head.seq } : {}),
+  };
+}
+
+/**
+ * What: Appends "copied" to the chain that was copied into the case.
+ * Why: The chain must show that the capture moved into this case and when;
+ *   the original's chain is left as it was, like the original itself.
+ * Security/quality: Only an intact chain of this very capture is
+ *   continued; the line names the case as target and the copy's manifest
+ *   as result. Captures without a chain get none (a chain begun today
+ *   would claim a "captured" that is not true).
+ */
+async function continueCopiedChain(dir: string, name: string, member: CaseMember, caseId: string, now: Date, options: { actor?: string; performerRole?: PerformerRole; stamp?: LineStamper }): Promise<{ head: LineRef; stampFailed?: true } | { missing: 'none' | 'broken'; stampFailed?: undefined }> {
+  const file = join(dir, custodyFileName(name));
+  const text = await readFile(file, 'utf8').catch(() => undefined);
+  if (text === undefined) return { missing: 'none' };
+  const check = await checkCustody(text, { captureId: member.captureId });
+  if (!check.ok) return { missing: 'broken' };
+  const lines = text.split('\n').filter((l) => l !== '');
+  const tsr = await readFile(join(dir, name, TIMESTAMP_NAME)).catch(() => undefined);
+  const line = await nextCustodyLine(lines[lines.length - 1], {
+    at: iso(now),
+    captureId: member.captureId,
+    action: 'copied',
+    ...who(options),
+    target: `case ${caseId}`,
+    manifestSha256: member.manifestSha256,
+    ...(tsr === undefined ? {} : { timestampSha256: createHash('sha256').update(tsr).digest('hex') }),
+    resultSha256: member.manifestSha256,
+  });
+  await appendFile(file, `${line}\n`, { mode: 0o644 });
+  const event = JSON.parse(line) as CustodyEvent;
+  const stampFailed = options.stamp !== undefined && (await stampCustodyLine(dir, name, event.seq, line, options.stamp)) === undefined;
+  return { head: { seq: event.seq, sha256: event.sha256 }, ...(stampFailed ? { stampFailed: true as const } : {}) };
+}
+
+/**
+ * What: Records in the case log that a member's chain moved on.
+ * Why: Called after "print-to-pdf custody" on a capture inside a case, so
+ *   the case log (stamped, and the Merkle history) anchors the chain too.
+ * Security/quality: Only for unencrypted cases that hold the capture; the
+ *   log is read and checked before the line is written.
+ */
+export async function recordChainHead(dir: string, captureId: string, head: LineRef, now: Date, stamp?: LineStamper): Promise<{ seq: number; stampedAt?: Date; stampFailed?: true } | undefined> {
+  // A damaged log throws here, so the caller reports that the case was
+  // not updated instead of staying silent.
+  const state = await readCase(dir);
+  if (!state.members.some((m) => m.captureId === captureId)) return undefined;
+  const r = await append(dir, state, { action: 'custody', captureId, custodyHead: head }, now, stamp);
+  return { seq: r.event.seq, ...(r.stampedAt === undefined ? {} : { stampedAt: r.stampedAt }), ...(r.stampFailed === undefined ? {} : { stampFailed: true }) };
+}
+
+/**
+ * What: Records a hand-over of the whole case, its receipt, or a change of
+ *   roles.
+ * Why: Who had the case, and who was meant to do what, must be in the
+ *   stamped log. A local tool cannot enforce roles; it records them and
+ *   "case check" shows where they were not kept.
+ * Security/quality: A receipt names the open hand-over it answers (the
+ *   only open one unless a number is given); role changes need a person
+ *   and one of the fixed roles. The core refuses anything else.
+ */
+export async function caseTransfer(
+  dir: string,
+  action: 'handed-over' | 'received' | 'role-assigned' | 'role-revoked',
+  options: { actor?: string; performerRole?: PerformerRole; note?: string; target?: string; location?: string; answers?: number; now?: Date; stamp?: LineStamper },
+): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  const state = await readCase(dir);
+  let answers: LineRef | undefined;
+  if (action === 'received') {
+    const open = (await checkCaseLog(state.lines.join('\n'), state.info.caseId)).openHandovers ?? [];
+    const seq = options.answers ?? (open.length === 1 ? open[0] : undefined);
+    if (seq === undefined) throw new CaseError(open.length === 0 ? 'no-handover' : 'which-handover', open.join(', '));
+    const event = state.events.find((e) => e.seq === seq);
+    if (event === undefined || !open.includes(seq)) throw new CaseError('no-handover', String(seq));
+    answers = { seq, sha256: event.sha256 };
+  }
+  return append(
+    dir,
+    state,
+    {
+      action,
+      ...who(options),
+      ...(options.note === undefined ? {} : { note: options.note }),
+      ...(options.target === undefined ? {} : { target: options.target }),
+      ...(options.location === undefined ? {} : { location: options.location }),
+      ...(answers === undefined ? {} : { answers }),
+    },
+    options.now ?? new Date(),
+    options.stamp,
+  );
 }
 
 /**
@@ -238,7 +357,13 @@ export interface CaseCheck {
   readonly changed: readonly string[];
   /** Members whose own folder check failed. */
   readonly invalid: readonly string[];
-  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date };
+  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date; readonly extraInvalid?: number };
+  /** Members whose chain no longer holds the line the case log names. */
+  readonly custodyMismatch?: readonly string[];
+  /** Case-wide hand-overs without a receipt. */
+  readonly openHandovers?: readonly number[];
+  /** Events that do not fit the roles assigned in the case (remarks only). */
+  readonly roleHints?: readonly RoleHint[];
 }
 
 /**
@@ -274,24 +399,52 @@ export async function checkCase(dir: string, lists?: TrustedLists): Promise<Case
   }
   let valid = 0;
   let bad = 0;
+  let extraInvalid = 0;
   let last: Date | undefined;
+  const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
   for (const [i, line] of state.lines.entries()) {
-    const tsr = await readFile(join(dir, CASE_STAMP_FOLDER, `${i + 1}.tsr`)).catch(() => undefined);
-    if (tsr === undefined) continue;
-    try {
-      const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
-      const { token } = await verifyTimeStamp(new Uint8Array(tsr), createHash('sha256').update(line, 'utf8').digest(), undefined, anchors);
-      if (last !== undefined && token.genTime.getTime() < last.getTime() - 1000) bad += 1;
-      else {
-        valid += 1;
-        last = token.genTime;
+    const digest = createHash('sha256').update(line, 'utf8').digest();
+    const tsr = await readFile(join(dir, CASE_STAMP_FOLDER, custodyStampName(i + 1))).catch(() => undefined);
+    if (tsr !== undefined) {
+      try {
+        const { token } = await verifyTimeStamp(new Uint8Array(tsr), digest, undefined, anchors);
+        if (last !== undefined && token.genTime.getTime() < last.getTime() - 1000) bad += 1;
+        else {
+          valid += 1;
+          last = token.genTime;
+        }
+      } catch {
+        bad += 1;
       }
-    } catch {
-      bad += 1;
+    }
+    // Further stamps from other authorities: each must fit the line; a bad
+    // one is reported, the main stamp still decides the order.
+    for (let n = 2; n <= MAX_EVENT_STAMPS; n += 1) {
+      const more = await readFile(join(dir, CASE_STAMP_FOLDER, custodyStampName(i + 1, n))).catch(() => undefined);
+      if (more === undefined) continue;
+      await verifyTimeStamp(new Uint8Array(more), digest, undefined, anchors).catch(() => {
+        extraInvalid += 1;
+      });
     }
   }
+  // Every chain head named in the log must still be in that chain, with
+  // the same hash: a chain cut back or rewritten after it was anchored shows.
+  const custodyMismatch = new Set<string>();
+  const chains: { captureId: string; events: readonly CustodyEvent[] }[] = [];
+  for (const m of state.members) {
+    const text = await readFile(join(dir, custodyFileName(m.folder)), 'utf8').catch(() => undefined);
+    const checked = text === undefined ? undefined : await checkCustody(text, { captureId: m.captureId });
+    if (checked?.ok === true) chains.push({ captureId: m.captureId, events: checked.events });
+    for (const e of state.events) {
+      if (e.custodyHead === undefined || e.captureId !== m.captureId) continue;
+      const named = checked?.events.find((x) => x.seq === e.custodyHead?.seq);
+      if (checked?.ok !== true || named?.sha256 !== e.custodyHead.sha256) custodyMismatch.add(m.folder);
+    }
+  }
+  const pairs = await checkCaseLog(state.lines.join('\n'), state.info.caseId);
+  const hints = roleHints(state.events, chains);
   const lastEvent = state.events[state.events.length - 1];
-  const ok = missing.length === 0 && unlisted.length === 0 && changed.length === 0 && invalid.length === 0 && bad === 0;
+  const ok = missing.length === 0 && unlisted.length === 0 && changed.length === 0 && invalid.length === 0 && bad === 0 && custodyMismatch.size === 0;
   return {
     ok,
     caseId: state.info.caseId,
@@ -302,7 +455,10 @@ export async function checkCase(dir: string, lists?: TrustedLists): Promise<Case
     unlisted,
     changed,
     invalid,
-    stamps: { valid, invalid: bad, ...(last === undefined ? {} : { last }) },
+    stamps: { valid, invalid: bad, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }) },
+    ...(custodyMismatch.size === 0 ? {} : { custodyMismatch: [...custodyMismatch] }),
+    ...((pairs.openHandovers ?? []).length === 0 ? {} : { openHandovers: pairs.openHandovers }),
+    ...(hints.length === 0 ? {} : { roleHints: hints }),
   };
 }
 

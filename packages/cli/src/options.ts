@@ -108,6 +108,11 @@ export interface CliOptions {
     /** For add into an unencrypted case: take the private record along (--private-record). */
     readonly withPrivateRecord?: boolean;
     readonly event?: number;
+    /** For hand-over: the recipient (--to); place in words (--location). */
+    readonly to?: string;
+    readonly location?: string;
+    /** For role: take the role back instead of assigning it. */
+    readonly revoke?: boolean;
     /** For encrypt: recipients (strings or files holding them), passphrase reference, k of n. */
     readonly recipients?: readonly string[];
     readonly passphrase?: SecretRef;
@@ -130,8 +135,24 @@ export interface CliOptions {
   };
   /** Save straight into this case folder and record each capture in its log. */
   readonly caseDir?: string;
-  /** For "custody": the event to add. */
-  readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly performerRole?: PerformerRole; readonly note?: string };
+  /** For "custody": the event to add, or what else to do with the chain. */
+  readonly custody?: {
+    readonly mode: 'add' | 'list' | 'stamp-missing';
+    readonly action?: CustodyAction;
+    readonly target?: string;
+    readonly actor?: string;
+    readonly performerRole?: PerformerRole;
+    readonly note?: string;
+    readonly location?: string;
+    /** For "received": the hand-over's event number (--event). */
+    readonly answers?: number;
+    readonly resultFile?: string;
+    readonly resultCapture?: string;
+    /** Write a receipt file for the new event. */
+    readonly receipt?: string;
+  };
+  /** Role of the collector when saving (--role), recorded with --case. */
+  readonly performerRole?: PerformerRole;
   readonly help: boolean;
   readonly version: boolean;
 }
@@ -143,7 +164,7 @@ export interface CliOptions {
  * Security/quality: Anything else stops the run here, before a hashed line
  *   is written; upper case is accepted and stored in lower case.
  */
-function roleOf(value: string | undefined, option: 'action' | 'case'): PerformerRole | undefined {
+function roleOf(value: string | undefined, option: 'action' | 'case' | 'collector'): PerformerRole | undefined {
   if (value === undefined) return undefined;
   const role = value.trim().toLowerCase();
   if (!(PERFORMER_ROLES as readonly string[]).includes(role)) throw new OptionError(option);
@@ -158,8 +179,8 @@ const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 
 export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'search' | 'proxy';
 
 /** Sub-commands of "case". */
-export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign' | 'selectors' | 'report';
-const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign', 'selectors', 'report'];
+export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign' | 'selectors' | 'report' | 'hand-over' | 'receive' | 'role';
+const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign', 'selectors', 'report', 'hand-over', 'receive', 'role'];
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -362,6 +383,13 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'collector-ip': { type: 'string' },
       action: { type: 'string' },
       to: { type: 'string' },
+      location: { type: 'string' },
+      'result-file': { type: 'string' },
+      'result-capture': { type: 'string' },
+      receipt: { type: 'string' },
+      list: { type: 'boolean', default: false },
+      'stamp-missing': { type: 'boolean', default: false },
+      revoke: { type: 'boolean', default: false },
       actor: { type: 'string' },
       role: { type: 'string' },
       note: { type: 'string' },
@@ -474,6 +502,17 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     }
     const reportOut = sub === 'report' && values.out !== undefined && values.out.trim() !== '' ? resolveOutDir(values.out.trim(), cwd) : undefined;
     const performerRole = roleOf(values.role, 'case');
+    const to = text(values.to);
+    const location = text(values.location);
+    // A hand-over names its recipient; a role change names person and role.
+    if (sub === 'hand-over' && to === undefined) throw new OptionError('case');
+    if (sub === 'role' && (actor === undefined || performerRole === undefined)) throw new OptionError('case');
+    // Options that the sub-command would not use are refused rather than
+    // silently dropped, so nobody believes they were recorded.
+    if (to !== undefined && sub !== 'hand-over') throw new OptionError('case');
+    if (location !== undefined && sub !== 'hand-over' && sub !== 'receive') throw new OptionError('case');
+    if (values.revoke === true && sub !== 'role') throw new OptionError('case');
+    if (event !== undefined && sub !== 'prove' && sub !== 'receive') throw new OptionError('case');
     caseCommand = {
       ...(selectorAction === undefined ? {} : { selectorAction }),
       ...(reportOut === undefined ? {} : { reportOut }),
@@ -496,6 +535,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       ...(performerRole === undefined ? {} : { performerRole }),
       ...(sub === 'add' && values['private-record'] === true ? { withPrivateRecord: true } : {}),
       ...(event === undefined ? {} : { event }),
+      ...(to === undefined ? {} : { to }),
+      ...(location === undefined ? {} : { location }),
+      ...(sub === 'role' && values.revoke === true ? { revoke: true } : {}),
     };
   }
   // "search <input> [folders …]": the input is required; the places to
@@ -514,8 +556,11 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   if (values['wacz-key'] !== undefined && waczKey === undefined) throw new OptionError('wacz-key');
   let custody: CliOptions['custody'];
   if (command === 'custody') {
+    // Exactly one of: an event (--action), the list, or catching up stamps.
+    const mode = values.list === true ? 'list' : values['stamp-missing'] === true ? 'stamp-missing' : 'add';
+    if ([values.list === true, values['stamp-missing'] === true, values.action !== undefined].filter(Boolean).length !== 1) throw new OptionError('action');
     const action = values.action as CustodyAction | undefined;
-    if (action === undefined || !CUSTODY_ACTIONS.includes(action) || action === 'captured') throw new OptionError('action');
+    if (mode === 'add' && (action === undefined || !CUSTODY_ACTIONS.includes(action) || action === 'captured')) throw new OptionError('action');
     const free = (v: string | undefined): string | undefined => {
       if (v === undefined || v.trim() === '') return undefined;
       if (v.length > 200 || /\p{Cc}/u.test(v)) throw new OptionError('action');
@@ -524,9 +569,30 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const target = free(values.to);
     const actor = free(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
     const note = free(values.note);
+    const location = free(values.location);
     const performerRole = roleOf(values.role, 'action');
-    custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(performerRole === undefined ? {} : { performerRole }), ...(note === undefined ? {} : { note }) };
+    const answers = values.event === undefined ? undefined : Number(values.event);
+    if (answers !== undefined && (!Number.isInteger(answers) || answers < 1 || action !== 'received')) throw new OptionError('action');
+    if (action === 'handed-over' && target === undefined) throw new OptionError('action');
+    if (values['result-file'] !== undefined && values['result-capture'] !== undefined) throw new OptionError('action');
+    if (mode !== 'add' && (values['result-file'] !== undefined || values['result-capture'] !== undefined || values.receipt !== undefined || target !== undefined || note !== undefined || location !== undefined || values.actor !== undefined || values.role !== undefined || answers !== undefined)) throw new OptionError('action');
+    custody = {
+      mode,
+      ...(action === undefined ? {} : { action }),
+      ...(target === undefined ? {} : { target }),
+      ...(actor === undefined ? {} : { actor }),
+      ...(performerRole === undefined ? {} : { performerRole }),
+      ...(note === undefined ? {} : { note }),
+      ...(location === undefined ? {} : { location }),
+      ...(answers === undefined ? {} : { answers }),
+      ...(values['result-file'] === undefined ? {} : { resultFile: resolveOutDir(values['result-file'], cwd) }),
+      ...(values['result-capture'] === undefined ? {} : { resultCapture: resolveOutDir(values['result-capture'], cwd) }),
+      ...(values.receipt === undefined ? {} : { receipt: resolveOutDir(values.receipt, cwd) }),
+    };
   }
+  // When saving, --role names the collector's part; it is recorded in the
+  // chain's first line and, with --case, in the case log.
+  const saveRole = command === 'save' ? roleOf(values.role, 'collector') : undefined;
   const input = command === 'save' ? positionals[0] : command === 'search' ? undefined : positionals[1];
   // Protection level: from the option, else the environment, else standard.
   // An unknown name stops the run rather than falling back to a weaker level.
@@ -582,6 +648,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     ...(search === undefined ? {} : { search }),
     ...(caseDir === undefined ? {} : { caseDir }),
     ...(custody === undefined ? {} : { custody }),
+    ...(saveRole === undefined ? {} : { performerRole: saveRole }),
     ...(input === undefined ? {} : { input }),
     ...(values.chrome === undefined ? {} : { chromePath: values.chrome }),
     timeoutSeconds,

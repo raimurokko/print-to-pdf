@@ -8,7 +8,7 @@
   "properties": {
     "schema": { "const": "print-to-pdf/event" },
     "schemaVersion": { "const": 1 },
-    "event": { "enum": ["start", "saved", "failed", "summary", "index", "validated", "custody", "wacz-key", "case", "search", "error"] }
+    "event": { "enum": ["start", "saved", "failed", "summary", "index", "validated", "custody", "custody-list", "custody-stamped", "wacz-key", "case", "search", "error"] }
   },
   "allOf": [
     {

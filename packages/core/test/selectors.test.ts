@@ -118,6 +118,16 @@ describe('case report page', () => {
     assert.ok(!/<(strong|em)\b/u.test(html), 'no structure types unknown to PDF 1.7');
   });
 
+  it('names custody events in plain words, with escaped recipient and place', () => {
+    const events = [{ seq: 3, at: '2026-12-15T10:00:00+01:00', action: 'handed-over', actor: 'Kim', target: 'Lab <B>', location: 'Room "2"', members: 1, stamped: true }, { seq: 4, at: '2026-12-15T11:00:00+01:00', action: 'role-assigned', actor: 'Sam', performerRole: 'custodian', members: 1, stamped: false }, { seq: 5, at: '2026-12-15T12:00:00+01:00', action: 'received', actor: 'Lab', answers: 3, members: 1, stamped: false }, { seq: 6, at: '2026-12-15T12:30:00+01:00', action: 'custody', folder: 'x__ptp', members: 1, stamped: false }];
+    const en = caseReportHtml(input({ events }));
+    assert.ok(en.includes('handed over') && en.includes('role assigned') && en.includes('Sam'));
+    assert.ok(en.includes('answers hand-over #3') && en.includes('x__ptp'), 'receipt names its hand-over, custody row its capture');
+    assert.ok(en.includes('to: Lab &lt;B&gt;') && en.includes('place: Room &quot;2&quot;'));
+    const de = caseReportHtml(input({ locale: 'de', events }));
+    assert.ok(de.includes('übergeben') && de.includes('an: Lab &lt;B&gt;') && de.includes('Ort: Room'));
+  });
+
   it('carries the strictest marking and shows failed checks', () => {
     assert.equal(strictestTlp(['TLP:CLEAR', 'TLP:AMBER+STRICT', 'TLP:GREEN']), 'TLP:AMBER+STRICT');
     assert.equal(strictestTlp([]), 'TLP:CLEAR');

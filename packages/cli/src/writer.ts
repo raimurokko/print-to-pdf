@@ -21,7 +21,7 @@ import { buildZip, readZip } from './zip.ts';
 import {
   buildManifest, bundleFileName, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, custodyFileName, nextCustodyLine, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
   EXTRA_TIMESTAMP, extraTimestampName, mediaTypeOf, sha1Hex, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME, timestampReport, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
-  type Locale, type TlpLabel,
+  type Locale, type PerformerRole, type TlpLabel,
 } from '@print-to-pdf/core';
 
 /** Most counters tried for one folder name before giving up. */
@@ -96,7 +96,7 @@ export interface BundleContent {
    */
   readonly makePrivateRecord?: (id: string, captureId: string) => Uint8Array;
   /** Writes the first line of the chain of custody next to the folder. */
-  readonly custody?: { readonly actor?: string; readonly now: () => Date; readonly stamp?: LineStamper };
+  readonly custody?: { readonly actor?: string; readonly performerRole?: PerformerRole; readonly now: () => Date; readonly stamp?: LineStamper };
 }
 
 /** A checked time-stamp, and its qualification check if one was made. */
@@ -224,6 +224,7 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
       captureId: record.captureId,
       action: 'captured',
       ...(content.custody.actor === undefined ? {} : { actor: content.custody.actor }),
+      ...(content.custody.performerRole === undefined ? {} : { performerRole: content.custody.performerRole }),
       manifestSha256: await sha256Hex(manifestBytes),
       ...(stamp === undefined ? {} : { timestampSha256: await sha256Hex(stamp.response) }),
     });
