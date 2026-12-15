@@ -19,6 +19,7 @@
     "sbom:check": "node scripts/sbom.ts --check",
     "sites:check": "node scripts/sites-check.ts",
     "refs:check": "node scripts/refs-check.ts",
+    "legal:check": "node scripts/legal-check.ts",
     "report": "node scripts/test-report.ts",
     "pack": "node scripts/pack-extension.ts",
     "check:repo": "node scripts/check-repo.ts"

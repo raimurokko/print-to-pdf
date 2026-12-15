@@ -73,3 +73,12 @@ Machine-readable: [`sbom/print-to-pdf.cdx.json`](sbom/print-to-pdf.cdx.json) (Cy
 | zod | 4.6.7 | MIT | cli | https://zod.dev |
 
 Development tools (TypeScript, esbuild, type definitions) are used to build and test but are not shipped, so they are not listed. · Entwicklungswerkzeuge werden nicht mitgeliefert und sind daher nicht aufgeführt.
+
+## Tools used only in CI · Werkzeuge nur für die CI
+
+These tools check the workflow files in GitHub Actions. They are not shipped and not in the SBOM. · Diese Werkzeuge prüfen in GitHub Actions die Workflow-Dateien. Sie werden nicht mitgeliefert und stehen nicht im SBOM.
+
+| Tool | Version | Licence | Website |
+|---|---|---|---|
+| actionlint | 1.7.12 | MIT | https://github.com/rhysd/actionlint |
+| zizmor | 1.33.1 | MIT | https://github.com/zizmorcore/zizmor |

@@ -11,7 +11,7 @@
  */
 import {
   articleFileFor, buildCaptureLog, buildManifest, buildWacz, CAPTURE_LOG_NAME, formatIsoWithOffset, summariseTdm, CAPTURE_REPORT_NAME, captureEffectsFor, captureReport, NetworkRecorder, StepLog, redactUrlSecrets, TOOL_NAME, TOOL_VERSION, type Exchange, bundleFileName, bundleFolderName, capturePage, evidenceForCapture, evidenceToJson, localeFromTag, manifestToJson,
-  MANIFEST_NAME, mediaTypeOf, TIMESTAMP_NAME, pdfa3Copy, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
+  MANIFEST_NAME, mediaTypeOf, TIMESTAMP_NAME, pdfa3Copy, sha1Hex, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
 import { downloadPath, FULL_CAPTURE_KEY, loadFullCapture, loadSubfolder, loadTimestamp, loadTlp, TLP_KEY } from './settings.ts';
@@ -246,7 +246,7 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
   if (archive && (exchanges === undefined || exchanges.length === 0)) throw new Error(chrome.i18n.getMessage('errorArchiveEmpty'));
   const pdfa: PdfAStatus = { target: capture.pdfaLevel === 'A' ? '2a' : capture.pdfaLevel === 'B' ? '2b' : '2u', validated: false };
   const { id, folderPath, pdf } = await claimFolder(capture, await loadSubfolder(), pdfa);
-  const recordFiles: EvidenceFile[] = [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa }];
+  const recordFiles: EvidenceFile[] = [{ role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sha1: await sha1Hex(capture.pdf), sizeBytes: pdf.sizeBytes, pdfa }];
   // The extension reads only the page's own TDMRep meta elements: it makes
   // no extra requests, and header fields of the page are not available to
   // it without broader permissions.

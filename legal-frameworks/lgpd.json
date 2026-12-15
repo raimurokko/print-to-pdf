@@ -1,0 +1,38 @@
+{
+  "schema": "print-to-pdf/legal-framework",
+  "schemaVersion": 1,
+  "id": "lgpd",
+  "name": {
+    "en": "Brazilian General Data Protection Law (LGPD), Law 13.709/2018",
+    "de": "Brasilianisches Datenschutzgesetz (LGPD), Gesetz 13.709/2018"
+  },
+  "jurisdiction": {
+    "en": "Brazil",
+    "de": "Brasilien"
+  },
+  "sources": [
+    {
+      "title": "Lei nº 13.709/2018, Planalto",
+      "url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm",
+      "browserOnly": true
+    }
+  ],
+  "checkedAt": "2026-12-14",
+  "checkStatus": "confirmed",
+  "checkEveryDays": 180,
+  "maintainer": "print-to-pdf",
+  "hints": [
+    {
+      "en": "Many captured pages name people who have nothing to do with your case. Ask yourself whether the export needs their names and contacts.",
+      "de": "Viele erfasste Seiten nennen Menschen, die mit Ihrem Fall nichts zu tun haben. Fragen Sie sich, ob der Export ihre Namen und Kontakte braucht."
+    },
+    {
+      "en": "Sensitive personal data (for example ethnic origin, religion, political opinion, health, genetic or biometric data) have stricter rules (Article 5, II defines them).",
+      "de": "Für sensible Personendaten (zum Beispiel ethnische Herkunft, Religion, politische Meinung, Gesundheit, genetische oder biometrische Daten) gelten strengere Regeln (Artikel 5, II bestimmt sie)."
+    },
+    {
+      "en": "The law does not apply to processing only for journalistic and artistic purposes (Article 4, II, a). Other purposes of the same export may still fall under it.",
+      "de": "Das Gesetz gilt nicht für Verarbeitung nur zu journalistischen und künstlerischen Zwecken (Artikel 4, II, a). Andere Zwecke desselben Exports können trotzdem darunter fallen."
+    }
+  ]
+}

@@ -128,7 +128,9 @@ The extension saves the page **as it is currently loaded in the person's browser
 | `manifest.tsr` | Time-stamp over `manifest.json`. |
 | `manifest.tsr.json` | Only with your own authority: result of the qualification check. |
 
-In the record, every file has **`origin`**: `original` for the web archive with the server's raw responses, `derived` for everything made from it (PDF, MHTML, screenshot, text version), plus `method`, how it was made. **`captureEffects`** lists every change capturing made (print view, no backgrounds, header and footer, PDF/A, blocked ads, scrolling, redactions). **`captureId`** is a fixed identifier, also in manifest, log, index and chain of custody, that stays the same when the folder is renamed.
+In the record, every file has **`origin`**: `original` for the web archive with the server's raw responses, `derived` for everything made from it (PDF, MHTML, screenshot, text version), plus `method`, how it was made. **`captureEffects`** lists every change capturing made (print view, no backgrounds, header and footer, PDF/A, blocked ads, scrolling, redactions). **`captureId`** is a fixed identifier, also in manifest, log, index and chain of custody, that stays the same when the folder is renamed. For the PDF, the record also holds **`sha1`** (from 0.23): some archives and investigation platforms look documents up by SHA-1. It is a lookup key only; SHA-1 is no longer collision resistant, and integrity rests on SHA-256 and the time-stamp.
+
+**Identifiers in exports.** Objects that exports make for other formats (STIX 2.1, FollowTheMoney, CASE/UCO, MISP) get fixed identifiers: UUID version 5 (RFC 9562) in this tool's own namespace `6e4ede4f-b7ec-4bb6-8a4f-193fe70f159a`, over the name `<format>/<object type>/<key>`, where the key consists only of fixed identifiers (`captureId`, case identifier, SHA-256 values, sequence numbers), never of titles or addresses. The same object therefore gets the same identifier on every computer and in every version, and platforms do not create duplicates on a second import. STIX cyber observables (url, file …) keep the rules of the STIX specification. This tool's STIX extension definition has the fixed identifier `extension-definition--20ccee7d-ba57-4615-a80c-d76ed1e825b0`.
 
 **For connecting other tools** (import into archive, investigation or CTI systems): every file is listed in `manifest.json` with its **role** (`role`). Tools pick files by role, never by file name, because the name comes from the page address. The roles are fixed for version 1 of the manifest: new ones may be added, but none is renamed or given another meaning. The list is in the schema [`manifest-v1`](../schema/manifest-v1.schema.json):
 
@@ -343,6 +345,7 @@ Every version is checked before it is published:
 - type checking;
 - bill of materials (SBOM) and licence list;
 - check of the reference data (`npm run refs:check`, at most 7 days before the release);
+- check of the legal framework profiles (`npm run legal:check`): age of the last check, how far it went, and whether the official sources still answer;
 - a public **media list** with more than 100 sources from all continents and their check result ([`media.md`](media.md)).
 
 Every release comes with a **test report** (`test-report.md`), with checksum in `SHA256SUMS.txt`.

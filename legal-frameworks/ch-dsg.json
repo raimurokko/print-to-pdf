@@ -1,0 +1,37 @@
+{
+  "schema": "print-to-pdf/legal-framework",
+  "schemaVersion": 1,
+  "id": "ch-dsg",
+  "name": {
+    "en": "Swiss Federal Act on Data Protection (FADP)",
+    "de": "Bundesgesetz über den Datenschutz (DSG)"
+  },
+  "jurisdiction": {
+    "en": "Switzerland",
+    "de": "Schweiz"
+  },
+  "sources": [
+    {
+      "title": "DSG, SR 235.1, Fedlex",
+      "url": "https://www.fedlex.admin.ch/eli/cc/2022/491/de"
+    }
+  ],
+  "checkedAt": "2026-12-14",
+  "checkStatus": "confirmed",
+  "checkEveryDays": 180,
+  "maintainer": "print-to-pdf",
+  "hints": [
+    {
+      "en": "Many captured pages name people who have nothing to do with your case. Ask yourself whether the export needs their names and contacts.",
+      "de": "Viele erfasste Seiten nennen Menschen, die mit Ihrem Fall nichts zu tun haben. Fragen Sie sich, ob der Export ihre Namen und Kontakte braucht."
+    },
+    {
+      "en": "Sensitive personal data (for example religious or political views, health, genetic or biometric data, administrative or criminal proceedings) need special care (Article 5 c).",
+      "de": "Besonders schützenswerte Personendaten (zum Beispiel religiöse oder politische Ansichten, Gesundheit, genetische oder biometrische Daten, verwaltungs- und strafrechtliche Verfolgungen) brauchen besondere Sorgfalt (Artikel 5 Buchstabe c)."
+    },
+    {
+      "en": "Processing only for publication in the editorial part of a periodical medium can be justified by an overriding interest (Article 31 paragraph 2 d); the media may also restrict access requests (Article 27). Both have conditions.",
+      "de": "Bearbeitung ausschließlich zur Veröffentlichung im redaktionellen Teil eines periodisch erscheinenden Mediums kann durch ein überwiegendes Interesse gerechtfertigt sein (Artikel 31 Absatz 2 Buchstabe d); Medien dürfen auch die Auskunft einschränken (Artikel 27). Beides ist an Bedingungen geknüpft."
+    }
+  ]
+}

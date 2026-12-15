@@ -207,6 +207,8 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | `--wacz-key <Verweis>` | Web-Archiv **signieren** (WACZ Signing 0.1.0, anonym). Der Schlüssel kommt aus dem Schlüsselbund oder einer Variable, nie von der Befehlszeile. Einen Schlüssel legen Sie mit `print-to-pdf wacz-key <Datei>` an; danach in den Schlüsselbund übernehmen und die Datei löschen. Den öffentlichen Schlüssel kann Ihr Team veröffentlichen. | `--wacz-key keychain:WACZ` |
 | `--no-network-evidence` | keine Netzbelege (Server-IP, Weiterleitungen, Kopfzeilen, TLS-Zertifikate, DNS-Abfrage) | `--no-network-evidence` |
 | `--no-tdm-check` | `tdmrep.json` und `robots.txt` des Servers nicht abrufen (Vorbehalt für Text und Data Mining; Kopfzeilen und Meta-Tags werden trotzdem gelesen) | `--no-tdm-check` |
+| `--proxy socks5://HOST:PORT` | alle Abrufe über einen SOCKS5-Proxy, z. B. Tor; Namen löst der Proxy auf; ohne erreichbaren Proxy keine Erfassung; auch über `PRINT_TO_PDF_PROXY`, siehe 3.11 | `--proxy socks5://127.0.0.1:9050` |
+| `--direct-time-sync` | mit `--proxy`: den Zeitserver trotzdem direkt fragen (er sieht dann Ihre IP), siehe 3.11 | |
 | `--bundle zip` | jeden Beleg als **eine ZIP-Datei** `…__ptp.zip` ablegen statt als Ordner; entpackt ergibt sie denselben Ordner | `--bundle zip` |
 | `--json` | für Programme: je Ereignis eine JSON-Zeile (siehe 3.4) | `--json` |
 | `--no-article` | keine Textfassung (Markdown), keine Seitendaten und Kennungen | `--no-article` |
@@ -322,7 +324,7 @@ print-to-pdf links.txt --collector "Team-A/07" --private-record --collector-name
 print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action handed-over --to "Kanzlei X" --note "verschlüsselter Datenträger"
 ```
 
-Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. Jedes Ereignis bekommt einen **eigenen Zeitstempel** (`<Beleg>_custody/<Nummer>.tsr`, gleiche Stelle wie beim Beleg, aus mit `--no-timestamp`); so lässt sich keine Zeile später mit früherer Zeit umschreiben. Beim Anhängen zeigt das Werkzeug eine **Quittung** (Prüfsumme und Zeit) – geben Sie sie der Gegenseite. **Grenze:** Löscht jemand die letzten Ereignisse samt Stempeln, zeigt das erst eine vorgelegte Quittung. Belege vor Version 0.11 haben keine Kette.
+Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). `--role` sagt, in welcher Rolle (wahlweise): `investigator` (erfasst), `examiner` (prüft oder wertet aus), `custodian` (verwahrt) oder `recipient` (empfängt). Andere Programme (z. B. für das CASE-Format) können die Rolle dann eindeutig übernehmen. Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. Jedes Ereignis bekommt einen **eigenen Zeitstempel** (`<Beleg>_custody/<Nummer>.tsr`, gleiche Stelle wie beim Beleg, aus mit `--no-timestamp`); so lässt sich keine Zeile später mit früherer Zeit umschreiben. Beim Anhängen zeigt das Werkzeug eine **Quittung** (Prüfsumme und Zeit) – geben Sie sie der Gegenseite. **Grenze:** Löscht jemand die letzten Ereignisse samt Stempeln, zeigt das erst eine vorgelegte Quittung. Belege vor Version 0.11 haben keine Kette.
 
 ### 3.9 Schutzstufen
 
@@ -332,7 +334,7 @@ Menschen, die Belege sichern, sind sehr verschieden gefährdet. Eine Kanzlei in 
 |---|---|---|
 | `standard` | Kanzlei, Behörde, Recherche in der EU | wie bisher |
 | `elevated` (erhöht) | Redaktion, heikle Themen | Zeitstempel von allen Stellen (`--timestamp-all`); **lehnt Cloud-Ordner ab**; Hinweis zu Spotlight |
-| `high-risk` (hochrisiko) | Arbeit in oder für Länder mit Verfolgung | wie `elevated` |
+| `high-risk` (hochrisiko) | Arbeit in oder für Länder mit Verfolgung | wie `elevated`; **warnt ohne `--proxy`** (Tor, siehe 3.11) |
 
 **Wichtig:** Die Stufen `elevated` und `high-risk` sehen weiteren Schutz vor, den das Werkzeug **noch nicht** bietet: eine verschlüsselte Akte, Erfassung direkt in diese Akte, neutrale Namen, keine Spuren außerhalb der Akte und Schlüssel auf einem Hardware-Token. Das Werkzeug sagt das bei jedem Start deutlich. Bis dahin gilt:
 - Legen Sie den Zielordner in einen **verschlüsselten Bereich** (z. B. einen verschlüsselten Container oder ein verschlüsseltes Laufwerk) und **nicht** in einen Ordner, den iCloud, OneDrive oder Dropbox abgleicht.
@@ -366,6 +368,7 @@ print-to-pdf case check ~/Akten/Hafen                          # Akte vollständ
 
 - Jede Änderung ist ein Ereignis im **Akten-Protokoll** (`case-log.jsonl`): angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel (`case-log/<n>.tsr`).
 - `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht.
+- Bei `case init`, `add`, `remove` und `note` nennt `--actor`, wer handelt, und `--role` wahlweise die Rolle (`investigator`, `examiner`, `custodian`, `recipient`), wie bei der Verwahrkette (3.8). Beim Erfassen mit `--case` wird keine Rolle eingetragen.
 - `case remove` **löscht nichts**, sondern vermerkt nur, mit Begründung. Den Ordner verschieben Sie danach selbst aus der Akte (mit seiner Verwahrkette `…_custody.jsonl` und `…_custody/`). Solange er noch in der Akte liegt, meldet die Prüfung das.
 - `case check` meldet: Belege, die fehlen, ohne ausgetragen zu sein; Belege in der Akte, die nie aufgenommen wurden; geänderte Belege; ungültige Zeitstempel; ein beschädigtes Protokoll. An ein beschädigtes Protokoll hängt das Werkzeug nichts mehr an.
 
@@ -415,6 +418,7 @@ print-to-pdf case open /Volumes/Stick/Hafen ~/Arbeit/Hafen --share teil1.json --
 - **Was das Gerät sich merkt:** Fingerabdruck, letzten Stand und welche Akte in welchem Ordner lag (im eigenen Einstellungsordner, unter macOS `~/Library/Application Support/print-to-pdf/case-pins.json`; nie auf dem Stick). Danach verweigert es das Erfassen, wenn jemand die Empfänger geändert, Signaturen gelöscht, den Signaturschlüssel getauscht, die Akte zurückgedreht oder ausgetauscht oder Siegelzeilen gefälscht hat. `case check` meldet dasselbe. Ohne `--case-fingerprint` merkt sich das Gerät beim ersten Mal, was es vorfindet, und sagt deutlich, dass nichts verglichen wurde; in der Stufe `high-risk` ist der Fingerabdruck Pflicht. Auch `case open`, `sign`, `reseal`, `rekey` und `destroy` vergleichen mit dem Fingerabdruck, wenn er angegeben oder gemerkt ist.
 - **Neuer Fingerabdruck:** `case rekey` macht eine neue Akte mit neuem Fingerabdruck. Geräte, die die alte kennen, übernehmen ihn bewusst mit `--case-fingerprint <neu> --replace-pin`.
 - **Bestätigen:** Belege, die ohne Schlüssel erfasst wurden, zählt `case check`, bis jemand mit Schlüssel `case sign` ausführt. Dabei öffnet und prüft das Werkzeug sie vollständig, zeigt jeden einzeln (Kennung, Zeitpunkt) und vermerkt die Bestätigung als eigene Siegelzeile. Prüfen Sie die Liste: Wer Schreibzugriff hat, kann wie jedes Erfassungsgerät Belege hinzufügen. Das Werkzeug „repariert“ nie: Hat die Signatur ein Problem (geänderte Empfänger, gelöschte Signaturen oder Zeitstempel, fremde Zeilen), signiert es nichts. Dann hilft nur eine vertrauenswürdige Kopie der Akte (Sicherung) und von dort `case rekey`.
+- **Abgebrochene Schritte:** Bricht `reseal` oder das Nachrüsten eines Signaturschlüssels ab (Strom weg, Stick gezogen, Strg+C), liegt in der Akte `seal.pending.json`. Der nächste Befehl, der die Akte öffnet, prüft oder ändert, führt den Schritt zu Ende – aber nur, wenn eine gültige Signatur ihn deckt; sonst verwirft er das Journal, ohne die Akte zu verändern.
 - **Prüfen braucht Platz im Klartext:** `case sign` und `reseal` öffnen die Akte zur Prüfung kurz in einem privaten Zwischenordner (wie `rekey`) – nur mit Festplattenverschlüsselung nutzen.
 - **Neu verschlüsseln (`rekey`)** geht nur, wenn die Signatur gilt und alle Erfassungen ohne Schlüssel bestätigt sind. Das Gerät, das eine Akte anlegt, neu verschlüsselt oder signiert, merkt sich ihren Fingerabdruck als bestätigt.
 - **Notlöschung:** Hat die Signatur ein Problem, löscht `case destroy` nur mit `--force-unsigned`. Eine solche Löschung ist nicht signiert und lässt sich später nicht von einer gefälschten unterscheiden. Bei Akten mit Teilschlüsseln können Halterinnen mit ihren Schlüsseldateien löschen (k von ihnen).
@@ -425,6 +429,49 @@ print-to-pdf case open /Volumes/Stick/Hafen ~/Arbeit/Hafen --share teil1.json --
 - Akten aus Version 0.18 (Format 1) bleiben les- und prüfbar; `case rekey` bringt sie in das neue Format.
 - **Endgültig löschen:** `print-to-pdf case destroy <Akte> --confirm <Kennung> [--note "Grund"]` vernichtet die Schlüssel der Akte: alle Umschläge, die Passphrase-Datei und den eigenen Schlüssel der Akte (`casekey/`) und die versiegelten Teilschlüssel. Danach öffnet niemand mehr die Daten – auch nicht mit Passphrase, Papier-Teilen oder persönlichem Schlüssel. Hat die Akte Teilschlüssel (Variante A oder B), braucht das Löschen **k Teilschlüssel** (`--share`); sonst einen Schlüssel, der die Akte öffnet. Zur Bestätigung geben Sie die Kennung der Akte ein (steht in `case.json`; ohne `--confirm` nennt das Werkzeug sie und löscht nichts). Die verschlüsselten Daten und das Siegel bleiben: `case check` zeigt ohne Schlüssel, dass die Akte bestand, wann sie gelöscht wurde (mit Zeitstempel einer Zeitstempelstelle, wenn Zeitstempel an sind) und dass danach keine Schlüssel zurückgekehrt sind. Der Grund (`--note`) steht im Siegel und bleibt ohne Schlüssel lesbar – keine Namen oder vertraulichen Angaben. Liegen in der Akte noch unverschlüsselte Arbeitsordner älterer Versionen (`.work-…`), löscht das Werkzeug nicht; bitte erst ansehen und entfernen. Die Regel „k Teile“ setzt das Werkzeug durch; wer Schreibzugriff hat, kann Dateien ohnehin löschen – vor ungewolltem Verlust schützen nur Sicherungskopien. Bricht das Löschen ab, meldet `case check` das; ein neuer Aufruf beendet es. Wichtig: Kopien der Akte und Sicherungen (z. B. Time Machine, Cloud-Ordner) enthalten die Schlüssel weiter – löschen Sie die Akte dort ebenfalls. Das Werkzeug überschreibt die Schlüsseldateien vor dem Entfernen; auf SSDs und Dateisystemen wie APFS (macOS) erreicht das alte Blöcke aber nicht sicher, auch Schnappschüsse bleiben. Darum zählt, dass alle Kopien verschwinden. Nur Akten im neuen Format lassen sich so löschen (sonst vorher `case rekey`).
 - Auf SSDs lässt sich Klartext nicht zuverlässig löschen – nutzen Sie die Verschlüsselung Ihres Betriebssystems (FileVault, BitLocker, LUKS) als Grundschicht.
+
+### 3.11 Über Tor oder einen Proxy erfassen
+
+Ohne Proxy sehen die Seite, ihr Server und die Zeitstempelstellen **Ihre IP-Adresse**. Mit `--proxy` gehen **alle** Abrufe einer Erfassung über einen SOCKS5-Proxy, zum Beispiel Tor:
+
+```bash
+node packages/cli/src/main.ts links.txt --proxy socks5://127.0.0.1:9050 --profile high-risk
+```
+
+- **Tor starten Sie selbst.** Der Tor-Dienst hört auf Port `9050`, der Tor Browser auf Port `9150` (er muss dafür offen sein). Auch `ssh -D 1080 server` bietet einen SOCKS5-Proxy.
+- **Dauerhaft:** `export PRINT_TO_PDF_PROXY=socks5://127.0.0.1:9050`. Das gilt dann auch für `validate` und `case`.
+- **Was über den Proxy geht:** die Seite in Chrome mit allem, was sie nachlädt; `robots.txt` und `tdmrep.json`; die Zeitstempel (auch mit Client-Zertifikat); die EU-Vertrauenslisten; die Werbefilterlisten.
+- **Namen löst der Proxy auf.** Das Werkzeug fragt für die Ziele **kein** DNS selbst. In Chrome ist jede eigene Namensauflösung gesperrt, WebRTC darf nur über den Proxy, QUIC ist aus.
+- **Ohne Proxy keine Erfassung.** Vor dem ersten Abruf prüft das Werkzeug, ob der Proxy antwortet. Antwortet er nicht, bricht es ab und ruft **nichts** direkt ab. Fällt der Proxy später aus, scheitern die Abrufe; es gibt keinen Rückfall auf den direkten Weg.
+- **Zeit:** Zeitserver nutzen UDP, und UDP geht nicht über SOCKS5 oder Tor. Mit Proxy fragt das Werkzeug darum **keinen Zeitserver**; die Abrufzeit kommt aus der Rechneruhr (im Beleg so vermerkt). Der Zeitstempel geht über den Proxy und bestätigt die Zeit für Dritte; weicht die Uhr stark ab, warnt das Werkzeug. Wer den Zeitserver trotzdem fragen will: `--direct-time-sync`. Dann sieht der Zeitserver Ihre IP zum Zeitpunkt der Erfassung, aber nicht die Seite.
+- **Netzbelege:** Mit Proxy gibt es keine eigene DNS-Abfrage und keine Server-IP (Chrome kennt dann nur den Proxy). Stattdessen steht `"via": "socks5-proxy"` im Beleg.
+- **Was im Beleg steht:** nur, *dass* ein Proxy genutzt wurde (`network.via`, im Erfassungsprotokoll `settings.networkPath`). Das ist für den Beweiswert wichtig: Der Server sah einen anderen Standort und hat vielleicht andere Inhalte gezeigt. Die **Adresse des Proxys** steht nur in der versiegelten Aufzeichnung (`--private-record`).
+- **Nur SOCKS5 ohne Anmeldung.** Chrome kann sich bei SOCKS-Proxys nicht anmelden, und ein Passwort in der Adresse stünde im Verlauf Ihrer Kommandozeile. HTTP-Proxys werden nicht angenommen.
+- **Stufe `high-risk` ohne Proxy:** Das Werkzeug warnt bei jedem Start. Es lehnt nicht ab, denn manche Arbeit braucht die eigene Adresse.
+
+**Grenzen:**
+- Über Tor sperren mehr Seiten Besucher aus (Bot-Abwehr, Captchas), und Seiten laden langsamer. Manche Länder-Inhalte sehen anders aus.
+- Der Ausgangsknoten von Tor sieht unverschlüsselten Verkehr, also alles über `http://` (zum Beispiel den DigiCert-Zeitstempel: nur eine Prüfsumme).
+- Chrome und die übrigen Abrufe können über verschiedene Tor-Wege gehen; der Server sieht dann zwei verschiedene Tor-Adressen, aber nie Ihre.
+- Der Proxy schützt nicht vor dem Wiedererkennen des Browsers (Fingerprinting), nicht vor Anmeldungen in Ihrem eigenen Browser und nicht vor einem überwachten Gerät. Andere Programme auf Ihrem Rechner gehen weiter direkt ins Netz.
+- Die Chrome-Erweiterung nutzt die Netzeinstellungen Ihres Browsers; dieser Schalter gilt nur für die Kommandozeile.
+
+### 3.12 Personendaten und Rechtsrahmen (Vorbereitung für Exporte)
+
+Erfasste Seiten nennen oft Menschen, die mit Ihrem Fall nichts zu tun haben: Namen, E-Mail-Adressen, Telefonnummern, Konten. Künftige Exporte (für andere Plattformen) können diese Daten weitertragen. Das Werkzeug bereitet dafür zwei **getrennte** Dinge vor:
+
+**1. Personendaten-Filter (eigener Schalter, unabhängig vom Recht).** Für jede Art – `email`, `phone`, `identifiers` (Konten wie `@name`), `mentions` (Namen, die Sie angeben), `collector` (Ihr Pseudonym und Ihre Persona aus `--collector`/`--persona`) und `url-secrets` (Anmeldecodes, Tokens und signierte Links in Adressen; die Adresse selbst bleibt lesbar) – wählen Sie: behalten (`keep`), schwärzen (`redact`) oder fragen (`ask`). Der Grund ist der Schutz von Quellen, Kolleginnen und Unbeteiligten („do no harm“), nicht ein bestimmtes Gesetz.
+- Ohne Ihre Wahl bleibt alles auf „fragen“. **Beim ersten Export einer Akte wählen Sie ausdrücklich**; die Wahl steht im Exportprotokoll (Aufbau: `schema/personal-data-choice-v1.schema.json`).
+- Die Stufe `high-risk` stellt alle Arten auf „schwärzen“ – aus Sicherheitsgründen. Sie können das ändern.
+- Reihenfolge: Ihre eigene Wahl gilt vor der Vorbelegung der Schutzstufe, diese vor dem Vorschlag eines Rechtsrahmen-Profils; was dann noch offen ist, wird gefragt. So verliert niemand den Schutz seiner Stufe, nur weil er ein Rechtsprofil wählt.
+- Grenze: Namen im Fließtext erkennt das Werkzeug nur, wenn Sie sie angeben. E-Mail-Adressen und Telefonnummern werden nach festen Mustern gesucht; einzelne können fehlen.
+
+**2. Rechtsrahmen als wählbare Profile.** Das Werkzeug setzt **kein** Recht voraus. Sie können ein Profil wählen – `gdpr` (EU), `uk-gdpr`, `ch-dsg`, `lgpd` (Brasilien), `popia` (Südafrika) – oder `none`. Kein Profil ist voreingestellt, alle sind gleichrangig. Eigene Profile beginnen mit `x-` (Aufbau: `schema/legal-framework-v1.schema.json`).
+- Ein Profil zeigt nur **Hinweise** und kann Filter-Einstellungen **vorschlagen**; Sie sehen und bestätigen sie.
+- Jedes Profil nennt seine amtliche Quelle, **wann es zuletzt geprüft wurde** und wie weit (`checkStatus`). Ist die Prüfung älter als geplant, warnt das Werkzeug.
+- **Wichtig:** Die Profile sind Hilfen, **keine Rechtsberatung**. Gesetze ändern sich, und bei vielen Gesetzen an vielen Orten kann nicht jede Regel immer aktuell sein. Maßgeblich ist das Recht, das dort gilt, wo Sie arbeiten.
+
+Die mitgelieferten Profile liegen im Ordner `legal-frameworks/`. Wer sie pflegt, prüft sie mit `npm run legal:check`: Das meldet Profile, deren letzte Prüfung älter als geplant ist, die nicht vollständig geprüft sind oder deren Quelle nicht mehr antwortet. Ein neues Prüfdatum trägt nur ein Mensch ein, nachdem er den amtlichen Text gelesen hat. Manche amtlichen Seiten weisen Programme ab (z. B. die brasilianische Seite der LGPD). Solche Quellen tragen `"browserOnly": true`; dann meldet die Prüfung eine abgewiesene Verbindung nur als Hinweis, die Adresse von Zeit zu Zeit im Browser zu öffnen. Ein HTTP-Fehler wie 404 bleibt ein Fund.
 
 ## 4. Was gespeichert wird
 
@@ -532,7 +579,7 @@ node packages/cli/src/main.ts index ~/Downloads
   - `hops`: jeder Schritt der Weiterleitungen bis zur Seite, mit Status, Protokoll, **Server-IP** und den Antwort-Kopfzeilen. `browserInternal` markiert Schritte, die Chrome selbst gemacht hat (z. B. Wechsel auf https).
   - `tls`: Verschlüsselung (Version, Verfahren) und die **Zertifikatskette**, wie der Server sie geschickt hat, je Zertifikat mit Inhaber, Aussteller, Gültigkeit, SHA-256 und dem Zertifikat selbst (PEM).
   - `dns`: eine eigene Abfrage des Namens direkt nach dem Laden (A, AAAA, CNAME) und ob die Server-IP darunter ist. Chrome kann einen anderen DNS-Dienst nutzen; maßgeblich ist die Server-IP unter `hops`.
-  - **Geschwärzt** wird, was etwas über Sie oder Ihr Netz verrät: Cookie-Werte (nur die Namen bleiben), Kopfzeilen mit Ihrer IP, IP-Adressen in anderen Kopfzeilen, Geheimnisse in Adressen. Eine Server-IP aus einem privaten Bereich (Proxy, Firmennetz) erscheint als `REDACTED-PRIVATE`, dazu `viaPrivateAddress: true`. Die Zahl steht unter `redactions`. Was Ihr Browser **sendet** (Anfrage-Kopfzeilen), wird nie erfasst.
+  - **Geschwärzt** wird, was etwas über Sie oder Ihr Netz verrät: Cookie-Werte (nur die Namen bleiben), Kopfzeilen mit Ihrer IP, IP-Adressen in anderen Kopfzeilen, Geheimnisse in Adressen. Eine Server-IP aus einem privaten Bereich (Proxy, Firmennetz) erscheint als `REDACTED-PRIVATE`, dazu `viaPrivateAddress: true`. Wurde über einen Proxy erfasst (`--proxy`, siehe 3.11), fehlen Server-IP und DNS-Abfrage; dafür steht `"via": "socks5-proxy"` im Beleg. Die Zahl steht unter `redactions`. Was Ihr Browser **sendet** (Anfrage-Kopfzeilen), wird nie erfasst.
   - Abschalten mit `--no-network-evidence`.
 - `tdm` – **Vorbehalt für Text und Data Mining**: Hat der Rechteinhaber maschinenlesbar erklärt, dass seine Inhalte nicht automatisch ausgewertet werden sollen (zum Beispiel zum Training von KI)? In der EU dürfen Rechteinhaber das vorbehalten (Art. 4 Abs. 3 der Richtlinie (EU) 2019/790, in Deutschland § 44b UrhG). Das Werkzeug **hält fest**, was es findet; ob eine Auswertung erlaubt ist, entscheidet es nicht.
   - Quellen: das Protokoll **TDMRep** (Datei `/.well-known/tdmrep.json`, Kopfzeile `tdm-reservation`, Meta-Tag `tdm-reservation`) und Regeln in **`robots.txt`**, die bekannte KI-Crawler von der Seite fernhalten.
