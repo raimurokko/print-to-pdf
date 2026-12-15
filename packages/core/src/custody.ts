@@ -24,6 +24,28 @@ export const CUSTODY_SCHEMA_VERSION = 1;
 export const CUSTODY_ACTIONS = ['captured', 'validated', 'exported', 'handed-over', 'received', 'copied', 'redacted-copy', 'deleted', 'note'] as const;
 export type CustodyAction = (typeof CUSTODY_ACTIONS)[number];
 
+/**
+ * The part the actor played in an event, in the words used by the CASE
+ * ontology for investigations: "investigator" collects, "examiner" checks
+ * or analyses, "custodian" keeps, "recipient" receives. Optional; it makes
+ * an export to CASE (performer of an investigative action) unambiguous.
+ */
+export const PERFORMER_ROLES = ['investigator', 'examiner', 'custodian', 'recipient'] as const;
+export type PerformerRole = (typeof PERFORMER_ROLES)[number];
+
+/**
+ * What: Checks a performer role, if one is given.
+ * Why: The role is copied into exports; an unknown word would break the
+ *   mapping there.
+ * Security/quality: Only the four fixed words pass; anything else throws,
+ *   so a misspelt role is never written into a hashed line.
+ */
+export function checkPerformerRole(role: string | undefined): PerformerRole | undefined {
+  if (role === undefined) return undefined;
+  if (!(PERFORMER_ROLES as readonly string[]).includes(role)) throw new TypeError('Unknown performer role');
+  return role as PerformerRole;
+}
+
 /** One event as written to the file. */
 export interface CustodyEvent {
   readonly schema: typeof CUSTODY_SCHEMA;
@@ -34,6 +56,8 @@ export interface CustodyEvent {
   readonly action: CustodyAction;
   /** Pseudonym or free name, only if given. */
   readonly actor?: string;
+  /** Part the actor played (see PERFORMER_ROLES), only if given. */
+  readonly performerRole?: PerformerRole;
   /** Recipient, place or system, only if given. */
   readonly target?: string;
   readonly note?: string;
@@ -55,6 +79,7 @@ export interface CustodyInput {
   readonly captureId: string;
   readonly action: CustodyAction;
   readonly actor?: string;
+  readonly performerRole?: PerformerRole;
   readonly target?: string;
   readonly note?: string;
   readonly manifestSha256: string;
@@ -86,6 +111,7 @@ function body(seq: number, input: CustodyInput, prev: string | null): Omit<Custo
     captureId: input.captureId,
     action: input.action,
     ...(actor === undefined ? {} : { actor }),
+    ...(input.performerRole === undefined ? {} : { performerRole: input.performerRole }),
     ...(target === undefined ? {} : { target }),
     ...(note === undefined ? {} : { note }),
     manifestSha256: input.manifestSha256,
@@ -103,6 +129,7 @@ function body(seq: number, input: CustodyInput, prev: string | null): Omit<Custo
  */
 export async function nextCustodyLine(previousLine: string | undefined, input: CustodyInput): Promise<string> {
   if (!CUSTODY_ACTIONS.includes(input.action)) throw new TypeError('Unknown custody action');
+  checkPerformerRole(input.performerRole);
   if (!HEX64.test(input.manifestSha256) || (input.timestampSha256 !== undefined && !HEX64.test(input.timestampSha256))) throw new TypeError('Bad hash');
   let seq = 1;
   let prev: string | null = null;

@@ -1,0 +1,44 @@
+# What: Starts one tiny job per runner label and prints which machine took
+#   it (runner name, image, image version, CPU type) and when it started.
+#   Runs only when started by hand.
+# Why: A release job that gets no runner is cancelled after about 15
+#   minutes, and its tag is then used up. This probe shows beforehand
+#   whether a label gets a runner at all and how long the wait is, without
+#   touching a release or a tag.
+# Security/quality: No permissions, no secrets, no checkout and no download:
+#   the jobs only print values the runner already has. The labels are a
+#   fixed list, so nothing typed in can become a runner label or a command.
+#   Do not start it while a release is being built, because it takes the
+#   same macOS runners.
+name: Runner probe
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: Runner label to probe, or "all"
+        type: choice
+        default: all
+        options: [all, macos-26, macos-latest, macos-15, xcode-27, ubuntu-latest, windows-latest]
+permissions: {}
+concurrency:
+  group: runner-probe
+  cancel-in-progress: true
+jobs:
+  probe:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # "all" probes every label; otherwise only the chosen one. The input
+        # is a fixed choice list, so it can only name one of these labels.
+        label: ${{ inputs.label == 'all' && fromJSON('["macos-26","macos-latest","macos-15","xcode-27","ubuntu-latest","windows-latest"]') || fromJSON(format('["{0}"]', inputs.label)) }}
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 5
+    steps:
+      - name: Show the runner
+        shell: bash
+        run: |
+          echo "started (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "runner:        ${RUNNER_NAME:-unknown}"
+          echo "image:         ${ImageOS:-unknown} ${ImageVersion:-}"
+          echo "system:        $(uname -sm)"

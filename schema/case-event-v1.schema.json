@@ -57,6 +57,10 @@
     "actor": {
       "type": "string"
     },
+    "performerRole": {
+      "enum": ["investigator", "examiner", "custodian", "recipient"],
+      "description": "Part the actor played, only if given (from 0.23): investigator collects, examiner checks or analyses, custodian keeps, recipient receives; matches the performer roles of the CASE ontology"
+    },
     "note": {
       "type": "string"
     },

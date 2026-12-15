@@ -266,6 +266,32 @@ describe('encrypted case files (format 2)', () => {
   });
 
   it('rekeys a case to new recipients, keeping its log and root', async () => {
+    // What: Points the system temporary folder at a folder of this test
+    //   while the case is rekeyed, and restores it afterwards.
+    // Why: Rekeying stages the plain case in the temporary folder; the
+    //   check below must see only this test's staging folders. Other test
+    //   processes running at the same time (another test run, another
+    //   checkout) use the shared folder too and made this check fail now
+    //   and then.
+    // Security/quality: The check that no plain copy is left stays as
+    //   strict as before, just limited to folders this test can create.
+    const ownTmp = join(root, 'tmp-rekey');
+    await mkdir(ownTmp, { recursive: true });
+    const saved = { TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP };
+    for (const name of ['TMPDIR', 'TMP', 'TEMP'] as const) process.env[name] = ownTmp;
+    try {
+      await rekeyChecks(ownTmp);
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
+  /** The body of the rekey test; `ownTmp` is the temporary folder it uses. */
+  async function rekeyChecks(ownTmp: string): Promise<void> {
+    assert.equal(tmpdir(), ownTmp);
     const plain = await plainCase();
     const oldKey = await pqPair();
     const newKey = await pqPair();
@@ -279,8 +305,8 @@ describe('encrypted case files (format 2)', () => {
     assert.equal((await openCase(join(root, 'locked-new'), join(root, 'open-new'), { identities: [newKey.identity] })).members, 2);
     await assert.rejects(openCase(join(root, 'locked-new'), join(root, 'open-new-old'), { identities: [oldKey.identity] }), (e: unknown) => e instanceof CryptError && e.reason === 'wrong-key');
     assert.equal((await checkSeal(locked)).ok, true, 'the old case is left as it is');
-    assert.deepEqual(await readdir(tmpdir()).then((n) => n.filter((x) => x.startsWith('ptp-rekey-'))), [], 'no plain staging folder is left');
-  });
+    assert.deepEqual(await readdir(ownTmp).then((n) => n.filter((x) => x.startsWith('ptp-rekey-'))), [], 'no plain staging folder is left');
+  }
 
   it('destroys a case by destroying its keys: nobody can open it, the seal records it', async () => {
     const plain = await plainCase();

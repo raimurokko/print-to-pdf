@@ -80,6 +80,13 @@ export interface NetworkEvidence {
   readonly dns?: DnsInfo;
   /** True if a server address was from a private range (proxy, intranet). */
   readonly viaPrivateAddress?: true;
+  /**
+   * Set when the page was loaded through a proxy chosen by the user: the
+   * server saw the proxy's address and location, not the user's, so the
+   * page may differ from what others see (region, bot checks). Server
+   * address and own DNS query are then left out.
+   */
+  readonly via?: 'socks5-proxy';
   /** Number of values removed or replaced by the rules above. */
   readonly redactions: number;
 }
@@ -96,6 +103,7 @@ export interface RawNetwork {
   }>;
   readonly tls?: TlsInfo;
   readonly dns?: DnsInfo;
+  readonly via?: 'socks5-proxy';
 }
 
 const MAX_HEADERS = 150;
@@ -209,6 +217,7 @@ export function buildNetworkEvidence(raw: RawNetwork): NetworkEvidence {
     ...(raw.tls === undefined ? {} : { tls: raw.tls }),
     ...(dns === undefined ? {} : { dns }),
     ...(viaPrivate ? { viaPrivateAddress: true as const } : {}),
+    ...(raw.via === undefined ? {} : { via: raw.via }),
     redactions,
   };
 }

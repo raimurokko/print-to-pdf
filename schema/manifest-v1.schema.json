@@ -32,7 +32,7 @@
           "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "sizeBytes": { "type": "integer", "minimum": 0 },
           "mediaType": { "type": "string" },
-          "role": { "type": "string" },
+          "role": { "enum": ["evidence-pdf", "evidence-pdfa3", "evidence-json", "article-markdown", "mhtml", "screenshot", "wacz", "capture-log", "capture-report"], "description": "What the file is. Tools that read a folder pick files by this role, never by name. Fixed for manifest version 1: roles may be added, never renamed or given another meaning." },
           "pdfa": {
             "type": "object",
             "additionalProperties": false,

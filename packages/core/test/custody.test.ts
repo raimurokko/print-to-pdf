@@ -36,6 +36,18 @@ async function chain(n: number): Promise<string[]> {
   return lines;
 }
 
+describe('performer role', () => {
+  it('is written when given, checks out, fits the schema, and unknown roles are refused', async () => {
+    const [first] = await chain(1);
+    const line = await nextCustodyLine(first, { at: '2026-12-14T10:00:00+01:00', captureId: ID, action: 'validated', actor: 'Team-A', performerRole: 'examiner', manifestSha256: M });
+    const event = JSON.parse(line) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(event).slice(6, 8), ['actor', 'performerRole']);
+    assert.equal((await checkCustody(`${first}\n${line}\n`)).ok, true);
+    assert.deepEqual(checkSchema(event, schema('custody-event-v1')), []);
+    await assert.rejects(nextCustodyLine(first, { at: 'x', captureId: ID, action: 'note', performerRole: 'boss' as never, manifestSha256: M }), TypeError);
+  });
+});
+
 describe('chain of custody', () => {
   it('links each event to the one before and checks out', async () => {
     const lines = await chain(3);

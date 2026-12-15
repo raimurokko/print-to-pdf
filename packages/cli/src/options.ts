@@ -9,10 +9,11 @@ import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { CUSTODY_ACTIONS, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic, levelProfile, parseProtectionLevel, type ProtectionLevel } from '@print-to-pdf/core';
+import { CUSTODY_ACTIONS, PERFORMER_ROLES, type PerformerRole, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic, levelProfile, parseProtectionLevel, type ProtectionLevel } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
 import { parseSecretRef, type AuthKind, type AuthSpec, type SecretRef } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
+import { parseProxy, PROXY_ENV, type Proxy } from './netpath.ts';
 
 /** Parsed options of one run. */
 export interface CliOptions {
@@ -55,6 +56,10 @@ export interface CliOptions {
   readonly networkEvidence: boolean;
   /** Fetch tdmrep.json and robots.txt of the page's server (default true). */
   readonly tdmCheck: boolean;
+  /** SOCKS5 proxy for every request of the run (browser and tool alike). */
+  readonly proxy?: Proxy;
+  /** With a proxy: still ask the time server, directly (UDP cannot pass the proxy). */
+  readonly directTimeSync: boolean;
   /** Stamp with every authority in the list, not only the first that answers. */
   readonly timestampAll: boolean;
   /** Protection level; sets defaults and names protections still missing. */
@@ -98,6 +103,8 @@ export interface CliOptions {
     readonly title?: string;
     readonly note?: string;
     readonly actor?: string;
+    /** Part the actor plays (investigator, examiner, custodian, recipient). */
+    readonly performerRole?: PerformerRole;
     readonly event?: number;
     /** For encrypt: recipients (strings or files holding them), passphrase reference, k of n. */
     readonly recipients?: readonly string[];
@@ -122,9 +129,23 @@ export interface CliOptions {
   /** Save straight into this case folder and record each capture in its log. */
   readonly caseDir?: string;
   /** For "custody": the event to add. */
-  readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly note?: string };
+  readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly performerRole?: PerformerRole; readonly note?: string };
   readonly help: boolean;
   readonly version: boolean;
+}
+
+/**
+ * What: Reads --role for custody and case events.
+ * Why: The role is one of four fixed words (see PERFORMER_ROLES), so other
+ *   programs can take it over without guessing.
+ * Security/quality: Anything else stops the run here, before a hashed line
+ *   is written; upper case is accepted and stored in lower case.
+ */
+function roleOf(value: string | undefined, option: 'action' | 'case'): PerformerRole | undefined {
+  if (value === undefined) return undefined;
+  const role = value.trim().toLowerCase();
+  if (!(PERFORMER_ROLES as readonly string[]).includes(role)) throw new OptionError(option);
+  return role as PerformerRole;
 }
 
 /** Ways to reach veraPDF; "off" skips the check. */
@@ -132,7 +153,7 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'search';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'search' | 'proxy';
 
 /** Sub-commands of "case". */
 export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign' | 'selectors' | 'report';
@@ -303,6 +324,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'no-trusted-list': { type: 'boolean', default: false },
       'no-network-evidence': { type: 'boolean', default: false },
       'no-tdm-check': { type: 'boolean', default: false },
+      proxy: { type: 'string' },
+      'direct-time-sync': { type: 'boolean', default: false },
       'timestamp-all': { type: 'boolean' },
       'no-timestamp-all': { type: 'boolean' },
       profile: { type: 'string' },
@@ -338,6 +361,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       action: { type: 'string' },
       to: { type: 'string' },
       actor: { type: 'string' },
+      role: { type: 'string' },
       note: { type: 'string' },
       tag: { type: 'string', multiple: true },
       limit: { type: 'string' },
@@ -447,6 +471,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       selectorAction = a;
     }
     const reportOut = sub === 'report' && values.out !== undefined && values.out.trim() !== '' ? resolveOutDir(values.out.trim(), cwd) : undefined;
+    const performerRole = roleOf(values.role, 'case');
     caseCommand = {
       ...(selectorAction === undefined ? {} : { selectorAction }),
       ...(reportOut === undefined ? {} : { reportOut }),
@@ -466,6 +491,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       ...(title === undefined ? {} : { title }),
       ...(note === undefined ? {} : { note }),
       ...(actor === undefined ? {} : { actor }),
+      ...(performerRole === undefined ? {} : { performerRole }),
       ...(event === undefined ? {} : { event }),
     };
   }
@@ -495,7 +521,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const target = free(values.to);
     const actor = free(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
     const note = free(values.note);
-    custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(note === undefined ? {} : { note }) };
+    const performerRole = roleOf(values.role, 'action');
+    custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(performerRole === undefined ? {} : { performerRole }), ...(note === undefined ? {} : { note }) };
   }
   const input = command === 'save' ? positionals[0] : command === 'search' ? undefined : positionals[1];
   // Protection level: from the option, else the environment, else standard.
@@ -503,6 +530,13 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   const profileValue = values.profile ?? env[PROFILE_ENV];
   const profile = profileValue === undefined || profileValue.trim() === '' ? 'standard' : parseProtectionLevel(profileValue);
   if (profile === undefined) throw new OptionError('profile');
+  // Proxy: from the option, else the environment. A bad value stops the run
+  // rather than running without the proxy the user asked for.
+  const proxyValue = values.proxy ?? env[PROXY_ENV];
+  const proxy = proxyValue === undefined || proxyValue.trim() === '' ? undefined : parseProxy(proxyValue);
+  if (proxyValue !== undefined && proxyValue.trim() !== '' && proxy === undefined) throw new OptionError('proxy');
+  // --direct-time-sync only makes sense on the proxy path and with time sync on.
+  if (values['direct-time-sync'] === true && (proxy === undefined || values['no-time-sync'] === true)) throw new OptionError('proxy');
   // With --case the case folder is the output folder.
   const caseDir = values.case === undefined || values.case.trim() === '' ? undefined : resolveOutDir(values.case.trim(), cwd);
   if (caseDir !== undefined && values.out !== undefined) throw new OptionError('case');
@@ -518,6 +552,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     trustedList: values['no-trusted-list'] !== true,
     networkEvidence: values['no-network-evidence'] !== true,
     tdmCheck: values['no-tdm-check'] !== true,
+    ...(proxy === undefined ? {} : { proxy }),
+    directTimeSync: values['direct-time-sync'] === true,
     // An explicit switch wins over the level's default.
     timestampAll: values['no-timestamp-all'] === true ? false : (values['timestamp-all'] ?? levelProfile(profile).defaults.timestampAll),
     profile,

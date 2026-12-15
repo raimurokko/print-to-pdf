@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/legal-framework-v1.schema.json",
+  "title": "print-to-pdf legal framework profile, version 1",
+  "description": "One legal framework profile (files in legal-frameworks/, own ones with an id starting with \"x-\"). A profile only suggests personal data filter settings and shows hints; it is not legal advice. No profile is the default, and \"none\" (built in) ranks equally. Laws change: checkedAt is the date the profile was last checked against its sources, checkStatus says how far that check went, and the tool warns when checkedAt is older than checkEveryDays.",
+  "type": "object",
+  "required": [
+    "schema",
+    "schemaVersion",
+    "id",
+    "name",
+    "jurisdiction",
+    "sources",
+    "checkedAt",
+    "checkStatus",
+    "checkEveryDays",
+    "maintainer",
+    "hints"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "text": {
+      "type": "object",
+      "required": [
+        "en",
+        "de"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "en": {
+          "type": "string"
+        },
+        "de": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema": {
+      "const": "print-to-pdf/legal-framework"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+){0,4}$",
+      "description": "Bundled: gdpr, uk-gdpr, ch-dsg, lgpd, popia. Own profiles start with x-"
+    },
+    "name": {
+      "$ref": "#/$defs/text"
+    },
+    "jurisdiction": {
+      "$ref": "#/$defs/text"
+    },
+    "sources": {
+      "type": "array",
+      "description": "Official texts (https only)",
+      "items": {
+        "type": "object",
+        "required": [
+          "title",
+          "url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^https://"
+          },
+          "browserOnly": {
+            "type": "boolean",
+            "description": "True if the site refuses programs but shows the text in a browser; legal:check then reports a failed request as a reminder, not as a fault"
+          }
+        }
+      }
+    },
+    "checkedAt": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "checkStatus": {
+      "enum": [
+        "confirmed",
+        "partly",
+        "unchecked"
+      ],
+      "description": "confirmed: sources read and hints matched; partly or unchecked: see checkNote"
+    },
+    "checkNote": {
+      "$ref": "#/$defs/text"
+    },
+    "checkEveryDays": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "maintainer": {
+      "type": "string",
+      "description": "Who keeps the profile"
+    },
+    "suggests": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Suggested filter settings; the person sees and confirms them",
+      "properties": {
+        "email": {
+          "enum": [
+            "keep",
+            "redact",
+            "ask"
+          ]
+        },
+        "phone": {
+          "enum": [
+            "keep",
+            "redact",
+            "ask"
+          ]
+        },
+        "identifiers": {
+          "enum": [
+            "keep",
+            "redact",
+            "ask"
+          ]
+        },
+        "mentions": {
+          "enum": [
+            "keep",
+            "redact",
+            "ask"
+          ]
+        },
+        "collector": {
+          "enum": [
+            "keep",
+            "redact",
+            "ask"
+          ]
+        },
+        "url-secrets": {
+          "enum": [
+            "keep",
+            "redact",
+            "ask"
+          ]
+        }
+      }
+    },
+    "hints": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    }
+  }
+}

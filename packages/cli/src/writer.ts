@@ -20,7 +20,7 @@ import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
   buildManifest, bundleFileName, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, custodyFileName, nextCustodyLine, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
-  extraTimestampName, mediaTypeOf, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
+  extraTimestampName, mediaTypeOf, sha1Hex, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type TlpLabel,
 } from '@print-to-pdf/core';
 
@@ -147,7 +147,7 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   const pdfName = bundleFileName(capture.baseName, 'evidence-pdf', content.pdfa.target);
   const pdf = await addFile(path, pdfName, 'evidence-pdf', content.pdf, content.pdfa);
   const recordFiles: EvidenceFile[] = [
-    { role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sizeBytes: pdf.sizeBytes, pdfa: content.pdfa },
+    { role: 'evidence-pdf', fileName: pdf.path, sha256: pdf.sha256, sha1: await sha1Hex(content.pdf), sizeBytes: pdf.sizeBytes, pdfa: content.pdfa },
   ];
   const extra: BundleFile[] = [];
   if (content.article !== undefined) {

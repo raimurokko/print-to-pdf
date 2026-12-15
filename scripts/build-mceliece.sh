@@ -31,6 +31,12 @@ if [ "$os" = darwin ]; then
   extra_cpath=":$ossl/include"
   extra_lib=":$ossl/lib"
   ln -sf "$(brew --prefix llvm)/bin/llvm-readelf" "$work/shim/readelf"
+  # What: Builds for macOS 26 and later, whatever macOS the build runs on.
+  # Why: Without it the compiler takes the build machine's version, so
+  #   programs built on macOS 27 would refuse to start on macOS 26.
+  # Security/quality: Same minimum version on every build machine; the
+  #   check after the build stops if any file asks for a newer one.
+  export MACOSX_DEPLOYMENT_TARGET=26.0
 fi
 export CPATH="$prefix/include$extra_cpath" LIBRARY_PATH="$prefix/lib$extra_lib" LD_LIBRARY_PATH="$prefix/lib" DYLD_LIBRARY_PATH="$prefix/lib" PATH="$work/shim:$prefix/bin:$PATH"
 node -e 'for (const s of require(process.argv[1]).sources) console.log([s.name, s.version, s.url, s.sha256, (s.patches ?? []).join(",")].join(" "))' "$here/third_party/mceliece/sources.json" |
@@ -77,6 +83,13 @@ if [ "$os" = darwin ]; then
     codesign -s - -f "$prog" 2>/dev/null
   done
   if otool -L "$pkg"/bin/* "$pkg"/lib/*.dylib | tail -n +1 | awk 'NF>1 && $1 !~ /^\// && $1 !~ /^@/ {print; bad=1} END {exit bad}'; then :; else echo "bare library names left" >&2; exit 1; fi
+  # Every program and library must name exactly the minimum macOS version
+  # set above, so a build machine change cannot silently drop older systems.
+  for f in "$pkg"/bin/* "$pkg"/lib/*.dylib; do
+    [ -L "$f" ] && continue
+    minos=$(otool -l "$f" | awk '/LC_BUILD_VERSION/ {b=1} b && $1 == "minos" {print $2; exit}')
+    if [ "$minos" != "$MACOSX_DEPLOYMENT_TARGET" ]; then echo "$f needs macOS ${minos:-unknown}, expected $MACOSX_DEPLOYMENT_TARGET" >&2; exit 1; fi
+  done
 fi
 cp "$here/third_party/mceliece/sources.json" "$here/third_party/mceliece/limits-macos.patch" "$pkg/"
 printf 'libmceliece, librandombytes, libcpucycles: placed into the public domain.\nSPDX-License-Identifier: LicenseRef-PD-hp OR CC0-1.0 OR 0BSD OR MIT-0 OR MIT\n' > "$pkg/licenses/README.txt"

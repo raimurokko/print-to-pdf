@@ -8,11 +8,15 @@
  *   to forget; single switches stay available for experts. Where the right
  *   choice depends on the person's own risk, the tool offers variants and
  *   explains them rather than deciding.
+ *   The level may also preset the personal data filter of exports, for
+ *   safety reasons only.
  * Security/quality: A level never claims a protection that is not built:
  *   missing ones are listed so the front ends can warn plainly. A level
  *   never switches on something that would make the person less safe
  *   today (for example a private record in plain text). Pure data, no I/O.
  */
+
+import type { PersonalDataAction, PersonalDataKind } from './personaldata.ts';
 
 /** The three protection levels. */
 export type ProtectionLevel = 'standard' | 'elevated' | 'high-risk';
@@ -45,6 +49,12 @@ export interface LevelDefaults {
   readonly refuseSyncedFolders: boolean;
   /** Advise keeping captures out of the macOS Spotlight index. */
   readonly spotlightAdvice: boolean;
+  /**
+   * Preset for the personal data filter of exports, for safety reasons
+   * (sources, colleagues, bystanders), never for legal ones. Empty means no
+   * preset: the person is asked.
+   */
+  readonly personalData: Readonly<Partial<Record<PersonalDataKind, PersonalDataAction>>>;
 }
 
 /** What a level means. */
@@ -56,15 +66,18 @@ export interface LevelProfile {
 }
 
 const PROFILES: Readonly<Record<ProtectionLevel, LevelProfile>> = {
-  standard: { level: 'standard', defaults: { timestampAll: false, refuseSyncedFolders: false, spotlightAdvice: false }, planned: [] },
+  standard: { level: 'standard', defaults: { timestampAll: false, refuseSyncedFolders: false, spotlightAdvice: false, personalData: {} }, planned: [] },
   elevated: {
     level: 'elevated',
-    defaults: { timestampAll: true, refuseSyncedFolders: true, spotlightAdvice: true },
+    defaults: { timestampAll: true, refuseSyncedFolders: true, spotlightAdvice: true, personalData: {} },
     planned: ['encrypted-case', 'encrypted-private-record'],
   },
   'high-risk': {
     level: 'high-risk',
-    defaults: { timestampAll: true, refuseSyncedFolders: true, spotlightAdvice: true },
+    // High risk: an export that leaves the case could expose people; black
+    // out contacts, handles, names, the collector's pseudonym and secrets in
+    // addresses unless the person decides otherwise.
+    defaults: { timestampAll: true, refuseSyncedFolders: true, spotlightAdvice: true, personalData: { email: 'redact', phone: 'redact', identifiers: 'redact', mentions: 'redact', collector: 'redact', 'url-secrets': 'redact' } },
     planned: ['encrypted-case', 'capture-into-case', 'neutral-names', 'no-outside-traces', 'hardware-token', 'encrypted-private-record'],
   },
 };

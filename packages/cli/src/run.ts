@@ -42,6 +42,7 @@ import { cliMessages } from './messages.ts';
 import { collectionMessages } from './collectionmessages.ts';
 import { runCaseReport, runCaseSelectors, runSearch } from './collectioncommands.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
+import { checkProxy, installProxyFetch, proxyLabel, PROXY_VIA, type Proxy } from './netpath.ts';
 import { packBundle, rebuildIndex, saveBundle } from './writer.ts';
 
 /** Where text output goes; replaceable in tests. */
@@ -178,6 +179,7 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'profile': return m.badProfile;
     case 'case': return m.badCase;
     case 'search': return m.badSearch;
+    case 'proxy': return m.badProxy;
   }
 }
 
@@ -187,6 +189,31 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
  * Security/quality: The browser is closed in every case.
  */
 export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, streams: Output): Promise<number> {
+  // The proxy path is put in place before anything else runs and taken away
+  // only after the command has ended, so no step of any command can reach
+  // the network outside it. Bad options are reported by runCommand.
+  let proxy: Proxy | undefined;
+  try {
+    proxy = readOptions(argv, env).proxy;
+  } catch {
+    proxy = undefined;
+  }
+  if (proxy === undefined) return runCommand(argv, env, streams);
+  const restore = installProxyFetch(proxy);
+  try {
+    return await runCommand(argv, env, streams);
+  } finally {
+    restore();
+  }
+}
+
+/**
+ * What: Runs one command with options already known to be on the right
+ *   network path.
+ * Why: Kept apart from run(), which sets up the network path around it.
+ * Security/quality: The browser is closed in every case.
+ */
+async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, streams: Output): Promise<number> {
   let io = streams;
   let options;
   try {
@@ -591,7 +618,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       const made = await singleStamper();
       if (typeof made === 'number') return made;
       const stamp = made.stamper;
-      const who = c.actor === undefined ? {} : { actor: c.actor };
+      const who = { ...(c.actor === undefined ? {} : { actor: c.actor }), ...(c.performerRole === undefined ? {} : { performerRole: c.performerRole }) };
       if (c.sub === 'init') {
         const lockIt = (c.recipients ?? []).length > 0 || c.passphrase !== undefined || c.shares !== undefined;
         if (!lockIt) {
@@ -850,6 +877,9 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
   const missing = level.planned.filter((p) => !(encryptedCase && (p === 'encrypted-case' || p === 'capture-into-case' || p === 'encrypted-private-record')) && !(hardware && p === 'hardware-token'));
   (missing.length === 0 ? io.out : io.err)(m.profileInfo(level.level, missing));
+  // At the highest level a direct path is shown as a risk, not refused: the
+  // user decides (some work needs their own address, for example a log-in).
+  if (level.level === 'high-risk' && options.proxy === undefined) io.err(m.directPathRisk);
   if (encryptedCase) {
     // Unsigned cases (made before signatures existed) are refused at the
     // highest level; a signed case seen for the first time is pinned, but
@@ -888,6 +918,20 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         emit('error', { code: 'usage', message: text });
         return EXIT.usage;
       }
+    }
+  }
+  // Proxy path: the proxy must answer before any request is made, the
+  // browser is started or a folder is made. There is no fallback to a
+  // direct path; a missing proxy stops the run.
+  if (options.proxy !== undefined) {
+    try {
+      await checkProxy(options.proxy);
+      io.out(m.proxyReady(proxyLabel(options.proxy)));
+    } catch (error) {
+      const text = m.proxyMissing(proxyLabel(options.proxy), reason(error, ''));
+      io.err(text);
+      emit('error', { code: 'usage', message: text });
+      return EXIT.usage;
     }
   }
   // Cloud and sync services copy every capture to outside servers: a note
@@ -957,7 +1001,15 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   let clockOffsetMs = 0;
   if (options.timeSource === undefined) {
     io.out(m.clockOff);
+  } else if (options.proxy !== undefined && !options.directTimeSync) {
+    // NTP runs over UDP, which a SOCKS proxy (and Tor) cannot carry. Asking
+    // the time server directly would show the user's address at the moment
+    // of the capture, so it is skipped; the time-stamp, which does go
+    // through the proxy, confirms the time for others.
+    clock = { method: 'system', note: 'Time server not asked: the network path is a proxy, and NTP (UDP) cannot pass it' };
+    io.err(m.clockOffProxy);
   } else {
+    if (options.proxy !== undefined) io.err(m.clockDirect);
     const synced = await syncClock(options.timeSource);
     clock = synced.clock;
     clockOffsetMs = synced.offsetMs;
@@ -1020,7 +1072,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
 
   let browser;
   try {
-    browser = await launchChrome(options.chromePath);
+    browser = await launchChrome(options.chromePath, options.proxy);
   } catch (error) {
     // Chromium in a container often cannot start its sandbox; say so
     // plainly instead of showing the launcher's bare exit code. The sandbox
@@ -1066,6 +1118,11 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     wacz: options.wacz,
     networkEvidence: options.networkEvidence,
     tdmCheck: options.tdmCheck,
+    // Only the kind of path, never the proxy's address (that one is kept in
+    // the private record): the record is passed on, and the reader needs to
+    // know that the server saw another location.
+    networkPath: options.proxy === undefined ? 'direct' : PROXY_VIA,
+    ...(options.proxy === undefined ? {} : { timeSyncDirect: options.directTimeSync }),
     pdfaCheck: options.pdfaCheck === 'off' ? 'off' : validator.kind === 'none' ? 'none' : validator.label,
     clock: clock.method === 'system' ? 'system' : `${clock.method} ${clock.server ?? ''}`.trim(),
     timestamp: options.timestamp,
@@ -1107,6 +1164,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             screenshot: options.screenshot,
             wacz: options.wacz,
             network: options.networkEvidence,
+            viaProxy: options.proxy !== undefined,
             ...(filters === undefined ? {} : { filters: filters.engine }),
           }),
           timeoutMs * 2,
@@ -1221,6 +1279,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
                 makePrivateRecord: (id: string, cid: string) =>
                   buildPrivateRecord(id, cid, {
                     outDir: folder,
+                    ...(options.proxy === undefined ? {} : { proxy: proxyLabel(options.proxy) }),
                     ...(options.collectorName === undefined ? {} : { collectorName: options.collectorName }),
                     ...(options.collectorIp === undefined ? {} : { collectorIp: options.collectorIp }),
                   }, now()),

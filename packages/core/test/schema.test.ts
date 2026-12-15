@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { buildEvidenceRecord, buildManifest } from '../src/index.ts';
+import { buildEvidenceRecord, buildManifest, FILE_ROLES } from '../src/index.ts';
 import { checkSchema } from './schema-check.ts';
 
 const schema = (name: string) => JSON.parse(readFileSync(new URL(`../../../schema/${name}.schema.json`, import.meta.url), 'utf8')) as Record<string, unknown>;
@@ -25,7 +25,7 @@ describe('published schemas', () => {
       offsetMinutes: 60,
       clock: { method: 'nts', server: 'ptbtime1.ptb.de', offsetMs: -2.2, roundTripMs: 37.5, note: 'x' },
       files: [
-        { role: 'evidence-pdf', fileName: 'a.pdf', sha256: sha, sizeBytes: 3, pdfa: { target: '2u', validated: true, validator: 'veraPDF 1.30.4', result: 'pass' } },
+        { role: 'evidence-pdf', fileName: 'a.pdf', sha256: sha, sha1: 'b'.repeat(40), sizeBytes: 3, pdfa: { target: '2u', validated: true, validator: 'veraPDF 1.30.4', result: 'pass' } },
         { role: 'article-markdown', fileName: 'a.md', sha256: sha, sizeBytes: 3, derived: true },
         { role: 'mhtml', fileName: 'a.mhtml', sha256: sha, sizeBytes: 3 },
         { role: 'screenshot', fileName: 'a.png', sha256: sha, sizeBytes: 3 },
@@ -56,6 +56,15 @@ describe('published schemas', () => {
       const m = buildManifest({ id: '2026-12-12_103015_a__ptp', createdAt: new Date(), offsetMinutes: 60, tlp: 'TLP:CLEAR', files, privateViewCapture });
       assert.deepEqual(checkSchema(JSON.parse(JSON.stringify(m)), schema('manifest-v1')), []);
     }
+  });
+
+  it('list exactly the file roles of the code, so tools can pick files by role', () => {
+    const files = (schema('manifest-v1')['properties'] as Record<string, { items: { properties: { role: { enum: string[] } } } }>)['files'];
+    assert.deepEqual([...(files?.items.properties.role.enum ?? [])].sort(), [...FILE_ROLES].sort());
+    const m = buildManifest({ id: '2026-12-12_103015_a__ptp', createdAt: new Date(), offsetMinutes: 60, tlp: 'TLP:CLEAR', files: [{ path: 'a.pdf', sha256: sha, sizeBytes: 3, mediaType: 'application/pdf', role: 'evidence-pdf' }] });
+    const unknownRole = JSON.parse(JSON.stringify(m)) as { files: { role: string }[] };
+    (unknownRole.files[0] as { role: string }).role = 'something-else';
+    assert.notDeepEqual(checkSchema(unknownRole, schema('manifest-v1')), []);
   });
 
   it('are checked strictly (the checker itself finds problems)', () => {
