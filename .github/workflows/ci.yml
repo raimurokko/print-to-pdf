@@ -33,10 +33,17 @@ jobs:
       # Security/quality: Linux and Windows keep both Node versions in every
       #   pull request, and main is tested in full before any tag is made, so
       #   nothing reaches a release that was not tested on macOS with Node 24.
+      # What: macOS runs under the fixed label "macos-26", not "macos-latest".
+      # Why: Jobs on "macos-latest" were cancelled four times in a row after
+      #   waiting for a runner, while "macos-26" jobs (as in the release
+      #   build) started at once. A fixed label also keeps the test machine
+      #   from changing without notice.
+      # Security/quality: The release build uses the same label, so the
+      #   tests run on the same macOS as the programs that are shipped.
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-26, windows-latest]
         node: [24, 26]
-        exclude: ${{ github.event_name == 'pull_request' && fromJSON('[{"os":"macos-latest","node":24}]') || fromJSON('[]') }}
+        exclude: ${{ github.event_name == 'pull_request' && fromJSON('[{"os":"macos-26","node":24}]') || fromJSON('[]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -139,7 +146,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Fixed macOS label, same as the test job above and the release build.
+        os: [ubuntu-latest, macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:

@@ -92,7 +92,9 @@ export interface CliOptions {
    * "index": rebuild index.jsonl of the output folder; "validate": check
    * saved capture folders again; "save" (default): save pages.
    */
-  readonly command: 'save' | 'index' | 'validate' | 'custody' | 'wacz-key' | 'case';
+  readonly command: 'save' | 'index' | 'validate' | 'custody' | 'wacz-key' | 'case' | 'search';
+  /** For "search": the search input, where to search and how many hits to show. */
+  readonly search?: { readonly query: string; readonly paths: readonly string[]; readonly limit: number };
   /** For "case": what to do, with which case or proof and further names. */
   readonly caseCommand?: {
     readonly sub: CaseSub;
@@ -121,6 +123,10 @@ export interface CliOptions {
     readonly identities?: readonly SecretRef[];
     readonly shareFiles?: readonly string[];
     readonly ageIdentityFiles?: readonly string[];
+    /** For selectors: list, add or remove. */
+    readonly selectorAction?: 'list' | 'add' | 'remove';
+    /** For report: where to write the PDF (default: into the case folder). */
+    readonly reportOut?: string;
   };
   /** Save straight into this case folder and record each capture in its log. */
   readonly caseDir?: string;
@@ -149,11 +155,11 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'proxy';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'search' | 'proxy';
 
 /** Sub-commands of "case". */
-export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign';
-const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign'];
+export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign' | 'selectors' | 'report';
+const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign', 'selectors', 'report'];
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -360,6 +366,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       role: { type: 'string' },
       note: { type: 'string' },
       tag: { type: 'string', multiple: true },
+      limit: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
     },
@@ -417,7 +424,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
             ? 'wacz-key'
             : positionals[0] === 'case'
               ? 'case'
-              : 'save';
+              : positionals[0] === 'search'
+                ? 'search'
+                : 'save';
   // "case <sub> <case or proof> [names …]": each part is checked; a wrong
   // one stops the command instead of acting on the wrong folder.
   let caseCommand: CliOptions['caseCommand'];
@@ -454,8 +463,20 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const title = text(values.title);
     const note = text(values.note);
     const actor = text(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
+    // "case selectors <case> [list|add|remove] [values …]": add and remove
+    // need at least one value.
+    let selectorAction: 'list' | 'add' | 'remove' | undefined;
+    if (sub === 'selectors') {
+      const a = args[0] ?? 'list';
+      if (a !== 'list' && a !== 'add' && a !== 'remove') throw new OptionError('case');
+      if (a !== 'list' && args.length < 2) throw new OptionError('case');
+      selectorAction = a;
+    }
+    const reportOut = sub === 'report' && values.out !== undefined && values.out.trim() !== '' ? resolveOutDir(values.out.trim(), cwd) : undefined;
     const performerRole = roleOf(values.role, 'case');
     caseCommand = {
+      ...(selectorAction === undefined ? {} : { selectorAction }),
+      ...(reportOut === undefined ? {} : { reportOut }),
       sub,
       target: resolveOutDir(target, cwd),
       args: sub === 'add' || sub === 'verify-proof' || sub === 'encrypt' || sub === 'open' || sub === 'rekey' ? args.map((a) => resolveOutDir(a, cwd)) : args,
@@ -477,6 +498,16 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       ...(event === undefined ? {} : { event }),
     };
   }
+  // "search <input> [folders …]": the input is required; the places to
+  // search come from the arguments, else --case, else the output folder.
+  let search: CliOptions['search'];
+  if (command === 'search') {
+    const query = positionals[1];
+    if (query === undefined || query.trim() === '') throw new OptionError('search');
+    const limit = values.limit === undefined ? 50 : Number(values.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw new OptionError('search');
+    search = { query, paths: positionals.slice(2).map((p) => resolveOutDir(p, cwd)), limit };
+  }
   if (command === 'wacz-key' && (positionals[1] === undefined || positionals[1].trim() === '')) throw new OptionError('wacz-key');
   // A pasted key is refused instead of being echoed back as a "name".
   const waczKey = values['wacz-key'] === undefined ? undefined : parseSecretRef(values['wacz-key']);
@@ -496,7 +527,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const performerRole = roleOf(values.role, 'action');
     custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(performerRole === undefined ? {} : { performerRole }), ...(note === undefined ? {} : { note }) };
   }
-  const input = command === 'save' ? positionals[0] : positionals[1];
+  const input = command === 'save' ? positionals[0] : command === 'search' ? undefined : positionals[1];
   // Protection level: from the option, else the environment, else standard.
   // An unknown name stops the run rather than falling back to a weaker level.
   const profileValue = values.profile ?? env[PROFILE_ENV];
@@ -548,6 +579,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     tags: uniqueTags(tags),
     command,
     ...(caseCommand === undefined ? {} : { caseCommand }),
+    ...(search === undefined ? {} : { search }),
     ...(caseDir === undefined ? {} : { caseDir }),
     ...(custody === undefined ? {} : { custody }),
     ...(input === undefined ? {} : { input }),

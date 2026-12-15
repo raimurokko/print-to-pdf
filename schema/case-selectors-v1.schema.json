@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-selectors-v1.schema.json",
+  "title": "print-to-pdf selectors of a case (selectors.json), version 1",
+  "description": "Terms and identifiers whose hits are marked in the search and in the case report. A working aid kept in the case folder; not evidence, not listed in any manifest or in the case log.",
+  "type": "object",
+  "required": ["schema", "schemaVersion", "caseId", "selectors"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "print-to-pdf/case-selectors" },
+    "schemaVersion": { "const": 1 },
+    "caseId": { "type": "string", "description": "caseId of the case (case.json) this list belongs to" },
+    "selectors": {
+      "type": "array",
+      "description": "At most 1000 entries.",
+      "items": {
+        "type": "object",
+        "required": ["value", "kind", "addedAt"],
+        "additionalProperties": false,
+        "properties": {
+          "value": { "type": "string", "description": "1 to 200 characters, no control characters. Value as searched for; identifiers in a fixed form (domains and IP addresses not defanged, CVE upper case, hashes lower case). A term ending in * also matches longer words." },
+          "kind": { "enum": ["term", "cve", "cwe", "attack", "hash", "ip", "domain"] },
+          "addedAt": { "type": "string", "description": "When the selector was added (ISO 8601 with offset)" }
+        }
+      }
+    }
+  }
+}

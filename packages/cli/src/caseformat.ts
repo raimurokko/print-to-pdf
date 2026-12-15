@@ -8,6 +8,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
+import { SELECTORS_FILE } from '@print-to-pdf/core';
 import { type PublicRecipient } from './casekeys.ts';
 
 /** Names inside an encrypted case. */
@@ -27,6 +28,13 @@ export const KEYS = 'keys';
 export const RECIPIENTS = 'recipients';
 export const CASEKEY_PASS = 'casekey/passphrase.age';
 export const CASE_RECIPIENT = 'casekey/case-recipient.age';
+/**
+ * Selector list of the plain case (terms and identifiers the search and the
+ * case report mark) and its encrypted form. It reveals what an
+ * investigation looks for, so it travels encrypted with the case.
+ */
+export const SELECTORS_PLAIN = SELECTORS_FILE;
+export const SELECTORS_AGE = 'selectors.age';
 /** Format name of encrypted cases with symmetric data and key envelopes. */
 export const FORMAT_V2 = 'print-to-pdf/case-v2';
 
