@@ -19,7 +19,7 @@
  *   hash. Free text is cleaned and capped. Pure functions; the caller writes
  *   the files.
  */
-import { checkPerformerRole, type PerformerRole } from './custody.ts';
+import { checkLineRef, checkPairs, checkPerformerRole, type LineRef, type PerformerRole } from './custody.ts';
 import { sha256Hex } from './evidence.ts';
 import { cleanText } from './text.ts';
 
@@ -33,9 +33,28 @@ export const CASE_FILE = 'case.json';
 export const CASE_LOG_FILE = 'case-log.jsonl';
 export const CASE_STAMP_FOLDER = 'case-log';
 
-/** Things that happen to a case. */
-export const CASE_ACTIONS = ['opened', 'added', 'removed', 'note'] as const;
+/**
+ * Things that happen to a case. "added" and "removed" change the members;
+ * all others leave members and root as they are. "custody" mirrors one
+ * event of a capture's own chain, so the stamped case log also anchors the
+ * chains; "role-assigned"/"role-revoked" record who has which part
+ * (recorded and checked, not enforced).
+ */
+export const CASE_ACTIONS = ['opened', 'added', 'removed', 'note', 'custody', 'handed-over', 'received', 'exported', 'opened-read', 'rekeyed', 'shares-created', 'shares-combined', 'role-assigned', 'role-revoked'] as const;
 export type CaseAction = (typeof CASE_ACTIONS)[number];
+
+/** Another case named by a "rekeyed" event (the old or the new one). */
+export interface OtherCase {
+  readonly caseId: string;
+  /** Its last Merkle root at the time. */
+  readonly root: string;
+}
+
+/** Threshold and number of key shares (never the shares themselves). */
+export interface ShareCount {
+  readonly k: number;
+  readonly n: number;
+}
 
 /** One capture as a member of the case. */
 export interface CaseMember {
@@ -60,6 +79,20 @@ export interface CaseEvent {
   /** Part the actor played (see PERFORMER_ROLES), only if given. */
   readonly performerRole?: PerformerRole;
   readonly note?: string;
+  /** Recipient of a hand-over, in words. */
+  readonly target?: string;
+  /** Place or system in words. */
+  readonly location?: string;
+  /** For "custody": the new line of the capture's chain. */
+  readonly custodyHead?: LineRef;
+  /** For "received": the "handed-over" event it answers. */
+  readonly answers?: LineRef;
+  /** For "exported": SHA-256 of what was written. */
+  readonly resultSha256?: string;
+  /** For "rekeyed": the case on the other side. */
+  readonly otherCase?: OtherCase;
+  /** For "shares-created" and "shares-combined". */
+  readonly shares?: ShareCount;
   /** Number of captures in the case after this event. */
   readonly members: number;
   /** Merkle root (hex) over all captures after this event. */
@@ -78,6 +111,15 @@ export interface CaseInput {
   readonly actor?: string;
   readonly performerRole?: PerformerRole;
   readonly note?: string;
+  /** For "custody": the capture whose chain moved on. */
+  readonly captureId?: string;
+  readonly target?: string;
+  readonly location?: string;
+  readonly custodyHead?: LineRef;
+  readonly answers?: LineRef;
+  readonly resultSha256?: string;
+  readonly otherCase?: OtherCase;
+  readonly shares?: ShareCount;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/u;
@@ -212,7 +254,7 @@ function free(value: string | undefined): string | undefined {
  *   is not in the case; checks identifiers and hashes.
  */
 function apply(members: readonly CaseMember[], action: CaseAction, member: CaseMember | undefined): CaseMember[] {
-  if (action === 'opened' || action === 'note') return [...members];
+  if (action !== 'added' && action !== 'removed') return [...members];
   if (member === undefined || !UUID.test(member.captureId) || !HEX64.test(member.manifestSha256) || member.folder === '' || /[/\\]/u.test(member.folder)) {
     throw new TypeError('A capture needs its identifier, manifest hash and folder name');
   }
@@ -226,11 +268,107 @@ function apply(members: readonly CaseMember[], action: CaseAction, member: CaseM
   return members.filter((m) => m.captureId !== member.captureId);
 }
 
+/** Which optional fields each action may carry beyond actor, role and note. */
+const FIELDS: Readonly<Record<CaseAction, readonly string[]>> = {
+  opened: [],
+  added: ['custodyHead'],
+  removed: [],
+  note: [],
+  custody: ['captureId', 'custodyHead', 'location'],
+  'handed-over': ['target', 'location'],
+  received: ['answers', 'location'],
+  exported: ['resultSha256', 'target'],
+  'opened-read': ['location'],
+  rekeyed: ['otherCase'],
+  'shares-created': ['shares'],
+  'shares-combined': ['shares'],
+  'role-assigned': [],
+  'role-revoked': [],
+};
+const OPTIONAL = ['captureId', 'target', 'location', 'custodyHead', 'answers', 'resultSha256', 'otherCase', 'shares'] as const;
+
+/**
+ * What: Checks that an event carries what its action needs and nothing
+ *   that belongs to another action.
+ * Why: Used when writing and when checking, so a hand-crafted line with a
+ *   misleading field (say, a receipt on an "exported" event) is refused.
+ * Security/quality: Every required field is checked for form (UUID, hex,
+ *   counts); a "custody" event must name a current member. Returns a short
+ *   English reason or undefined.
+ */
+function fieldProblem(e: { readonly action: CaseAction; readonly actor?: string | undefined; readonly performerRole?: PerformerRole | undefined; readonly target?: string | undefined; readonly captureId?: string | undefined; readonly custodyHead?: LineRef | undefined; readonly answers?: LineRef | undefined; readonly resultSha256?: string | undefined; readonly otherCase?: OtherCase | undefined; readonly shares?: ShareCount | undefined; readonly location?: string | undefined }, members: readonly CaseMember[]): string | undefined {
+  const allowed = FIELDS[e.action];
+  for (const f of OPTIONAL) {
+    if (f === 'captureId' && (e.action === 'added' || e.action === 'removed')) continue;
+    if (e[f] !== undefined && !allowed.includes(f)) return `"${e.action}" cannot carry ${f}`;
+  }
+  switch (e.action) {
+    case 'custody':
+      if (e.captureId === undefined || !members.some((m) => m.captureId === e.captureId)) return 'a custody event must name a capture in the case';
+      if (e.custodyHead === undefined) return 'a custody event must name the line of the chain';
+      break;
+    case 'handed-over':
+      if (e.target === undefined) return 'a hand-over needs a recipient';
+      break;
+    case 'received':
+      if (e.answers === undefined) return 'a receipt must name the hand-over it answers';
+      break;
+    case 'exported':
+      if (e.resultSha256 === undefined || !HEX64.test(e.resultSha256)) return 'an export must name the hash of what was written';
+      break;
+    case 'rekeyed':
+      if (e.otherCase === undefined || !UUID.test(e.otherCase.caseId) || !HEX64.test(e.otherCase.root)) return 'a rekey must name the other case and its root';
+      break;
+    case 'shares-created':
+    case 'shares-combined': {
+      const sh = e.shares;
+      if (sh === undefined || !Number.isInteger(sh.k) || !Number.isInteger(sh.n) || sh.k < 1 || sh.n > 255 || sh.k > sh.n) return 'key shares need a threshold and a count';
+      break;
+    }
+    case 'role-assigned':
+    case 'role-revoked':
+      if (e.actor === undefined || e.performerRole === undefined) return 'a role change needs a person and a role';
+      break;
+    default:
+      break;
+  }
+  return undefined;
+}
+
+/** Keys a case log line may have, in the order they are written. */
+const CASE_KEYS = ['schema', 'schemaVersion', 'seq', 'at', 'caseId', 'action', 'captureId', 'manifestSha256', 'folder', 'actor', 'performerRole', 'note', 'target', 'location', 'custodyHead', 'answers', 'resultSha256', 'otherCase', 'shares', 'members', 'root', 'prev', 'sha256'] as const;
+
+/**
+ * What: Checks the form of one parsed case log line: known keys only, free
+ *   texts as clean strings, nested objects with exactly their own keys.
+ * Why: A hashed line proves only that it was not changed afterwards; a
+ *   hand-made line could otherwise carry unknown keys, objects instead of
+ *   texts, or control characters that reach the terminal in reports.
+ * Security/quality: Texts must be unchanged by the writer's cleaning, so
+ *   what is shown is what was hashed. Returns a short English reason.
+ */
+function caseShapeProblem(event: Record<string, unknown>): string | undefined {
+  for (const key of Object.keys(event)) if (!(CASE_KEYS as readonly string[]).includes(key)) return `unknown field ${key}`;
+  if (typeof event.at !== 'string' || Number.isNaN(Date.parse(event.at))) return 'bad time';
+  for (const key of ['actor', 'note', 'target', 'location'] as const) {
+    const v = event[key];
+    if (v !== undefined && (typeof v !== 'string' || free(v) !== v)) return `bad text in ${key}`;
+  }
+  if (event.folder !== undefined && typeof event.folder !== 'string') return 'bad folder';
+  const only = (value: unknown, keys: readonly string[]): boolean => value === undefined || (typeof value === 'object' && value !== null && Object.keys(value).every((k) => keys.includes(k)));
+  if (!only(event.custodyHead, ['seq', 'sha256']) || !only(event.answers, ['seq', 'sha256']) || !only(event.otherCase, ['caseId', 'root']) || !only(event.shares, ['k', 'n'])) return 'unknown field in a nested value';
+  return undefined;
+}
+
 /** The event without its own hash, in fixed key order. */
 function body(seq: number, input: CaseInput, members: number, root: string, prev: string | null): Omit<CaseEvent, 'sha256'> {
   const actor = free(input.actor);
   const note = free(input.note);
+  const target = free(input.target);
+  const location = free(input.location);
   const m = input.member;
+  const custodyHead = checkLineRef(input.custodyHead);
+  const answers = checkLineRef(input.answers);
   return {
     schema: CASE_EVENT_SCHEMA,
     schemaVersion: CASE_EVENT_SCHEMA_VERSION,
@@ -238,10 +376,18 @@ function body(seq: number, input: CaseInput, members: number, root: string, prev
     at: input.at,
     caseId: input.caseId,
     action: input.action,
-    ...(m === undefined || input.action === 'opened' || input.action === 'note' ? {} : { captureId: m.captureId, manifestSha256: m.manifestSha256, folder: m.folder }),
+    ...(m === undefined || (input.action !== 'added' && input.action !== 'removed') ? {} : { captureId: m.captureId, manifestSha256: m.manifestSha256, folder: m.folder }),
+    ...(input.action === 'custody' && input.captureId !== undefined ? { captureId: input.captureId } : {}),
     ...(actor === undefined ? {} : { actor }),
     ...(input.performerRole === undefined ? {} : { performerRole: input.performerRole }),
     ...(note === undefined ? {} : { note }),
+    ...(target === undefined ? {} : { target }),
+    ...(location === undefined ? {} : { location }),
+    ...(custodyHead === undefined ? {} : { custodyHead }),
+    ...(answers === undefined ? {} : { answers }),
+    ...(input.resultSha256 === undefined ? {} : { resultSha256: input.resultSha256 }),
+    ...(input.otherCase === undefined ? {} : { otherCase: { caseId: input.otherCase.caseId, root: input.otherCase.root } }),
+    ...(input.shares === undefined ? {} : { shares: { k: input.shares.k, n: input.shares.n } }),
     members,
     root,
     prev,
@@ -286,6 +432,8 @@ export async function nextCaseLineAfter(previous: { readonly seq: number; readon
     prev = previous.sha256;
   }
   const after = apply(members, input.action, input.member);
+  const problem = fieldProblem({ ...input, actor: free(input.actor), target: free(input.target) }, members);
+  if (problem !== undefined) throw new TypeError(problem);
   const unsigned = body(seq, input, after.length, await caseRoot(after), prev);
   const sha256 = await sha256Hex(new TextEncoder().encode(JSON.stringify(unsigned)));
   return { line: JSON.stringify({ ...unsigned, sha256 }), members: after };
@@ -298,6 +446,8 @@ export interface CaseLogCheck {
   /** Captures in the case after the last valid event. */
   readonly members: readonly CaseMember[];
   readonly problem?: string;
+  /** Case-wide hand-overs that no receipt answers yet. */
+  readonly openHandovers?: readonly number[];
 }
 
 /**
@@ -329,8 +479,22 @@ export async function checkCaseLog(text: string, caseId?: string): Promise<CaseL
     if (n === 1 && event.action !== 'opened') return { ok: false, events, members, problem: 'line 1: the log must start with "opened"' };
     if (n > 1 && event.action === 'opened') return { ok: false, events, members, problem: `line ${n}: "opened" twice` };
     if (caseId !== undefined && event.caseId !== caseId) return { ok: false, events, members, problem: `line ${n}: belongs to another case` };
+    if (!(CASE_ACTIONS as readonly string[]).includes(event.action)) return { ok: false, events, members, problem: `line ${n}: unknown action` };
+    const shape = caseShapeProblem(event as unknown as Record<string, unknown>);
+    if (shape !== undefined) return { ok: false, events, members, problem: `line ${n}: ${shape}` };
     try {
-      const member = event.captureId === undefined ? undefined : { captureId: event.captureId, manifestSha256: event.manifestSha256 ?? '', folder: event.folder ?? '' };
+      checkPerformerRole(event.performerRole);
+      checkLineRef(event.custodyHead);
+      checkLineRef(event.answers);
+    } catch {
+      return { ok: false, events, members, problem: `line ${n}: bad role or line reference` };
+    }
+    const fieldError = fieldProblem(event, members);
+    if (fieldError !== undefined) return { ok: false, events, members, problem: `line ${n}: ${fieldError}` };
+    try {
+      const changes = event.action === 'added' || event.action === 'removed';
+      if (!changes && (event.manifestSha256 !== undefined || event.folder !== undefined)) throw new TypeError('only "added" and "removed" name a manifest and folder');
+      const member = !changes || event.captureId === undefined ? undefined : { captureId: event.captureId, manifestSha256: event.manifestSha256 ?? '', folder: event.folder ?? '' };
       members = apply(members, event.action, member);
     } catch (error) {
       return { ok: false, events, members, problem: `line ${n}: ${(error as Error).message}` };
@@ -340,7 +504,9 @@ export async function checkCaseLog(text: string, caseId?: string): Promise<CaseL
     previous = line;
   }
   if (events.length === 0) return { ok: false, events, members, problem: 'empty log' };
-  return { ok: true, events, members };
+  const pairs = checkPairs(events);
+  if (pairs.problem !== undefined) return { ok: false, events, members, problem: pairs.problem };
+  return { ok: true, events, members, openHandovers: pairs.open };
 }
 
 /** A proof that one capture was part of the case at one event. */
@@ -419,4 +585,75 @@ export async function verifyCaseProof(proof: CaseProof): Promise<{ readonly ok: 
   const leaf = await caseLeaf({ captureId: proof.captureId, manifestSha256: proof.manifestSha256 });
   const ok = await verifyInclusion(leaf, proof.index, proof.size, proof.path.map(unhex), unhex(proof.root));
   return ok ? { ok } : { ok, problem: 'path' };
+}
+
+/** One remark of the role check: an event that does not fit the roles. */
+export interface RoleHint {
+  /** Where the event is: the case log, or the chain of one capture. */
+  readonly source: 'case' | 'custody';
+  readonly captureId?: string;
+  readonly seq: number;
+  /** "not-assigned": the person did not have this role then; "no-actor": no person named. */
+  readonly kind: 'not-assigned' | 'no-actor';
+  readonly actor?: string;
+  readonly performerRole?: PerformerRole;
+}
+
+/** The parts of an event the role check reads. */
+interface RoleEvent {
+  readonly seq: number;
+  readonly at: string;
+  readonly action: string;
+  readonly actor?: string;
+  readonly performerRole?: PerformerRole;
+}
+
+/**
+ * What: Compares the roles named in events with the roles assigned in the
+ *   case ("role-assigned"/"role-revoked") at the time of each event.
+ * Why: A local tool cannot stop anyone from naming any role. It can show
+ *   where the agreed division of work was not kept, which is what a reader
+ *   of the record needs to know.
+ * Security/quality: Only remarks, never errors; nothing is reported while
+ *   the case has no assignment at all, so cases that do not use roles are
+ *   not flooded. Times are compared as instants (Date.parse), so events
+ *   from chains and from the log can be mixed. Names are compared exactly
+ *   as written (after the cleaning done when the line was made).
+ */
+export function roleHints(caseEvents: readonly RoleEvent[], chains: readonly { readonly captureId: string; readonly events: readonly RoleEvent[] }[] = []): RoleHint[] {
+  const changes = caseEvents.filter((e) => e.action === 'role-assigned' || e.action === 'role-revoked');
+  if (changes.length === 0) return [];
+  // For chain events the changes are taken in time order, so clocks that
+  // ran differently on two devices do not hide a change. A change in the
+  // same second as an event counts as already made (times have whole
+  // seconds); remarks only, so this edge is accepted.
+  const byTime = [...changes].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const firstAt = Date.parse(byTime[0]?.at ?? '');
+  const heldAt = (actor: string, role: PerformerRole, when: number, seq: number | undefined): boolean => {
+    let held = false;
+    for (const c of seq !== undefined ? changes : byTime) {
+      // Changes in the log count up to the event itself; for chain events,
+      // all changes made at or before the event's time.
+      if (seq !== undefined ? c.seq > seq : Date.parse(c.at) > when) break;
+      if (c.actor === actor && c.performerRole === role) held = c.action === 'role-assigned';
+    }
+    return held;
+  };
+  const hints: RoleHint[] = [];
+  const look = (e: RoleEvent, source: 'case' | 'custody', captureId?: string): void => {
+    // Role changes are the reference; "custody" only mirrors a chain event,
+    // which is checked itself in its chain.
+    if (e.action === 'role-assigned' || e.action === 'role-revoked' || e.action === 'custody') return;
+    const when = Date.parse(e.at);
+    if (source === 'case' ? e.seq < (changes[0]?.seq ?? 0) : when < firstAt) return;
+    const where = { source, ...(captureId === undefined ? {} : { captureId }), seq: e.seq };
+    if (e.actor === undefined) {
+      hints.push({ ...where, kind: 'no-actor', ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }) });
+      return;
+    }
+    if (e.performerRole !== undefined && !heldAt(e.actor, e.performerRole, when, source === 'case' ? e.seq : undefined)) hints.push({ ...where, kind: 'not-assigned', actor: e.actor, performerRole: e.performerRole });
+  };
+  for (const e of caseEvents) look(e, 'case');
+  for (const chain of chains) for (const e of chain.events) look(e, 'custody', chain.captureId);
+  return hints;
 }

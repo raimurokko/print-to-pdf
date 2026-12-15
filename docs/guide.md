@@ -326,6 +326,22 @@ print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action 
 
 Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). `--role` says in which role (optional): `investigator` (collects), `examiner` (checks or analyses), `custodian` (keeps) or `recipient` (receives). Other programs (for example for the CASE format) can then take the role over without guessing. Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. Every event gets a **time-stamp of its own** (`<capture>_custody/<number>.tsr`, same authority as for the capture, off with `--no-timestamp`); so no line can be rewritten later with an earlier time. When adding an event the tool shows a **receipt** (checksum and time) – give it to the other side. **Limit:** if someone deletes the last events together with their stamps, only a presented receipt shows it. Captures before version 0.11 have no chain.
 
+**Hand-over and receipt as a pair.** `handed-over` needs `--to` (to whom). Whoever gets the capture records `received`. The receipt answers the open hand-over; if several are open, `--event <number>` names the right one. `validate` shows hand-overs without a receipt, and a receipt without a matching hand-over is an error. More details:
+- `--location <place>` (optional, never automatic);
+- `--result-file <file>` or `--result-capture <capture>` with `exported`, `redacted-copy` and `copied`: the checksum of the result goes into the line.
+
+```
+print-to-pdf custody <capture> --action received --actor "Law firm X" --role recipient --receipt receipt.json
+print-to-pdf custody <capture> --list
+print-to-pdf custody <capture> --stamp-missing
+```
+
+- `--receipt <file>` writes the **receipt as a file**: the new line, its checksum, the checksum of the chain up to it, and the time-stamps. The other side keeps it. If the chain is cut back later, the receipt shows it.
+- `--list` shows the chain as a table (for example for a hand-over record).
+- `--stamp-missing` adds missing time-stamps (for example after working offline). Existing stamps are never replaced. A late stamp only shows that the line existed *by then*.
+- With `--timestamp-all` every authority stamps each event (`<number>.2.tsr` and so on), as for the capture.
+- When capturing, `--role` names the collector's role (in the first line and, with `--case`, also in the case log).
+
 ### 3.9 Protection levels
 
 People who secure evidence face very different risks. A law firm in the EU needs different protection than a team working under a repressive state. The protection level switches matching settings together, so nothing is forgotten:
@@ -367,9 +383,12 @@ print-to-pdf case check ~/Cases/Harbour                            # check the w
 ```
 
 - Every change is an event in the **case log** (`case-log.jsonl`): opened, added, removed, note. Each event names the one before it, the number of captures and a **root**: one checksum over all captures (Merkle tree after RFC 6962, as in Certificate Transparency). Each event gets its own time-stamp (`case-log/<n>.tsr`).
-- `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in.
+- `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in. The copy of the chain gets the line `copied` (target: this case). The case log names the state of the chain. Events you later add with `custody` to a capture in the case are recorded in the case log too (`custody`). `case check` reports a chain that was cut back or rewritten later.
+- **Hand-over of the whole case:** `case hand-over <case> --to <recipient>`; the recipient runs `case receive <case>` (with `--event` if several hand-overs are open). `case check` shows open hand-overs.
+- **Roles:** `case role <case> --actor <name> --role <role>` assigns a role; `--revoke` takes it back. `case check` then gives a **note** when someone acts in a role they did not have at the time, or when no person is named. **Limit:** roles are recorded and checked, but not enforced. Anyone with keys and write access can name any role. The check makes deviations visible; it cannot prevent them.
+- Hand-over, receipt and roles work only in unencrypted cases for now.
 - `case add` takes the **private record** (`…_private.json`) along only with `--private-record`. An unencrypted case is passed on as it is, and the record holds computer, user, network and perhaps your real name. Without the option it stays next to the capture, and the tool says so. Capturing with `--case` into an unencrypted case together with `--private-record` gives a warning: encrypt the case before you pass it on.
-- With `case init`, `add`, `remove` and `note`, `--actor` names who acts and `--role` optionally the role (`investigator`, `examiner`, `custodian`, `recipient`), as for the chain of custody (3.8). Capturing with `--case` records no role.
+- With `case init`, `add`, `remove` and `note`, `--actor` names who acts and `--role` optionally the role (`investigator`, `examiner`, `custodian`, `recipient`), as for the chain of custody (3.8). Capturing with `--case` uses the role from `--role`.
 - `case remove` **deletes nothing**; it only records the removal with a reason. Move the folder out of the case yourself afterwards (with its chain `…_custody.jsonl` and `…_custody/`). While it is still in the case, the check says so.
 - `case check` reports: captures that are missing without a recorded removal; captures in the case that were never taken in; changed captures; invalid time-stamps; a damaged log. The tool never adds to a damaged log.
 

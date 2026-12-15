@@ -10,13 +10,13 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { custodyStampFolder, custodyStampName, nextCustodyLine } from '@print-to-pdf/core';
+import { custodyLateStampName, custodyStampFolder, custodyStampName, nextCustodyLine } from '@print-to-pdf/core';
 import { checkCustodyStamps } from '../src/check.ts';
-import { stampCustodyLine, type LineStamper } from '../src/custody.ts';
+import { stampCustodyLine, writeLineStamps, type LineStamper } from '../src/custody.ts';
 
 const ID = '2026-12-13_100000_a__ptp';
 const CAPTURE = '11111111-2222-4333-8444-555555555555';
@@ -47,7 +47,7 @@ function fakeAuthority(times: Date[]): { stamp: LineStamper; verify: (tsr: Uint8
 async function chain(n: number): Promise<string[]> {
   const lines: string[] = [];
   for (let i = 0; i < n; i += 1) {
-    lines.push(await nextCustodyLine(lines[lines.length - 1], { at: `2026-12-13T10:0${i}:00+01:00`, captureId: CAPTURE, action: i === 0 ? 'captured' : 'handed-over', manifestSha256: SHA }));
+    lines.push(await nextCustodyLine(lines[lines.length - 1], { at: `2026-12-13T10:0${i}:00+01:00`, captureId: CAPTURE, action: i === 0 ? 'captured' : 'handed-over', ...(i === 0 ? {} : { target: 'Kanzlei' }), manifestSha256: SHA }));
   }
   return lines;
 }
@@ -119,13 +119,53 @@ describe('time-stamps of custody events', () => {
     }
   });
 
+  it('keep a stamp added later apart, so a gap filled afterwards does not break the order', async () => {
+    const side = await mkdtemp(join(tmpdir(), 'ptp-cs-'));
+    try {
+      const lines = await chain(3);
+      // Events 1 and 3 stamped at the time; event 2 was offline and gets its
+      // stamp later than event 3's.
+      const fake = fakeAuthority([new Date('2026-12-13T09:00:01Z'), new Date('2026-12-13T09:06:00Z'), new Date('2026-12-13T10:00:00Z')]);
+      await stampCustodyLine(side, ID, 1, lines[0] as string, fake.stamp);
+      await stampCustodyLine(side, ID, 3, lines[2] as string, fake.stamp);
+      const late = await fake.stamp(new TextEncoder().encode(lines[1] as string));
+      await writeFile(join(side, custodyStampFolder(ID), custodyLateStampName(2)), late?.response ?? new Uint8Array());
+      const result = await checkCustodyStamps(side, ID, `${lines.join('\n')}\n`, base, new Date('2026-12-13T09:00:00Z'), undefined, fake.verify);
+      assert.equal(result.status, 'valid', result.problem);
+      assert.equal(result.late, 1);
+      // A late stamp that belongs to another line is reported.
+      await writeFile(join(side, custodyStampFolder(ID), custodyLateStampName(1)), late?.response ?? new Uint8Array());
+      const bad = await checkCustodyStamps(side, ID, `${lines.join('\n')}\n`, base, new Date('2026-12-13T09:00:00Z'), undefined, fake.verify);
+      assert.equal(bad.lateInvalid, 1);
+    } finally {
+      await rm(side, { recursive: true, force: true });
+    }
+  });
+
+  it('skip a further stamp whose name is taken instead of failing', async () => {
+    const side = await mkdtemp(join(tmpdir(), 'ptp-cs-'));
+    try {
+      const folder = join(side, 'stamps');
+      await writeLineStamps(folder, 1, { response: Uint8Array.of(1), extra: [Uint8Array.of(2)] });
+      assert.equal(await writeLineStamps(join(side, 'stamps2'), 1, { response: Uint8Array.of(1), extra: [Uint8Array.of(2), Uint8Array.of(3)] }), 2);
+      await rm(join(folder, '1.tsr'));
+      assert.equal(await writeLineStamps(folder, 1, { response: Uint8Array.of(9), extra: [Uint8Array.of(8)] }), 0);
+      assert.deepEqual(await readFile(join(folder, '1.2.tsr')), Buffer.from([2]));
+    } finally {
+      await rm(side, { recursive: true, force: true });
+    }
+  });
+
   it('never write over an existing stamp', async () => {
     const side = await mkdtemp(join(tmpdir(), 'ptp-cs-'));
     try {
       const lines = await chain(1);
       const fake = fakeAuthority([new Date('2026-12-13T09:00:01Z'), new Date('2026-12-13T09:00:02Z')]);
       await stampCustodyLine(side, ID, 1, lines[0] as string, fake.stamp);
-      await assert.rejects(stampCustodyLine(side, ID, 1, lines[0] as string, fake.stamp), /EEXIST/u);
+      const before = await readFile(join(side, `${ID}_custody`, '1.tsr'));
+      // A second stamp for the same line is not saved and counts as not received.
+      assert.equal(await stampCustodyLine(side, ID, 1, lines[0] as string, fake.stamp), undefined);
+      assert.deepEqual(await readFile(join(side, `${ID}_custody`, '1.tsr')), before);
       assert.throws(() => custodyStampName(0), TypeError);
     } finally {
       await rm(side, { recursive: true, force: true });

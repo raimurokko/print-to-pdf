@@ -168,10 +168,10 @@ export interface CliMessages {
   readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
-  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate', detail: string) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover', detail: string) => string;
   readonly caseCheckOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseCheckBad: string;
-  readonly caseCheckDetail: (kind: 'missing' | 'unlisted' | 'changed' | 'invalid' | 'stamps' | 'log', detail: string) => string;
+  readonly caseCheckDetail: (kind: 'missing' | 'unlisted' | 'changed' | 'invalid' | 'stamps' | 'log' | 'custody', detail: string) => string;
   readonly proofOk: (captureId: string, size: number, time: string | undefined, manifest: 'matches' | 'differs' | undefined) => string;
   readonly proofBad: (problem: CaseProofProblem | undefined, detail?: string) => string;
   readonly syncedFolder: (service: string, where: string, refused: boolean) => string;
@@ -186,7 +186,22 @@ export interface CliMessages {
   readonly extraStampLine: (file: string, status: 'valid' | 'invalid', detail: string) => string;
   readonly badAction: string;
   readonly custodyAdded: (seq: number, action: string, file: string) => string;
-  readonly custodyProblem: (reason: 'no-chain' | 'broken' | 'no-manifest', detail: string) => string;
+  readonly custodyProblem: (reason: 'no-chain' | 'broken' | 'no-manifest' | 'no-handover' | 'which-handover' | 'bad-result', detail: string) => string;
+  readonly custodyCaseHead: (seq: number) => string;
+  readonly receiptWritten: (file: string) => string;
+  readonly custodyListHeader: (file: string) => string;
+  readonly custodyListRow: (seq: number, at: string, action: string, who: string, detail: string, stamps: number) => string;
+  readonly custodyOpen: (seqs: readonly number[]) => string;
+  readonly custodyUnlinked: (seqs: readonly number[]) => string;
+  readonly custodyExtraInvalid: (count: number) => string;
+  readonly stampMissingDone: (stamped: readonly number[], failed: readonly number[]) => string;
+  readonly caseOpenHandovers: (seqs: readonly number[]) => string;
+  readonly caseRoleHint: (captureId: string | undefined, seq: number, kind: 'not-assigned' | 'no-actor', actor: string, role: string) => string;
+  readonly caseRolesNote: string;
+  readonly caseChainNotContinued: (capture: string, kind: 'none' | 'broken') => string;
+  readonly custodyCaseFailed: (detail: string) => string;
+  readonly receiptRefused: (file: string) => string;
+  readonly custodyLate: (valid: number, invalid: number) => string;
   readonly custodyInfo: (events: number, stamped: number, lastStampedAt: string | undefined) => string;
   readonly custodyStamped: (seq: number, time: string, sha256: string) => string;
   readonly custodyStampFailed: (seq: number) => string;
@@ -244,13 +259,19 @@ const de: CliMessages = {
     '        print-to-pdf index [Ordner]      (index.jsonl neu aufbauen)',
     '        print-to-pdf validate <Ordner>   (Beleg-Ordner nachprüfen)',
     '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name> [--role <Rolle>]] [--note <Text>]',
-    '                                         (Ereignis an die Verwahrkette anhängen)',
+    '                        [--location <Ort>] [--event <n>] [--result-file <Datei> | --result-capture <Beleg>] [--receipt <Datei>]',
+    '                                         (Ereignis an die Verwahrkette anhängen; Empfang antwortet auf eine Übergabe)',
+    '        print-to-pdf custody <Beleg> --list          (Verwahrkette als Tabelle)',
+    '        print-to-pdf custody <Beleg> --stamp-missing (fehlende Zeitstempel nachholen)',
     '        print-to-pdf wacz-key <Datei>    (neuen Schlüssel zum Signieren von WACZ anlegen)',
     '        print-to-pdf case init <Akte> [--title <Titel>] [--recipient … | --passphrase … | --shares …]',
     '                        (neue Akte anlegen; mit Schlüssel gleich verschlüsselt)',
     '        print-to-pdf case add <Akte> <Beleg-Ordner …> [--private-record]  (Belege als Kopie aufnehmen; private Aufzeichnung nur mit Option)',
     '        print-to-pdf case remove <Akte> <Beleg> --note <Grund> (Austragen vermerken)',
     '        print-to-pdf case note <Akte> --note <Text>          (Notiz ins Akten-Protokoll)',
+    '        print-to-pdf case hand-over <Akte> --to <Empfänger> [--location <Ort>]  (Übergabe der Akte vermerken)',
+    '        print-to-pdf case receive <Akte> [--event <n>]       (Empfang der Akte vermerken; --event = Nummer der Übergabe)',
+    '        print-to-pdf case role <Akte> --actor <Name> --role <Rolle> [--revoke]  (Rolle zuweisen oder entziehen)',
     '        print-to-pdf case check <Akte>                       (Akte vollständig prüfen)',
     '        print-to-pdf case prove <Akte> <Beleg> [--event <n>] > beweis.json',
     '        print-to-pdf case verify-proof <beweis.json> [<Beleg-Ordner>]',
@@ -569,11 +590,13 @@ const de: CliMessages = {
       'bad-capture': `Kein gültiger Beleg-Ordner (oder er besteht die Prüfung nicht): ${detail}`,
       'not-found': `Dieser Beleg ist nicht in der Akte: ${detail}`,
       duplicate: `Dieser Beleg ist schon in der Akte: ${detail}`,
+      'no-handover': `Es gibt keine offene Übergabe der Akte, auf die dieser Empfang antworten kann${detail === '' ? '' : ` (${detail})`}.`,
+      'which-handover': `Mehrere Übergaben sind offen (Ereignis ${detail}). Geben Sie mit --event an, welche Sie empfangen.`,
     })[reason],
   caseCheckOk: (members, events, root, stamped) => `OK      Akte vollständig und unverändert: ${members} Beleg(e), ${events} Ereignis(se), ${stamped} mit Zeitstempel. Wurzel ${root}`,
   caseCheckBad: 'FEHLER  Die Akte ist nicht vollständig oder nicht unverändert:',
   caseCheckDetail: (kind, detail) =>
-    `        ${{ missing: 'fehlt (ohne Austragen):', unlisted: 'nicht im Protokoll (ohne Aufnahme):', changed: 'geändert seit der Aufnahme:', invalid: 'besteht die Beleg-Prüfung nicht:', stamps: 'Zeitstempel ungültig:', log: 'Protokoll:' }[kind]} ${detail}`,
+    `        ${{ missing: 'fehlt (ohne Austragen):', unlisted: 'nicht im Protokoll (ohne Aufnahme):', changed: 'geändert seit der Aufnahme:', invalid: 'besteht die Beleg-Prüfung nicht:', stamps: 'Zeitstempel ungültig:', log: 'Protokoll:', custody: 'Verwahrkette passt nicht zum Stand im Akten-Protokoll (gekürzt oder umgeschrieben):' }[kind]} ${detail}`,
   proofOk: (id, size, time, manifest) =>
     `OK      Der Beleg ${id} gehört zur Akte (einer von ${size})${time === undefined ? ', ohne Zeitstempel' : `, Zeitstempel vom ${time}`}${manifest === undefined ? '' : manifest === 'matches' ? '; der Beleg-Ordner passt' : ''}.`,
   proofBad: (problem, detail) =>
@@ -620,14 +643,39 @@ const de: CliMessages = {
   waczSignatureLine: (file, status, detail) => `        ${file}: Signatur ${status === 'valid' ? `gültig (Schlüssel ${detail})` : `UNGÜLTIG (${detail})`}`,
   waczKeyRead: (ref) => `Schlüssel zum Signieren der WACZ gelesen aus ${ref}`,
   extraStampLine: (file, status, detail) => `        ${file}: weiterer Zeitstempel ${status === 'valid' ? 'gültig' : 'UNGÜLTIG'} (${detail})`,
-  badAction: 'Für custody: --action mit einer dieser Arten: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. Freie Angaben höchstens 200 Zeichen.',
+  badAction: 'Für custody: --action mit einer dieser Arten: validated, exported, handed-over (mit --to), received, copied, redacted-copy, deleted, note – oder --list bzw. --stamp-missing. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. Freie Angaben höchstens 200 Zeichen; --event ist eine Ereignis-Nummer.',
   custodyAdded: (seq, action, file) => `Verwahrkette: Ereignis ${seq} (${action}) angehängt an ${file}`,
   custodyProblem: (reason, detail) =>
     ({
       'no-chain': `Keine Verwahrkette gefunden (${detail}). Belege vor Version 0.11 haben keine; eine nachträgliche „captured“-Zeile wäre unwahr.`,
       broken: `Die Verwahrkette ist beschädigt (${detail}). Es wird nichts angehängt.`,
       'no-manifest': 'Im Beleg fehlt manifest.json.',
+      'no-handover': `Es gibt keine offene Übergabe, auf die dieser Empfang antworten kann${detail === '' ? '' : ` (${detail})`}. Ein Empfang braucht eine Übergabe (--action handed-over --to …).`,
+      'which-handover': `Mehrere Übergaben sind offen (Ereignis ${detail}). Geben Sie mit --event an, welche Sie empfangen.`,
+      'bad-result': `Das Ergebnis lässt sich nicht lesen (keine Datei bzw. kein Beleg): ${detail}`,
     })[reason],
+  custodyCaseHead: (seq) => `        Akte: Ereignis ${seq} vermerkt den neuen Stand der Kette.`,
+  receiptWritten: (file) => `Quittung geschrieben: ${file} (Zeile, Prüfsummen und Zeitstempel für die Gegenseite)`,
+  custodyListHeader: (file) => `Verwahrkette ${file}\n  Nr.  Zeit                       Ereignis       Wer                  Angaben  (Zeitstempel)`,
+  custodyListRow: (seq, at, action, who, detail, stamps) => `  ${String(seq).padStart(3)}  ${at.padEnd(25)}  ${action.padEnd(13)}  ${(who === '' ? '–' : who).padEnd(19)}  ${detail}${stamps === 0 ? '  (ohne)' : `  (${stamps})`}`,
+  custodyOpen: (seqs) => `        Offene Übergabe(n) ohne Empfang: Ereignis ${seqs.join(', ')}`,
+  custodyUnlinked: (seqs) => `        Empfang ohne Bezug auf eine Übergabe (ältere Version): Ereignis ${seqs.join(', ')}`,
+  custodyExtraInvalid: (count) => `        Achtung: ${count} weitere(r) Zeitstempel in der Verwahrkette passt nicht zu seiner Zeile.`,
+  stampMissingDone: (stamped, failed) =>
+    `${stamped.length === 0 ? 'Kein Ereignis ohne Zeitstempel nachgeholt.' : `Zeitstempel nachgeholt für Ereignis ${stamped.join(', ')}. Diese Zeitstempel belegen nur, dass die Zeile spätestens jetzt bestand – nicht die Zeit des Ereignisses.`}${failed.length === 0 ? '' : ` Nicht erhalten für Ereignis ${failed.join(', ')}.`}`,
+  caseOpenHandovers: (seqs) => `        Offene Übergabe(n) der Akte ohne Empfang: Ereignis ${seqs.join(', ')}`,
+  caseRoleHint: (captureId, seq, kind, actor, role) => {
+    const where = captureId === undefined ? `Akten-Protokoll, Ereignis ${seq}` : `Verwahrkette von ${captureId}, Ereignis ${seq}`;
+    return kind === 'no-actor' ? `HINWEIS ${where}: keine Person genannt, obwohl die Akte Rollen zuweist.` : `HINWEIS ${where}: ${actor} handelt als ${role}, diese Rolle war zu der Zeit nicht zugewiesen.`;
+  },
+  caseRolesNote: '        Rollen werden festgehalten und geprüft, aber nicht erzwungen. Hinweise zeigen Abweichungen von der Zuweisung.',
+  caseChainNotContinued: (capture, kind) =>
+    kind === 'none'
+      ? `Hinweis: ${capture} hat keine Verwahrkette (ältere Version). In der Akte steht nur die Aufnahme.`
+      : `Achtung: Die Verwahrkette von ${capture} ist beschädigt. Sie wurde nicht fortgesetzt; case check meldet den Beleg.`,
+  custodyCaseFailed: (detail) => `Achtung: Das Ereignis steht in der Verwahrkette, aber das Akten-Protokoll wurde nicht ergänzt (${detail}). Prüfen Sie die Akte mit case check.`,
+  receiptRefused: (file) => `Die Quittung wird nicht geschrieben: Die Datei gibt es schon, oder sie läge im Beleg- bzw. Akten-Ordner (${file}). Es wurde nichts angehängt.`,
+  custodyLate: (valid, invalid) => `        Nachgeholte Zeitstempel: ${valid} passend${invalid === 0 ? '' : `, ${invalid} UNPASSEND`} (belegen nur, dass die Zeile spätestens dann bestand)`,
   custodyInfo: (events, stamped, last) =>
     `        Verwahrkette: ${events} Ereignis(se), unversehrt; ${stamped} mit eigenem Zeitstempel${last === undefined ? '' : `, letzter vom ${last}`}`,
   custodyStamped: (seq, time, sha) => `Zeitstempel für Ereignis ${seq}: ${time}. Quittung für die Gegenseite: Prüfsumme ${sha}`,
@@ -656,13 +704,19 @@ const en: CliMessages = {
     '       print-to-pdf index [folder]       (rebuild index.jsonl)',
     '       print-to-pdf validate <folder>    (check capture folders again)',
     '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name> [--role <role>]] [--note <text>]',
-    '                                         (add an event to the chain of custody)',
+    '                        [--location <place>] [--event <n>] [--result-file <file> | --result-capture <capture>] [--receipt <file>]',
+    '                                         (add an event to the chain of custody; a receipt answers a hand-over)',
+    '       print-to-pdf custody <capture> --list          (show the chain as a table)',
+    '       print-to-pdf custody <capture> --stamp-missing (add missing time-stamps)',
     '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
     '       print-to-pdf case init <case> [--title <title>] [--recipient … | --passphrase … | --shares …]',
     '                        (open a new case file; with a key, encrypted from the start)',
     '       print-to-pdf case add <case> <capture folder …> [--private-record]  (take captures in as a copy; private record only with the option)',
     '       print-to-pdf case remove <case> <capture> --note <why>  (record a removal)',
     '       print-to-pdf case note <case> --note <text>             (note in the case log)',
+    '       print-to-pdf case hand-over <case> --to <recipient> [--location <place>]  (record a hand-over of the case)',
+    '       print-to-pdf case receive <case> [--event <n>]          (record receiving the case; --event = number of the hand-over)',
+    '       print-to-pdf case role <case> --actor <name> --role <role> [--revoke]  (assign or take back a role)',
     '       print-to-pdf case check <case>                          (check the whole case)',
     '       print-to-pdf case prove <case> <capture> [--event <n>] > proof.json',
     '       print-to-pdf case verify-proof <proof.json> [<capture folder>]',
@@ -980,11 +1034,13 @@ const en: CliMessages = {
       'bad-capture': `Not a valid capture folder (or it fails the check): ${detail}`,
       'not-found': `This capture is not in the case: ${detail}`,
       duplicate: `This capture is already in the case: ${detail}`,
+      'no-handover': `There is no open hand-over of the case that this receipt can answer${detail === '' ? '' : ` (${detail})`}.`,
+      'which-handover': `Several hand-overs are open (event ${detail}). Use --event to say which one you receive.`,
     })[reason],
   caseCheckOk: (members, events, root, stamped) => `OK      Case complete and unchanged: ${members} capture(s), ${events} event(s), ${stamped} time-stamped. Root ${root}`,
   caseCheckBad: 'ERROR   The case is not complete or not unchanged:',
   caseCheckDetail: (kind, detail) =>
-    `        ${{ missing: 'missing (no removal recorded):', unlisted: 'not in the log (never taken in):', changed: 'changed since it was taken in:', invalid: 'fails the capture check:', stamps: 'invalid time-stamps:', log: 'log:' }[kind]} ${detail}`,
+    `        ${{ missing: 'missing (no removal recorded):', unlisted: 'not in the log (never taken in):', changed: 'changed since it was taken in:', invalid: 'fails the capture check:', stamps: 'invalid time-stamps:', log: 'log:', custody: 'chain of custody does not match the state in the case log (cut back or rewritten):' }[kind]} ${detail}`,
   proofOk: (id, size, time, manifest) =>
     `OK      Capture ${id} belongs to the case (one of ${size})${time === undefined ? ', without time-stamp' : `, time-stamped at ${time}`}${manifest === undefined ? '' : manifest === 'matches' ? '; the capture folder matches' : ''}.`,
   proofBad: (problem, detail) =>
@@ -1031,14 +1087,39 @@ const en: CliMessages = {
   waczSignatureLine: (file, status, detail) => `        ${file}: signature ${status === 'valid' ? `valid (key ${detail})` : `INVALID (${detail})`}`,
   waczKeyRead: (ref) => `Key for signing the WACZ read from ${ref}`,
   extraStampLine: (file, status, detail) => `        ${file}: extra time-stamp ${status === 'valid' ? 'valid' : 'INVALID'} (${detail})`,
-  badAction: 'For custody: --action with one of these kinds: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. --role only with one of these roles: investigator, examiner, custodian, recipient. Free values at most 200 characters.',
+  badAction: 'For custody: --action with one of these kinds: validated, exported, handed-over (with --to), received, copied, redacted-copy, deleted, note – or --list or --stamp-missing. --role only with one of these roles: investigator, examiner, custodian, recipient. Free values at most 200 characters; --event is an event number.',
   custodyAdded: (seq, action, file) => `Chain of custody: event ${seq} (${action}) added to ${file}`,
   custodyProblem: (reason, detail) =>
     ({
       'no-chain': `No chain of custody found (${detail}). Captures before version 0.11 have none; adding a "captured" line now would be untrue.`,
       broken: `The chain of custody is damaged (${detail}). Nothing is added.`,
       'no-manifest': 'manifest.json is missing in the capture.',
+      'no-handover': `There is no open hand-over that this receipt can answer${detail === '' ? '' : ` (${detail})`}. A receipt needs a hand-over first (--action handed-over --to …).`,
+      'which-handover': `Several hand-overs are open (event ${detail}). Use --event to say which one you receive.`,
+      'bad-result': `The result cannot be read (not a file or not a capture): ${detail}`,
     })[reason],
+  custodyCaseHead: (seq) => `        Case: event ${seq} records the new state of the chain.`,
+  receiptWritten: (file) => `Receipt written: ${file} (line, checksums and time-stamps for the other side)`,
+  custodyListHeader: (file) => `Chain of custody ${file}\n  No.  Time                       Event          Who                  Details  (time-stamps)`,
+  custodyListRow: (seq, at, action, who, detail, stamps) => `  ${String(seq).padStart(3)}  ${at.padEnd(25)}  ${action.padEnd(13)}  ${(who === '' ? '–' : who).padEnd(19)}  ${detail}${stamps === 0 ? '  (none)' : `  (${stamps})`}`,
+  custodyOpen: (seqs) => `        Open hand-over(s) without receipt: event ${seqs.join(', ')}`,
+  custodyUnlinked: (seqs) => `        Receipt not linked to a hand-over (older version): event ${seqs.join(', ')}`,
+  custodyExtraInvalid: (count) => `        Warning: ${count} extra time-stamp(s) in the chain of custody do not fit their line.`,
+  stampMissingDone: (stamped, failed) =>
+    `${stamped.length === 0 ? 'No event without a time-stamp was found.' : `Time-stamps added for event ${stamped.join(', ')}. These stamps only show that the line existed by now – not when the event happened.`}${failed.length === 0 ? '' : ` Not received for event ${failed.join(', ')}.`}`,
+  caseOpenHandovers: (seqs) => `        Open hand-over(s) of the case without receipt: event ${seqs.join(', ')}`,
+  caseRoleHint: (captureId, seq, kind, actor, role) => {
+    const where = captureId === undefined ? `case log, event ${seq}` : `chain of custody of ${captureId}, event ${seq}`;
+    return kind === 'no-actor' ? `NOTE    ${where}: no person named, although the case assigns roles.` : `NOTE    ${where}: ${actor} acts as ${role}; this role was not assigned at the time.`;
+  },
+  caseRolesNote: '        Roles are recorded and checked, but not enforced. Notes show where the assignment was not kept.',
+  caseChainNotContinued: (capture, kind) =>
+    kind === 'none'
+      ? `Note: ${capture} has no chain of custody (older version). The case records only that it was taken in.`
+      : `Warning: the chain of custody of ${capture} is damaged. It was not continued; case check reports the capture.`,
+  custodyCaseFailed: (detail) => `Warning: the event is in the chain of custody, but the case log was not updated (${detail}). Check the case with case check.`,
+  receiptRefused: (file) => `The receipt is not written: the file exists already, or it would lie in the capture or case folder (${file}). Nothing was added.`,
+  custodyLate: (valid, invalid) => `        Time-stamps added later: ${valid} fitting${invalid === 0 ? '' : `, ${invalid} NOT FITTING`} (they only show the line existed by then)`,
   custodyInfo: (events, stamped, last) =>
     `        Chain of custody: ${events} event(s), intact; ${stamped} with a time-stamp of their own${last === undefined ? '' : `, the last one from ${last}`}`,
   custodyStamped: (seq, time, sha) => `Time-stamp for event ${seq}: ${time}. Receipt for the other side: checksum ${sha}`,

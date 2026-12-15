@@ -72,7 +72,7 @@ describe('chain of custody', () => {
     const lines = await chain(2);
     assert.match((await checkCustody(lines.join('\n'), { captureId: '11111111-2222-4333-8444-555555555555' })).problem ?? '', /another capture/u);
     assert.match((await checkCustody(lines.join('\n'), { manifestSha256: 'b'.repeat(64) })).problem ?? '', /another manifest/u);
-    const wrongStart = await nextCustodyLine(undefined, { at: 'x', captureId: ID, action: 'note', manifestSha256: M });
+    const wrongStart = await nextCustodyLine(undefined, { at: '2026-12-13T10:00:00+01:00', captureId: ID, action: 'note', manifestSha256: M });
     assert.match((await checkCustody(wrongStart)).problem ?? '', /must start with "captured"/u);
     assert.equal((await checkCustody('')).ok, false);
   });

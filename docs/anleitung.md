@@ -328,6 +328,22 @@ print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action 
 
 Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). `--role` sagt, in welcher Rolle (wahlweise): `investigator` (erfasst), `examiner` (prüft oder wertet aus), `custodian` (verwahrt) oder `recipient` (empfängt). Andere Programme (z. B. für das CASE-Format) können die Rolle dann eindeutig übernehmen. Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. Jedes Ereignis bekommt einen **eigenen Zeitstempel** (`<Beleg>_custody/<Nummer>.tsr`, gleiche Stelle wie beim Beleg, aus mit `--no-timestamp`); so lässt sich keine Zeile später mit früherer Zeit umschreiben. Beim Anhängen zeigt das Werkzeug eine **Quittung** (Prüfsumme und Zeit) – geben Sie sie der Gegenseite. **Grenze:** Löscht jemand die letzten Ereignisse samt Stempeln, zeigt das erst eine vorgelegte Quittung. Belege vor Version 0.11 haben keine Kette.
 
+**Übergabe und Empfang als Paar.** `handed-over` braucht `--to` (an wen). Wer den Beleg bekommt, vermerkt `received`. Der Empfang antwortet auf die offene Übergabe, bei mehreren nennt `--event <Nummer>` die richtige. `validate` zeigt Übergaben ohne Empfang an, und ein Empfang ohne passende Übergabe ist ein Fehler. Weitere Angaben:
+- `--location <Ort>` (wahlweise, nie automatisch);
+- `--result-file <Datei>` bzw. `--result-capture <Beleg>` bei `exported`, `redacted-copy` und `copied`: Die Prüfsumme des Ergebnisses kommt in die Zeile.
+
+```
+print-to-pdf custody <Beleg> --action received --actor "Kanzlei X" --role recipient --receipt quittung.json
+print-to-pdf custody <Beleg> --list
+print-to-pdf custody <Beleg> --stamp-missing
+```
+
+- `--receipt <Datei>` schreibt die **Quittung als Datei**: die neue Zeile, ihre Prüfsumme, die Prüfsumme der Kette bis dahin und die Zeitstempel. Die Gegenseite bewahrt sie auf. Wird die Kette später gekürzt, zeigt die Quittung es.
+- `--list` zeigt die Kette als Tabelle (z. B. für ein Übergabe-Protokoll).
+- `--stamp-missing` holt fehlende Zeitstempel nach (z. B. nach Arbeit ohne Netz). Vorhandene Stempel werden nie ersetzt. Ein nachgeholter Stempel belegt nur, dass die Zeile *spätestens dann* bestand.
+- Mit `--timestamp-all` stempeln alle Stellen jedes Ereignis (`<Nummer>.2.tsr` usw.), wie beim Beleg.
+- Beim Erfassen nennt `--role` die Rolle der erfassenden Person (in der ersten Zeile und mit `--case` auch im Akten-Protokoll).
+
 ### 3.9 Schutzstufen
 
 Menschen, die Belege sichern, sind sehr verschieden gefährdet. Eine Kanzlei in der EU braucht anderen Schutz als ein Team, das unter einem repressiven Staat arbeitet. Die Schutzstufe schaltet passende Einstellungen gemeinsam, damit nichts vergessen wird:
@@ -369,9 +385,12 @@ print-to-pdf case check ~/Akten/Hafen                          # Akte vollständ
 ```
 
 - Jede Änderung ist ein Ereignis im **Akten-Protokoll** (`case-log.jsonl`): angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel (`case-log/<n>.tsr`).
-- `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht.
+- `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht. Die Kopie der Kette bekommt die Zeile `copied` (Ziel: diese Akte). Das Akten-Protokoll nennt den Stand der Kette. Ereignisse, die Sie danach mit `custody` an einen Beleg in der Akte hängen, vermerkt das Akten-Protokoll ebenfalls (`custody`). `case check` meldet, wenn eine Kette später gekürzt oder umgeschrieben wurde.
+- **Übergabe der ganzen Akte:** `case hand-over <Akte> --to <Empfänger>`, beim Empfänger `case receive <Akte>` (bei mehreren offenen Übergaben mit `--event`). `case check` zeigt offene Übergaben.
+- **Rollen:** `case role <Akte> --actor <Name> --role <Rolle>` weist eine Rolle zu, mit `--revoke` wird sie entzogen. `case check` gibt dann einen **Hinweis**, wenn jemand in einer Rolle handelt, die er zu der Zeit nicht hatte, oder wenn keine Person genannt ist. **Grenze:** Rollen werden festgehalten und geprüft, aber nicht erzwungen. Wer Schlüssel und Schreibzugriff hat, kann jede Rolle angeben. Die Prüfung macht Abweichungen sichtbar, verhindern kann sie sie nicht.
+- Übergabe, Empfang und Rollen gehen vorerst nur in unverschlüsselten Akten.
 - Die **private Aufzeichnung** (`…_private.json`) nimmt `case add` nur mit `--private-record` mit. Eine unverschlüsselte Akte wird so weitergegeben, wie sie ist; die Aufzeichnung enthält Rechner, Benutzer, Netz und vielleicht Ihren Klarnamen. Ohne die Option bleibt sie neben dem Beleg liegen, und das Werkzeug sagt es. Wer mit `--case` in eine unverschlüsselte Akte erfasst und `--private-record` angibt, bekommt eine Warnung: Verschlüsseln Sie die Akte vor der Weitergabe.
-- Bei `case init`, `add`, `remove` und `note` nennt `--actor`, wer handelt, und `--role` wahlweise die Rolle (`investigator`, `examiner`, `custodian`, `recipient`), wie bei der Verwahrkette (3.8). Beim Erfassen mit `--case` wird keine Rolle eingetragen.
+- Bei `case init`, `add`, `remove` und `note` nennt `--actor`, wer handelt, und `--role` wahlweise die Rolle (`investigator`, `examiner`, `custodian`, `recipient`), wie bei der Verwahrkette (3.8). Beim Erfassen mit `--case` gilt die Rolle aus `--role`.
 - `case remove` **löscht nichts**, sondern vermerkt nur, mit Begründung. Den Ordner verschieben Sie danach selbst aus der Akte (mit seiner Verwahrkette `…_custody.jsonl` und `…_custody/`). Solange er noch in der Akte liegt, meldet die Prüfung das.
 - `case check` meldet: Belege, die fehlen, ohne ausgetragen zu sein; Belege in der Akte, die nie aufgenommen wurden; geänderte Belege; ungültige Zeitstempel; ein beschädigtes Protokoll. An ein beschädigtes Protokoll hängt das Werkzeug nichts mehr an.
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/raimurokko/print-to-pdf/schema/custody-event-v1.schema.json",
   "title": "print-to-pdf chain of custody event, version 1",
-  "description": "One line of <id>_custody.jsonl next to a capture folder or ZIP. Lines are linked: prev is the SHA-256 of the previous line exactly as written (null for the first, which must be \"captured\"); sha256 is the SHA-256 of this line's JSON without the sha256 field, keys in the order shown here. The first line names the SHA-256 of manifest.json, which the time-stamp covers. Detects changed and inserted lines; without per-event time-stamps it cannot detect that the last lines were removed or the whole chain rewritten.",
+  "description": "One line of <id>_custody.jsonl next to a capture folder or ZIP. Lines are linked: prev is the SHA-256 of the previous line exactly as written (null for the first, which must be \"captured\"); sha256 is the SHA-256 of this line's JSON without the sha256 field, keys in the order shown here. The first line names the SHA-256 of manifest.json, which the time-stamp covers. Detects changed and inserted lines; without per-event time-stamps it cannot detect that the last lines were removed or the whole chain rewritten. From 0.26 a \"handed-over\" line names its recipient (target) and a \"received\" line names the hand-over it answers (answers); receipts written earlier have no such reference and are counted, not refused. Further time-stamps from other authorities may lie in <id>_custody/<seq>.2.tsr … <seq>.9.tsr.",
   "type": "object",
   "required": ["schema", "schemaVersion", "seq", "at", "captureId", "action", "manifestSha256", "prev", "sha256"],
   "additionalProperties": false,
@@ -20,6 +20,17 @@
     "manifestSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "timestampSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "result": { "type": "string" },
+    "location": { "type": "string", "description": "Place or system in words, only if given (from 0.26); never added automatically" },
+    "inputSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "For derived steps: SHA-256 of what went in (from 0.26)" },
+    "resultSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "For derived steps (exported, copied, redacted-copy): SHA-256 of what came out; for a capture, of its manifest.json (from 0.26)" },
+    "resultCaptureId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Identifier of the result if it is a capture of its own (from 0.26)" },
+    "answers": {
+      "type": "object",
+      "required": ["seq", "sha256"],
+      "additionalProperties": false,
+      "description": "For \"received\" (from 0.26): seq and own sha256 of the earlier \"handed-over\" line this receipt answers. Each hand-over can be answered once; a hand-over without receipt is open.",
+      "properties": { "seq": { "type": "integer", "minimum": 1 }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
+    },
     "prev": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
   }
