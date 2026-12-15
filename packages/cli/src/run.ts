@@ -1463,7 +1463,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           // Locked into the encrypted case and removed from the working
           // folder at once; a failure is reported and the capture is kept.
           try {
-            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}), ...(options.trustedList ? { lists: indexLists } : {}), ...(caseSigned === undefined ? {} : { fingerprint: caseSigned }), ...(casePin === undefined ? {} : { pin: casePin }) });
+            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), ...(options.performerRole === undefined ? {} : { performerRole: options.performerRole }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists, options.timestampAll) } : {}), ...(options.trustedList ? { lists: indexLists } : {}), ...(caseSigned === undefined ? {} : { fingerprint: caseSigned }), ...(casePin === undefined ? {} : { pin: casePin }) });
             if (r.pin !== undefined && r.pin.fingerprint === caseSigned) {
               casePin = r.pin;
               // The capture is in the case already; a pin that cannot be

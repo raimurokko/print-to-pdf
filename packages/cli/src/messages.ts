@@ -271,7 +271,7 @@ const de: CliMessages = {
     '        print-to-pdf case remove <Akte> <Beleg> --note <Grund> (Austragen vermerken)',
     '        print-to-pdf case note <Akte> --note <Text>          (Notiz ins Akten-Protokoll)',
     '        print-to-pdf case hand-over <Akte> --to <Empfänger> [--location <Ort>]  (Übergabe der Akte vermerken)',
-    '        print-to-pdf case receive <Akte> [--event <n>]       (Empfang der Akte vermerken; --event = Nummer der Übergabe)',
+    '        print-to-pdf case receive <Akte> [--event <n>] [--location <Ort>]  (Empfang der Akte vermerken; --event = Nummer der Übergabe)',
     '        print-to-pdf case role <Akte> --actor <Name> --role <Rolle> [--revoke]  (Rolle zuweisen oder entziehen)',
     '        print-to-pdf case check <Akte>                       (Akte vollständig prüfen)',
     '        print-to-pdf case prove <Akte> <Beleg> [--event <n>] > beweis.json',
@@ -345,6 +345,7 @@ const de: CliMessages = {
     '  --tsa-cert <Datei>    Zertifikatsdatei (.p12) für p12',
     '  --no-trusted-list     eigene Stelle nicht mit der EU-Vertrauensliste prüfen',
     '  --collector <Pseudonym> erfassende Person (nur Pseudonym; auch PRINT_TO_PDF_COLLECTOR)',
+    '  --role <Rolle>          Rolle dabei: investigator, examiner, custodian oder recipient (in Verwahrkette und Akte)',
     '  --persona <Text>      genutzte virtuelle Identität, z. B. "Recherche-Konto"',
     '  --private-record      versiegelte interne Aufzeichnung neben dem Ordner',
     '                        (Rechner, Benutzer, Netz; im Manifest nur ein Hash)',
@@ -487,7 +488,7 @@ const de: CliMessages = {
     'oder eine eigene Liste x-<name>:<code>. Alle Codes: Anleitung, Abschnitt „Themen und Schlagworte“.',
   badTag: 'Ein Schlagwort hat 1 bis 64 Zeichen: Buchstaben, Ziffern, Leerzeichen und . _ -',
   badCollector:
-    'Angaben zur erfassenden Person: --collector und --persona höchstens 100 Zeichen ohne Steuerzeichen. --collector-name und --collector-ip (gültige IP) nur zusammen mit --private-record.',
+    'Angaben zur erfassenden Person: --collector und --persona höchstens 100 Zeichen ohne Steuerzeichen. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --collector-name und --collector-ip (gültige IP) nur zusammen mit --private-record.',
   syncedFolder: (service, where, refused) =>
     refused
       ? `Der Zielordner wird von ${service} abgeglichen (${where}). Belege würden auf fremde Server kopiert. Diese Schutzstufe speichert dort nicht. Bitte einen anderen Ordner wählen, oder bewusst --allow-synced-folder angeben.`
@@ -582,7 +583,7 @@ const de: CliMessages = {
   clockOffProxy: 'Zeit: nur Rechneruhr. Zeitserver nutzen UDP, und das geht nicht über den Proxy. Der Zeitstempel läuft über den Proxy und bestätigt die Zeit. Bitte die Rechneruhr prüfen. (Ausnahme: --direct-time-sync)',
   clockDirect: 'Achtung: Der Zeitserver wird direkt gefragt (--direct-time-sync). Er sieht Ihre IP zum Zeitpunkt der Erfassung, aber nicht die Seite.',
   directPathRisk: 'Achtung: Netzweg direkt. Die Seiten, Zeitserver und Zeitstempelstellen sehen Ihre IP. Für Hochrisiko: --proxy socks5://127.0.0.1:9050 (Tor).',
-  badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors oder report, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg; selectors add und remove mindestens einen Wert. --event ist eine Zahl ab 1. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
+  badCase: 'Für case: keygen, init, add, remove, note, hand-over, receive, role, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors oder report, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg; selectors add und remove mindestens einen Wert. hand-over braucht --to; role braucht --actor und --role (--revoke nur bei role). --to nur bei hand-over, --location nur bei hand-over und receive. --event ist eine Zahl ab 1 und nur bei prove und receive erlaubt. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
@@ -713,7 +714,7 @@ const en: CliMessages = {
     '       print-to-pdf validate <folder>    (check capture folders again)',
     '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name> [--role <role>]] [--note <text>]',
     '                        [--location <place>] [--event <n>] [--result-file <file> | --result-capture <capture>] [--receipt <file>]',
-    '                                         (add an event to the chain of custody; a receipt answers a hand-over)',
+    '                                         (add an event to the chain of custody; "received" answers a hand-over)',
     '       print-to-pdf custody <capture> --list          (show the chain as a table)',
     '       print-to-pdf custody <capture> --stamp-missing (add missing time-stamps)',
     '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
@@ -723,7 +724,7 @@ const en: CliMessages = {
     '       print-to-pdf case remove <case> <capture> --note <why>  (record a removal)',
     '       print-to-pdf case note <case> --note <text>             (note in the case log)',
     '       print-to-pdf case hand-over <case> --to <recipient> [--location <place>]  (record a hand-over of the case)',
-    '       print-to-pdf case receive <case> [--event <n>]          (record receiving the case; --event = number of the hand-over)',
+    '       print-to-pdf case receive <case> [--event <n>] [--location <place>]  (record receiving the case; --event = number of the hand-over)',
     '       print-to-pdf case role <case> --actor <name> --role <role> [--revoke]  (assign or take back a role)',
     '       print-to-pdf case check <case>                          (check the whole case)',
     '       print-to-pdf case prove <case> <capture> [--event <n>] > proof.json',
@@ -797,6 +798,7 @@ const en: CliMessages = {
     '  --tsa-cert <file>     certificate file (.p12) for p12',
     '  --no-trusted-list     do not check your own authority against the EU trusted list',
     '  --collector <pseudonym> person capturing (pseudonym only; also PRINT_TO_PDF_COLLECTOR)',
+    '  --role <role>           part played: investigator, examiner, custodian or recipient (in the chain of custody and the case)',
     '  --persona <text>      virtual identity used, e.g. "research account"',
     '  --private-record      sealed private record next to the folder',
     '                        (computer, user, network; only a hash in the manifest)',
@@ -938,7 +940,7 @@ const en: CliMessages = {
     'or an own list x-<name>:<code>. All codes: guide, section "Topics and tags".',
   badTag: 'A tag has 1 to 64 characters: letters, digits, spaces and . _ -',
   badCollector:
-    'Collector details: --collector and --persona at most 100 characters without control characters. --collector-name and --collector-ip (a valid IP) only together with --private-record.',
+    'Collector details: --collector and --persona at most 100 characters without control characters. --role only with one of these roles: investigator, examiner, custodian, recipient. --collector-name and --collector-ip (a valid IP) only together with --private-record.',
   syncedFolder: (service, where, refused) =>
     refused
       ? `The output folder is kept in step by ${service} (${where}). Captures would be copied to outside servers. This protection level does not save there. Please choose another folder, or knowingly add --allow-synced-folder.`
@@ -1033,7 +1035,7 @@ const en: CliMessages = {
   clockOffProxy: 'Time: computer clock only. Time servers use UDP, which cannot pass the proxy. The time-stamp goes through the proxy and confirms the time. Please check the computer clock. (Exception: --direct-time-sync)',
   clockDirect: 'Warning: the time server is asked directly (--direct-time-sync). It sees your IP at the time of the capture, but not the page.',
   directPathRisk: 'Warning: direct network path. Pages, time servers and time-stamp authorities see your IP. For high risk: --proxy socks5://127.0.0.1:9050 (Tor).',
-  badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors or report, then the case (or the proof file). add, remove and prove also need the capture; selectors add and remove at least one value. --event is a number from 1. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
+  badCase: 'For case: keygen, init, add, remove, note, hand-over, receive, role, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors or report, then the case (or the proof file). add, remove and prove also need the capture; selectors add and remove at least one value. hand-over needs --to; role needs --actor and --role (--revoke only with role). --to only with hand-over, --location only with hand-over and receive. --event is a number from 1, only with prove and receive. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,
@@ -1049,7 +1051,7 @@ const en: CliMessages = {
       'bad-capture': `Not a valid capture folder (or it fails the check): ${detail}`,
       'not-found': `This capture is not in the case: ${detail}`,
       duplicate: `This capture is already in the case: ${detail}`,
-      'no-handover': `There is no open hand-over of the case that this receipt can answer${detail === '' ? '' : ` (${detail})`}.`,
+      'no-handover': `There is no open hand-over of the case that this "received" event can answer${detail === '' ? '' : ` (${detail})`}.`,
       'which-handover': `Several hand-overs are open (event ${detail}). Use --event to say which one you receive.`,
     })[reason],
   caseCheckOk: (members, events, root, stamped) => `OK      Case complete and unchanged: ${members} capture(s), ${events} event(s), ${stamped} time-stamped. Root ${root}`,
@@ -1109,7 +1111,7 @@ const en: CliMessages = {
       'no-chain': `No chain of custody found (${detail}). Captures before version 0.11 have none; adding a "captured" line now would be untrue.`,
       broken: `The chain of custody is damaged (${detail}). Nothing is added.`,
       'no-manifest': 'manifest.json is missing in the capture.',
-      'no-handover': `There is no open hand-over that this receipt can answer${detail === '' ? '' : ` (${detail})`}. A receipt needs a hand-over first (--action handed-over --to …).`,
+      'no-handover': `There is no open hand-over that this "received" event can answer${detail === '' ? '' : ` (${detail})`}. "received" needs a hand-over first (--action handed-over --to …).`,
       'which-handover': `Several hand-overs are open (event ${detail}). Use --event to say which one you receive.`,
       'bad-result': `The result cannot be read (not a file or not a capture): ${detail}`,
     })[reason],
@@ -1118,11 +1120,11 @@ const en: CliMessages = {
   custodyListHeader: (file) => `Chain of custody ${file}\n  No.  Time                       Event          Who                  Details  (time-stamps)`,
   custodyListRow: (seq, at, action, who, detail, stamps) => `  ${String(seq).padStart(3)}  ${at.padEnd(25)}  ${action.padEnd(13)}  ${(who === '' ? '–' : who).padEnd(19)}  ${detail}${stamps === 0 ? '  (none)' : `  (${stamps})`}`,
   custodyOpen: (seqs) => `        Open hand-over(s) without receipt: event ${seqs.join(', ')}`,
-  custodyUnlinked: (seqs) => `        Receipt not linked to a hand-over (older version): event ${seqs.join(', ')}`,
+  custodyUnlinked: (seqs) => `        "received" not linked to a hand-over (older version): event ${seqs.join(', ')}`,
   custodyExtraInvalid: (count) => `        Warning: ${count} extra time-stamp(s) in the chain of custody do not fit their line.`,
   stampMissingDone: (stamped, failed) =>
-    `${stamped.length === 0 ? 'No event without a time-stamp was found.' : `Time-stamps added for event ${stamped.join(', ')}. These stamps only show that the line existed by now – not when the event happened.`}${failed.length === 0 ? '' : ` Not received for event ${failed.join(', ')}.`}`,
-  caseOpenHandovers: (seqs) => `        Open hand-over(s) of the case without receipt: event ${seqs.join(', ')}`,
+    `${stamped.length === 0 ? 'No time-stamp was added for an event.' : `Time-stamps added for event ${stamped.join(', ')}. These stamps only show that the line existed by now – not when the event happened.`}${failed.length === 0 ? '' : ` Not received for event ${failed.join(', ')}.`}`,
+  caseOpenHandovers: (seqs) => `        Open hand-over(s) of the case not yet received: event ${seqs.join(', ')}`,
   caseRoleHint: (captureId, seq, kind, actor, role) => {
     const where = captureId === undefined ? `case log, event ${seq}` : `chain of custody of ${captureId}, event ${seq}`;
     return kind === 'no-actor' ? `NOTE    ${where}: no person named, although the case assigns roles.` : `NOTE    ${where}: ${actor} acts as ${role}; this role was not assigned at the time.`;

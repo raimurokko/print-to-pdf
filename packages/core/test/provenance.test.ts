@@ -71,7 +71,7 @@ describe('hand-over and receipt in a chain', () => {
   });
 
   it('keeps older chains valid: receipts without reference are counted, not refused', async () => {
-    // Written the way versions before 0.26 did: no "answers" on "received".
+    // Written the way versions before 0.25 did: no "answers" on "received".
     const [first] = await chainOf([{ action: 'captured' }]);
     const { sha256: _drop, ...rest } = JSON.parse(await nextCustodyLine(first, { at: at(1), captureId: ID, manifestSha256: M, action: 'note' })) as CustodyEvent;
     const old = { ...rest, action: 'received' as const };
