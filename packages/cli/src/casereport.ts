@@ -12,6 +12,9 @@
  *   - The page is printed in a fresh, empty browser context with every
  *     request blocked; it holds no scripts and forbids loading anything
  *     (content security policy), so printing cannot reach the network.
+ *   - With a proxy the browser is started with the same proxy settings as
+ *     for a capture (proxy only, no own name lookups, no WebRTC, no QUIC),
+ *     so even its own background traffic never leaves on the direct path.
  *   - The PDF claims only the PDF/A level a validator confirmed; without a
  *     validator it is written as 2u and marked "not validated", like the
  *     captures.
@@ -39,6 +42,7 @@ import {
   type PdfDocumentInfo,
 } from '@print-to-pdf/core';
 import { launchChrome } from './browser.ts';
+import type { Proxy } from './netpath.ts';
 import { checkCase, readCase } from './case.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
 import { settle } from './pdfa.ts';
@@ -73,9 +77,11 @@ export function caseReportName(now: Date): string {
  * Why: The browser lays out tables, fonts and page breaks well and makes a
  *   tagged PDF (headings and tables for screen readers and PDF/A level A).
  * Security/quality: See module comment. The context is closed in every case.
+ *   The proxy is handed to the browser start unchanged; `launch` exists so
+ *   tests can check that, and is always the real start otherwise.
  */
-async function printHtml(html: string, frame: { header: string; footer: string }, chromePath?: string): Promise<Uint8Array> {
-  const browser = await launchChrome(chromePath);
+async function printHtml(html: string, frame: { header: string; footer: string }, chromePath?: string, proxy?: Proxy, launch: typeof launchChrome = launchChrome): Promise<Uint8Array> {
+  const browser = await launch(chromePath, proxy);
   try {
     const context = await browser.createBrowserContext();
     try {
@@ -141,6 +147,7 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
         action: e.action,
         ...(e.folder === undefined ? {} : { folder: e.folder }),
         ...(e.actor === undefined ? {} : { actor: e.actor }),
+        ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }),
         ...(e.note === undefined ? {} : { note: e.note }),
         members: e.members,
         stamped: await stat(join(dir, CASE_STAMP_FOLDER, `${e.seq}.tsr`)).then(() => true, () => false),
@@ -184,10 +191,10 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
  * Why: Entry point of "case report".
  * Security/quality: See module comment.
  */
-export async function writeCaseReport(dir: string, options: { readonly locale: Locale; readonly validator: Validator; readonly out?: string; readonly chromePath?: string; readonly lists?: TrustedLists; readonly now?: Date }): Promise<CaseReportResult> {
+export async function writeCaseReport(dir: string, options: { readonly locale: Locale; readonly validator: Validator; readonly out?: string; readonly chromePath?: string; readonly proxy?: Proxy; readonly lists?: TrustedLists; readonly now?: Date; readonly launch?: typeof launchChrome }): Promise<CaseReportResult> {
   const now = options.now ?? new Date();
   const input = await caseReportInput(dir, { locale: options.locale, now, ...(options.lists === undefined ? {} : { lists: options.lists }) });
-  const raw = await printHtml(caseReportHtml(input), caseReportFrame(input), options.chromePath);
+  const raw = await printHtml(caseReportHtml(input), caseReportFrame(input), options.chromePath, options.proxy, options.launch);
   const title = `${options.locale === 'de' ? 'Fallbericht' : 'Case report'} – ${input.caseTitle ?? input.caseId}`;
   const info: PdfDocumentInfo = {
     title,

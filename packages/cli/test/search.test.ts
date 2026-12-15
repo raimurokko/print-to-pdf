@@ -8,16 +8,18 @@
  *   index lives in memory), that page text cannot fake a hit marker or
  *   inject query syntax, that selectors.json is private (0600 where the
  *   system supports it), and that the JSON output fits the published
- *   schema. The browser is only started by the end-to-end test (PTP_E2E=1).
+ *   schema, that the report names the role of each case step, and that the
+ *   report's browser gets the proxy of the run (never the direct path). The
+ *   browser is only started by the end-to-end test (PTP_E2E=1).
  */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { articleFileFor, buildPdfDocumentInfo, evidenceForCapture, findIdentifiers, type Capture } from '@print-to-pdf/core';
+import { articleFileFor, buildPdfDocumentInfo, caseReportHtml, evidenceForCapture, findIdentifiers, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
-import { caseReportInput } from '../src/casereport.ts';
+import { caseReportInput, writeCaseReport } from '../src/casereport.ts';
 import { changeSelectors } from '../src/caseselectors.ts';
 import { run } from '../src/run.ts';
 import { CollectionIndex, loadCollection, SearchError } from '../src/search.ts';
@@ -199,5 +201,37 @@ describe('case report data', () => {
     const muenchen = input.captures.find((c) => c.url === 'https://example.com/12');
     assert.ok(muenchen?.title.includes('\uE000'), 'selector words marked in the title');
     assert.equal(input.events.length, 51);
+  });
+
+  it('shows the role of each case step in both languages', async () => {
+    const small = join(root, 'role-case');
+    await initCase(small, { actor: 'Kim', performerRole: 'examiner', now: new Date(Date.UTC(2026, 11, 14, 8)) });
+    const input = await caseReportInput(small, { locale: 'en', now: new Date(Date.UTC(2026, 11, 14, 9)) });
+    assert.equal(input.events[0]?.performerRole, 'examiner');
+    assert.ok(caseReportHtml(input).includes('(Kim; role: examiner – checks or analyses)'));
+    const de = await caseReportInput(small, { locale: 'de', now: new Date(Date.UTC(2026, 11, 14, 9)) });
+    assert.ok(caseReportHtml(de).includes('(Kim; Rolle: examiner – prüft oder wertet aus)'));
+  });
+
+  it('starts the browser for the report with the proxy of the run', async () => {
+    const small = join(root, 'proxy-case');
+    await initCase(small, { now: new Date(Date.UTC(2026, 11, 14, 8)) });
+    const proxy = { host: '127.0.0.1', port: 9050 };
+    let seen: unknown = 'not started';
+    const stop = new Error('browser start stopped by the test');
+    await assert.rejects(
+      writeCaseReport(small, {
+        locale: 'en',
+        validator: { kind: 'none', label: '', check: () => Promise.resolve('error' as const) },
+        proxy,
+        launch: (_chrome, p) => {
+          seen = p;
+          return Promise.reject(stop);
+        },
+      }),
+      (error) => error === stop,
+    );
+    assert.deepEqual(seen, proxy);
+    assert.deepEqual(await readdir(small).then((n) => n.filter((x) => x.startsWith('case-report_'))), [], 'no report file without a browser');
   });
 });

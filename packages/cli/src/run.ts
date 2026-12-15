@@ -323,6 +323,9 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           validator,
           ...(c.reportOut === undefined ? {} : { out: c.reportOut }),
           ...(options.chromePath === undefined ? {} : { chromePath: options.chromePath }),
+          // Same network path as a capture: the browser goes through the
+          // proxy, never directly (see casereport.ts).
+          ...(options.proxy === undefined ? {} : { proxy: options.proxy }),
           ...(options.trustedList ? { lists: indexLists } : {}),
         },
         { out: io.out, err: io.err, emit },

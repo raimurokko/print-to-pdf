@@ -53,6 +53,8 @@ export interface CaseReportEvent {
   readonly action: string;
   readonly folder?: string;
   readonly actor?: string;
+  /** Role the actor named for this step (see PERFORMER_ROLES in custody.ts). */
+  readonly performerRole?: string;
   readonly note?: string;
   readonly members: number;
   readonly stamped: boolean;
@@ -144,6 +146,8 @@ const T = {
     yes: 'ja',
     no: 'nein',
     actions: { opened: 'angelegt', added: 'aufgenommen', removed: 'ausgetragen', note: 'Notiz' } as Record<string, string>,
+    role: 'Rolle',
+    roles: { investigator: 'erfasst', examiner: 'prüft oder wertet aus', custodian: 'verwahrt', recipient: 'empfängt' } as Record<string, string>,
     skipped: 'Nicht lesbare Belege',
     skipReasons: { 'no-manifest': 'kein Manifest', changed: 'Datei geändert', unreadable: 'nicht lesbar', 'not-in-case': 'nicht im Protokoll', missing: 'fehlt' } as Record<string, string>,
     problems: 'Befunde der Prüfung',
@@ -214,6 +218,8 @@ const T = {
     yes: 'yes',
     no: 'no',
     actions: { opened: 'opened', added: 'added', removed: 'removed', note: 'note' } as Record<string, string>,
+    role: 'role',
+    roles: { investigator: 'collects', examiner: 'checks or analyses', custodian: 'keeps', recipient: 'receives' } as Record<string, string>,
     skipped: 'Captures that could not be read',
     skipReasons: { 'no-manifest': 'no manifest', changed: 'file changed', unreadable: 'not readable', 'not-in-case': 'not in the log', missing: 'missing' } as Record<string, string>,
     problems: 'Findings of the check',
@@ -298,12 +304,20 @@ export function caseReportHtml(input: CaseReportInput): string {
   const selectors = input.selectors.map((s) =>
     row([`<code>${h(displaySelector(s))}</code>`, h(t.kinds[s.kind]), h(s.addedAt), s.rows.length === 0 ? h(t.none) : s.rows.join(', ')]),
   );
+  // Who acted and in which role, e.g. "(Kim; role: examiner – checks or
+  // analyses)". The role code stays visible next to the plain words, so
+  // the report matches the log and the exchange formats exactly.
+  const who = (e: CaseReportEvent): string => {
+    const role = e.performerRole === undefined ? '' : `${t.role}: ${e.performerRole}${t.roles[e.performerRole] === undefined ? '' : ` – ${t.roles[e.performerRole]}`}`;
+    const parts = [e.actor ?? '', role].filter((x) => x !== '').map(h);
+    return parts.length === 0 ? '' : `(${parts.join('; ')})`;
+  };
   const events = input.events.map((e) =>
     row([
       String(e.seq),
       h(e.at),
       h(t.actions[e.action] ?? e.action),
-      [e.folder === undefined ? '' : h(e.folder), e.actor === undefined ? '' : `(${h(e.actor)})`, e.note === undefined ? '' : `<span class="i">${h(e.note)}</span>`].filter((x) => x !== '').join(' '),
+      [e.folder === undefined ? '' : h(e.folder), who(e), e.note === undefined ? '' : `<span class="i">${h(e.note)}</span>`].filter((x) => x !== '').join(' '),
       String(e.members),
       e.stamped ? h(t.yes) : h(t.no),
     ]),

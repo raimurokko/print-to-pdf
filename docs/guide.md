@@ -409,10 +409,10 @@ Hits are marked with `»…«`, with `--json` with `[[…]]`. `--limit <n>` show
 - **cover page:** case, identifier, times, number of captures and events, Merkle root, result of the check and the strictest TLP marking of the captures (also on every page);
 - **list of captures:** for each, title, address, folder, capture time, SHA-256 of `manifest.json`, time-stamp and its qualification, selector hits;
 - **selector hits:** for each selector the numbers of the captures;
-- **case log** with all events;
+- **case log** with all events, each with the person who acted and their role (`--role`), if given;
 - **annex:** notes on the procedure and how to check every value without this tool.
 
-The report goes into the case folder (`case-report_<date>_<time>.pdf`, readable only by you) or elsewhere with `--out <file.pdf>`. It needs Chrome; the page is printed without network and without scripts. If a validator (veraPDF) is available, the PDF/A level is checked (goal 2a); otherwise it is recorded as 2u without a check. If the case fails its check, the report is still written, lists the findings on its cover page, and the tool ends with exit code 1. The report is a summary, not evidence; the capture folders and the log are what counts.
+The report goes into the case folder (`case-report_<date>_<time>.pdf`, readable only by you) or elsewhere with `--out <file.pdf>`. It needs Chrome; the page is printed without network and without scripts. With `--proxy`, Chrome starts through the proxy here too, as for a capture. If a validator (veraPDF) is available, the PDF/A level is checked (goal 2a); otherwise it is recorded as 2u without a check. If the case fails its check, the report is still written, lists the findings on its cover page, and the tool ends with exit code 1. The report is a summary, not evidence; the capture folders and the log are what counts.
 
 **Encrypted cases** are not searched directly. Open the case with `case open` into its own folder and work there (search, selectors, report). `case encrypt` takes `selectors.json` along encrypted, and `case open` restores it. Case reports are **not** taken along – they stay in the plain folder, and the tool says so when encrypting. They can be made again at any time after `case open`.
 

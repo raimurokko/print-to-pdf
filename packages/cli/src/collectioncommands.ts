@@ -13,6 +13,7 @@ import { displaySelector, SelectorError, type Locale } from '@print-to-pdf/core'
 import { changeSelectors } from './caseselectors.ts';
 import { writeCaseReport } from './casereport.ts';
 import { collectionMessages } from './collectionmessages.ts';
+import type { Proxy } from './netpath.ts';
 import { CollectionIndex, loadCollection, plainMarked, SearchError } from './search.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import type { Validator } from './validate.ts';
@@ -134,7 +135,7 @@ export async function runCaseSelectors(dir: string, action: 'list' | 'add' | 're
  * Security/quality: A case that fails its check still gets a report (with
  *   the findings on the cover), but the exit code says it failed.
  */
-export async function runCaseReport(dir: string, options: { readonly locale: Locale; readonly validator: Validator; readonly out?: string; readonly chromePath?: string; readonly lists?: TrustedLists }, io: CommandIo): Promise<number> {
+export async function runCaseReport(dir: string, options: { readonly locale: Locale; readonly validator: Validator; readonly out?: string; readonly chromePath?: string; readonly proxy?: Proxy; readonly lists?: TrustedLists }, io: CommandIo): Promise<number> {
   const t = collectionMessages(options.locale);
   try {
     const r = await writeCaseReport(dir, options);
