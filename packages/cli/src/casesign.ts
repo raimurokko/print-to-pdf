@@ -142,7 +142,7 @@ export function publicKeyOfSecret(secretKey: string): string | undefined {
  * Why: Fingerprints must be easy to read aloud and to type from paper.
  * Security/quality: Plain encoding; no secret is involved.
  */
-function base32(data: Uint8Array): string {
+export function base32(data: Uint8Array): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
   let bits = 0;
   let value = 0;
@@ -469,11 +469,21 @@ interface PinStore {
  *   point at the medium that holds the case.
  */
 export function pinFile(env: NodeJS.ProcessEnv = process.env): string {
+  return join(configDir(env), 'case-pins.json');
+}
+
+/**
+ * What: The user's own configuration folder of the tool.
+ * Why: Pins and the device key live there, apart from any case.
+ * Security/quality: PRINT_TO_PDF_CONFIG_DIR overrides it (tests); it must
+ *   not point at the medium that holds a case.
+ */
+export function configDir(env: NodeJS.ProcessEnv = process.env): string {
   const own = env['PRINT_TO_PDF_CONFIG_DIR'];
-  if (own !== undefined && own !== '') return join(own, 'case-pins.json');
-  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'print-to-pdf', 'case-pins.json');
-  if (process.platform === 'win32') return join(env['APPDATA'] ?? join(homedir(), 'AppData', 'Roaming'), 'print-to-pdf', 'case-pins.json');
-  return join(env['XDG_CONFIG_HOME'] ?? join(homedir(), '.config'), 'print-to-pdf', 'case-pins.json');
+  if (own !== undefined && own !== '') return own;
+  if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'print-to-pdf');
+  if (process.platform === 'win32') return join(env['APPDATA'] ?? join(homedir(), 'AppData', 'Roaming'), 'print-to-pdf');
+  return join(env['XDG_CONFIG_HOME'] ?? join(homedir(), '.config'), 'print-to-pdf');
 }
 
 /**

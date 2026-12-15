@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-log-statement-v1.schema.json",
+  "title": "print-to-pdf signed statement of an unencrypted case, version 1",
+  "description": "signatures/<seq>.json of an unencrypted case with a signing key (from 0.26). \"signed\" is the exact JSON text of \"statement\"; \"signature\" is the Base64 SLH-DSA-SHA2-128s signature over its UTF-8 bytes with the key in case.json (signing). A statement confirms the case log up to line seq and the exact case.json. Key-holder lines (device register) need a statement made for exactly their line with purpose keyholder-line. Statement files that do not verify or fit no line (left over from a stopped run) are ignored.",
+  "type": "object",
+  "required": [
+    "statement",
+    "signature",
+    "signed"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "statement": {
+      "type": "object",
+      "required": [
+        "schema",
+        "schemaVersion",
+        "caseId",
+        "seq",
+        "lineSha256",
+        "caseJsonSha256",
+        "purpose",
+        "at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema": {
+          "const": "print-to-pdf/case-log-statement"
+        },
+        "schemaVersion": {
+          "const": 1
+        },
+        "caseId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lineSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "caseJsonSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "purpose": {
+          "enum": [
+            "keyholder-line",
+            "state"
+          ],
+          "description": "keyholder-line: made for a key-holder line (device register) before it was written; only such a statement confirms that line. state: confirms the case as it is (case sign, new key)."
+        },
+        "at": {
+          "type": "string"
+        }
+      }
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+    },
+    "signed": {
+      "type": "string"
+    }
+  }
+}

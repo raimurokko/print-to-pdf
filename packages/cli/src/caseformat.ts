@@ -35,6 +35,12 @@ export const CASE_RECIPIENT = 'casekey/case-recipient.age';
  */
 export const SELECTORS_PLAIN = SELECTORS_FILE;
 export const SELECTORS_AGE = 'selectors.age';
+/**
+ * Device signatures of the case log lines (".dsig" files and the device
+ * records next to them), carried as one encrypted ZIP. They name which
+ * device wrote each line, so they travel locked like the log itself.
+ */
+export const LOG_SIGNATURES_AGE = 'log-signatures.age';
 /** Format name of encrypted cases with symmetric data and key envelopes. */
 export const FORMAT_V2 = 'print-to-pdf/case-v2';
 
@@ -92,8 +98,13 @@ export interface SealLine {
   readonly root: string;
   /** For "locked": hashes of every encrypted file. */
   readonly files?: Readonly<Record<string, string>>;
-  /** For "locked": why the files changed (absent when the case was first locked). */
-  readonly reason?: 'appended' | 'resealed' | 'signing-key' | 'confirmed';
+  /**
+   * For "locked": why the files changed (absent when the case was first
+   * locked). "event": a key holder added case log lines (hand-over,
+   * receipt, roles, devices, opening, rekeying); such a line is always
+   * covered by a signature, never part of the unsigned tail.
+   */
+  readonly reason?: 'appended' | 'resealed' | 'signing-key' | 'confirmed' | 'event';
   /** For "destroyed": the key files that were destroyed (the files listed stay). */
   readonly destroyed?: readonly string[];
   /** For "destroyed": the reason the user gave. */

@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/device-v1.schema.json",
+  "title": "print-to-pdf device record, version 1",
+  "description": "Public record of a device key (from 0.26): written by \"device export\", kept next to signed lines (device-<deviceId>.json) and named in \"device-added\" case events. Fingerprint: \"ptp-dfp1-\" and 8 groups of 4 Base32 letters from SHA-256(\"print-to-pdf/device-fingerprint\\n\" deviceId \"\\n\" alg \"\\n\" publicKey).",
+  "type": "object",
+  "required": [
+    "schema",
+    "schemaVersion",
+    "deviceId",
+    "alg",
+    "publicKey"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "print-to-pdf/device"
+    },
+    "schemaVersion": {
+      "const": 1
+    },
+    "deviceId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "alg": {
+      "const": "slh-dsa-sha2-128s"
+    },
+    "publicKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]{43}=$",
+      "description": "Base64 of the 32-byte SLH-DSA-SHA2-128s public key"
+    }
+  }
+}

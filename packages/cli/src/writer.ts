@@ -14,12 +14,13 @@
 import { appendFile, mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
-import { stampCustodyLine, type LineStamper } from './custody.ts';
+import { deviceField, stampCustodyLine, type LineStamper } from './custody.ts';
+import { withLineSignature } from './device.ts';
 import { verifyTimeStamp, type AnchorSource } from './timestamp.ts';
 import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
-  buildManifest, bundleFileName, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, custodyFileName, nextCustodyLine, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
+  buildManifest, bundleFileName, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, custodyFileName, custodyStampFolder, nextCustodyLine, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
   EXTRA_TIMESTAMP, extraTimestampName, mediaTypeOf, sha1Hex, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME, timestampReport, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
   type Locale, type PerformerRole, type TlpLabel,
 } from '@print-to-pdf/core';
@@ -227,9 +228,11 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
       ...(content.custody.performerRole === undefined ? {} : { performerRole: content.custody.performerRole }),
       manifestSha256: await sha256Hex(manifestBytes),
       ...(stamp === undefined ? {} : { timestampSha256: await sha256Hex(stamp.response) }),
+      ...deviceField(),
     });
-    custodyPath = join(outDir, custodyFileName(id));
-    await writeFile(custodyPath, `${line}\n`, { flag: 'wx', mode: 0o644 });
+    const chainFile = join(outDir, custodyFileName(id));
+    custodyPath = chainFile;
+    await withLineSignature(join(outDir, custodyStampFolder(id)), 1, line, () => writeFile(chainFile, `${line}\n`, { flag: 'wx', mode: 0o644 }));
     if (content.custody.stamp !== undefined) {
       custodyStampedAt = await stampCustodyLine(outDir, id, 1, line, content.custody.stamp);
       if (custodyStampedAt === undefined) custodyStampFailed = true;

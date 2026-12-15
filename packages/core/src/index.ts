@@ -96,3 +96,4 @@ export {
   BUNDLED_LEGAL_FRAMEWORKS, LEGAL_FRAMEWORK_SCHEMA, LEGAL_FRAMEWORK_SCHEMA_VERSION, legalFrameworkAge, LegalFrameworkError, legalFrameworkNotice, legalFrameworkProblems, NO_LEGAL_FRAMEWORK, parseLegalFramework,
   type LegalCheckStatus, type LegalFramework, type LegalFrameworkAge, type LegalSource, type TwoLanguageText,
 } from './legalframework.ts';
+export { DEVICE_ALG, DEVICE_KINDS, DEVICE_SCHEMA, DEVICE_SIGNATURE_BYTES, DEVICE_SIGNATURE_SCHEMA, deviceEntryProblem, deviceRecordProblem, deviceRegister, deviceSignatureProblem, deviceSignedText, deviceStanding, isDeviceId, REVOKE_REASONS, type DeviceKind, type DeviceRecord, type DeviceSignature, type DeviceStanding, type RegisteredDevice, type RegisteredDeviceEntry, type RevokeReason } from './device.ts';

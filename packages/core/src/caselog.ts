@@ -20,6 +20,7 @@
  *   the files.
  */
 import { checkLineRef, checkPairs, checkPerformerRole, type LineRef, type PerformerRole } from './custody.ts';
+import { deviceEntryProblem, deviceRegister, isDeviceId, REVOKE_REASONS, type RegisteredDeviceEntry, type RevokeReason } from './device.ts';
 import { sha256Hex } from './evidence.ts';
 import { cleanText } from './text.ts';
 
@@ -38,9 +39,10 @@ export const CASE_STAMP_FOLDER = 'case-log';
  * all others leave members and root as they are. "custody" mirrors one
  * event of a capture's own chain, so the stamped case log also anchors the
  * chains; "role-assigned"/"role-revoked" record who has which part
- * (recorded and checked, not enforced).
+ * (recorded and checked, not enforced); "device-added"/"device-revoked"
+ * keep the device register (key-holder lines, always signed).
  */
-export const CASE_ACTIONS = ['opened', 'added', 'removed', 'note', 'custody', 'handed-over', 'received', 'exported', 'opened-read', 'rekeyed', 'shares-created', 'shares-combined', 'role-assigned', 'role-revoked'] as const;
+export const CASE_ACTIONS = ['opened', 'added', 'removed', 'note', 'custody', 'handed-over', 'received', 'exported', 'opened-read', 'rekeyed', 'shares-created', 'shares-combined', 'role-assigned', 'role-revoked', 'device-added', 'device-revoked'] as const;
 export type CaseAction = (typeof CASE_ACTIONS)[number];
 
 /** Another case named by a "rekeyed" event (the old or the new one). */
@@ -93,6 +95,17 @@ export interface CaseEvent {
   readonly otherCase?: OtherCase;
   /** For "shares-created" and "shares-combined". */
   readonly shares?: ShareCount;
+  /** For "device-added": the device and its public key. */
+  readonly registeredDevice?: RegisteredDeviceEntry;
+  /** For "device-revoked": the device that is blocked from now on. */
+  readonly revokedDevice?: string;
+  /** For "device-revoked": why. */
+  readonly reason?: RevokeReason;
+  /** Device that wrote and signed this line, if it had a device key. */
+  readonly device?: string;
+  /** Random value on key-holder lines, so a signature made before the
+   * line can never fit a line rebuilt from public data. */
+  readonly nonce?: string;
   /** Number of captures in the case after this event. */
   readonly members: number;
   /** Merkle root (hex) over all captures after this event. */
@@ -120,11 +133,18 @@ export interface CaseInput {
   readonly resultSha256?: string;
   readonly otherCase?: OtherCase;
   readonly shares?: ShareCount;
+  readonly registeredDevice?: RegisteredDeviceEntry;
+  readonly revokedDevice?: string;
+  readonly reason?: RevokeReason;
+  readonly device?: string;
+  readonly nonce?: string;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/u;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const MAX_TEXT = 500;
+/** Random value of a key-holder line: 16 bytes as hex. */
+const NONCE = /^[0-9a-f]{32}$/u;
 const MAX_MEMBERS = 100_000;
 
 /** SHA-256 of bytes, as bytes. */
@@ -284,8 +304,10 @@ const FIELDS: Readonly<Record<CaseAction, readonly string[]>> = {
   'shares-combined': ['shares'],
   'role-assigned': [],
   'role-revoked': [],
+  'device-added': ['registeredDevice', 'target'],
+  'device-revoked': ['revokedDevice', 'reason'],
 };
-const OPTIONAL = ['captureId', 'target', 'location', 'custodyHead', 'answers', 'resultSha256', 'otherCase', 'shares'] as const;
+const OPTIONAL = ['captureId', 'target', 'location', 'custodyHead', 'answers', 'resultSha256', 'otherCase', 'shares', 'registeredDevice', 'revokedDevice', 'reason'] as const;
 
 /**
  * What: Checks that an event carries what its action needs and nothing
@@ -296,7 +318,7 @@ const OPTIONAL = ['captureId', 'target', 'location', 'custodyHead', 'answers', '
  *   counts); a "custody" event must name a current member. Returns a short
  *   English reason or undefined.
  */
-function fieldProblem(e: { readonly action: CaseAction; readonly actor?: string | undefined; readonly performerRole?: PerformerRole | undefined; readonly target?: string | undefined; readonly captureId?: string | undefined; readonly custodyHead?: LineRef | undefined; readonly answers?: LineRef | undefined; readonly resultSha256?: string | undefined; readonly otherCase?: OtherCase | undefined; readonly shares?: ShareCount | undefined; readonly location?: string | undefined }, members: readonly CaseMember[]): string | undefined {
+function fieldProblem(e: { readonly action: CaseAction; readonly actor?: string | undefined; readonly performerRole?: PerformerRole | undefined; readonly target?: string | undefined; readonly captureId?: string | undefined; readonly custodyHead?: LineRef | undefined; readonly answers?: LineRef | undefined; readonly resultSha256?: string | undefined; readonly otherCase?: OtherCase | undefined; readonly shares?: ShareCount | undefined; readonly location?: string | undefined; readonly registeredDevice?: RegisteredDeviceEntry | undefined; readonly revokedDevice?: string | undefined; readonly reason?: string | undefined; readonly nonce?: string | undefined }, members: readonly CaseMember[]): string | undefined {
   const allowed = FIELDS[e.action];
   for (const f of OPTIONAL) {
     if (f === 'captureId' && (e.action === 'added' || e.action === 'removed')) continue;
@@ -329,6 +351,17 @@ function fieldProblem(e: { readonly action: CaseAction; readonly actor?: string 
     case 'role-revoked':
       if (e.actor === undefined || e.performerRole === undefined) return 'a role change needs a person and a role';
       break;
+    case 'device-added': {
+      const problem = deviceEntryProblem(e.registeredDevice);
+      if (problem !== undefined) return problem;
+      if (e.nonce === undefined) return 'a device registration is a key-holder line and needs its random value';
+      break;
+    }
+    case 'device-revoked':
+      if (!isDeviceId(e.revokedDevice)) return 'a revocation must name the device';
+      if (e.reason === undefined || !(REVOKE_REASONS as readonly string[]).includes(e.reason)) return 'a revocation needs a reason';
+      if (e.nonce === undefined) return 'a revocation is a key-holder line and needs its random value';
+      break;
     default:
       break;
   }
@@ -336,7 +369,7 @@ function fieldProblem(e: { readonly action: CaseAction; readonly actor?: string 
 }
 
 /** Keys a case log line may have, in the order they are written. */
-const CASE_KEYS = ['schema', 'schemaVersion', 'seq', 'at', 'caseId', 'action', 'captureId', 'manifestSha256', 'folder', 'actor', 'performerRole', 'note', 'target', 'location', 'custodyHead', 'answers', 'resultSha256', 'otherCase', 'shares', 'members', 'root', 'prev', 'sha256'] as const;
+const CASE_KEYS = ['schema', 'schemaVersion', 'seq', 'at', 'caseId', 'action', 'captureId', 'manifestSha256', 'folder', 'actor', 'performerRole', 'note', 'target', 'location', 'custodyHead', 'answers', 'resultSha256', 'otherCase', 'shares', 'registeredDevice', 'revokedDevice', 'reason', 'device', 'nonce', 'members', 'root', 'prev', 'sha256'] as const;
 
 /**
  * What: Checks the form of one parsed case log line: known keys only, free
@@ -357,6 +390,10 @@ function caseShapeProblem(event: Record<string, unknown>): string | undefined {
   if (event.folder !== undefined && typeof event.folder !== 'string') return 'bad folder';
   const only = (value: unknown, keys: readonly string[]): boolean => value === undefined || (typeof value === 'object' && value !== null && Object.keys(value).every((k) => keys.includes(k)));
   if (!only(event.custodyHead, ['seq', 'sha256']) || !only(event.answers, ['seq', 'sha256']) || !only(event.otherCase, ['caseId', 'root']) || !only(event.shares, ['k', 'n'])) return 'unknown field in a nested value';
+  if (event.device !== undefined && !isDeviceId(event.device)) return 'bad device identifier';
+  if (event.nonce !== undefined && (typeof event.nonce !== 'string' || !NONCE.test(event.nonce))) return 'bad random value';
+  const label = (event.registeredDevice as { label?: unknown } | undefined)?.label;
+  if (label !== undefined && (typeof label !== 'string' || free(label) !== label)) return 'bad text in the device label';
   return undefined;
 }
 
@@ -369,6 +406,8 @@ function body(seq: number, input: CaseInput, members: number, root: string, prev
   const m = input.member;
   const custodyHead = checkLineRef(input.custodyHead);
   const answers = checkLineRef(input.answers);
+  const d = input.registeredDevice;
+  const label = free(d?.label);
   return {
     schema: CASE_EVENT_SCHEMA,
     schemaVersion: CASE_EVENT_SCHEMA_VERSION,
@@ -388,6 +427,11 @@ function body(seq: number, input: CaseInput, members: number, root: string, prev
     ...(input.resultSha256 === undefined ? {} : { resultSha256: input.resultSha256 }),
     ...(input.otherCase === undefined ? {} : { otherCase: { caseId: input.otherCase.caseId, root: input.otherCase.root } }),
     ...(input.shares === undefined ? {} : { shares: { k: input.shares.k, n: input.shares.n } }),
+    ...(d === undefined ? {} : { registeredDevice: { deviceId: d.deviceId, alg: d.alg, publicKey: d.publicKey, kinds: [...d.kinds], ...(label === undefined ? {} : { label }) } }),
+    ...(input.revokedDevice === undefined ? {} : { revokedDevice: input.revokedDevice }),
+    ...(input.reason === undefined ? {} : { reason: input.reason }),
+    ...(input.device === undefined ? {} : { device: input.device }),
+    ...(input.nonce === undefined ? {} : { nonce: input.nonce }),
     members,
     root,
     prev,
@@ -421,6 +465,8 @@ export async function nextCaseLineAfter(previous: { readonly seq: number; readon
   if (!CASE_ACTIONS.includes(input.action)) throw new TypeError('Unknown case action');
   checkPerformerRole(input.performerRole);
   if (!UUID.test(input.caseId)) throw new TypeError('The case identifier must be a UUID');
+  if (input.device !== undefined && !isDeviceId(input.device)) throw new TypeError('Bad device identifier');
+  if (input.nonce !== undefined && !NONCE.test(input.nonce)) throw new TypeError('Bad random value');
   let seq = 1;
   let prev: string | null = null;
   if (previous === undefined) {
@@ -506,6 +552,8 @@ export async function checkCaseLog(text: string, caseId?: string): Promise<CaseL
   if (events.length === 0) return { ok: false, events, members, problem: 'empty log' };
   const pairs = checkPairs(events);
   if (pairs.problem !== undefined) return { ok: false, events, members, problem: pairs.problem };
+  const register = deviceRegister(events);
+  if (register.problem !== undefined) return { ok: false, events, members, problem: register.problem };
   return { ok: true, events, members, openHandovers: pairs.open };
 }
 

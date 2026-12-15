@@ -14,12 +14,13 @@ import { checkWaczSignature } from './waczsign.ts';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { checkCustody, custodyFileName, custodyLateStampName, custodyStampFolder, custodyStampName, EXTRA_TIMESTAMP, MAX_EVENT_STAMPS, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, statedManifestHash, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME } from '@print-to-pdf/core';
+import { checkCustody, custodyFileName, custodyLateStampName, custodyStampFolder, custodyStampName, EXTRA_TIMESTAMP, MAX_EVENT_STAMPS, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, statedManifestHash, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME, type DeviceRecord } from '@print-to-pdf/core';
 import { qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { ListCheck, TrustedLists } from './trustedlist.ts';
 import type { Validator } from './validate.ts';
 import { openZip } from './zip.ts';
+import { checkLineSignature, deviceFingerprint, readLineSignature } from './device.ts';
 
 /** Ending of a capture packed as ZIP (see --bundle zip). */
 export const BUNDLE_ZIP_ENDING = '.zip';
@@ -112,6 +113,8 @@ export interface FolderCheck {
     readonly openHandovers?: readonly number[];
     /** Receipts from before receipts had to name their hand-over. */
     readonly unlinkedReceipts?: readonly number[];
+    /** Lines signed by a device, each with the time its stamp proves. */
+    readonly signedLines?: readonly SignedLine[];
   };
   /** Private record next to the folder against the manifest's commitment. */
   readonly privateRecord?: 'matches' | 'differs' | 'not-present';
@@ -155,6 +158,40 @@ export async function captureFolders(path: string): Promise<string[]> {
     .sort();
 }
 
+/** A line signed by a device, for the device register of a case. */
+export interface SignedLine {
+  readonly seq: number;
+  readonly deviceId: string;
+  /** Fingerprint of the key that made the signature. */
+  readonly fingerprint: string;
+  /** Earliest time a valid stamp of the line proves, if any. */
+  readonly provenAt?: Date;
+}
+
+/**
+ * What: Checks the device signature of one line, if the line names a device.
+ * Why: Shared by chains and case logs.
+ * Security/quality: A line that names a device must carry a valid
+ *   signature of that device; a missing, broken or foreign signature is a
+ *   problem, never a silent "unsigned". Returns the device's record on
+ *   success.
+ */
+export async function lineDeviceProblem(folder: string, seq: number, line: string): Promise<{ problem?: string; record?: DeviceRecord }> {
+  let device: unknown;
+  try {
+    device = (JSON.parse(line) as { device?: unknown }).device;
+  } catch {
+    return {};
+  }
+  if (device === undefined) return {};
+  if (typeof device !== 'string') return { problem: `event ${seq}: bad device` };
+  const read = await readLineSignature(folder, seq, device);
+  const result = checkLineSignature(line, device, read.signature, read.record);
+  if (result === 'valid') return { ...(read.record === undefined ? {} : { record: read.record }) };
+  const why = result === 'missing' ? 'device signature missing' : result === 'unknown-device' ? 'device record missing' : 'device signature not valid';
+  return { problem: `event ${seq}: ${why}` };
+}
+
 /**
  * What: Checks the time-stamps of the chain's events ("<id>_custody/<n>.tsr").
  * Why: They fix when each event existed and in which order; a line that was
@@ -185,8 +222,12 @@ export async function checkCustodyStamps(
   let lateInvalid = 0;
   let last: Date | undefined = captureStampedAt;
   let lastStampedAt: Date | undefined;
+  const signedLines: SignedLine[] = [];
   for (const [index, line] of lines.entries()) {
     const seq = index + 1;
+    const signed = await lineDeviceProblem(join(side, custodyStampFolder(id)), seq, line);
+    if (signed.problem !== undefined) return { ...custody, status: 'invalid', stamped, problem: signed.problem };
+    let provenAt: Date | undefined;
     // Further stamps from other authorities (--timestamp-all) must each fit
     // the line; a bad one is counted and reported, the main one decides.
     for (let n = 2; n <= MAX_EVENT_STAMPS; n += 1) {
@@ -200,12 +241,20 @@ export async function checkCustodyStamps(
     // checked against its line but kept out of the order check.
     const lateTsr = await readFile(join(side, custodyStampFolder(id), custodyLateStampName(seq))).catch(() => undefined);
     if (lateTsr !== undefined) {
-      const fits = await verify(new Uint8Array(lateTsr), createHash('sha256').update(line, 'utf8').digest(), anchors).then(() => true, () => false);
-      if (fits) late += 1;
-      else lateInvalid += 1;
+      const fits = await verify(new Uint8Array(lateTsr), createHash('sha256').update(line, 'utf8').digest(), anchors).then((t) => t, () => undefined);
+      if (fits !== undefined) {
+        late += 1;
+        provenAt = fits;
+      } else lateInvalid += 1;
     }
     const tsr = await readFile(join(side, custodyStampFolder(id), custodyStampName(seq))).catch(() => undefined);
-    if (tsr === undefined) continue;
+    const note = (at: Date | undefined): void => {
+      if (signed.record !== undefined) signedLines.push({ seq, deviceId: signed.record.deviceId, fingerprint: deviceFingerprint(signed.record), ...(at === undefined ? {} : { provenAt: at }) });
+    };
+    if (tsr === undefined) {
+      note(provenAt);
+      continue;
+    }
     let genTime: Date;
     try {
       genTime = await verify(new Uint8Array(tsr), createHash('sha256').update(line, 'utf8').digest(), anchors);
@@ -218,8 +267,9 @@ export async function checkCustodyStamps(
     last = genTime;
     lastStampedAt = genTime;
     stamped += 1;
+    note(provenAt !== undefined && provenAt.getTime() < genTime.getTime() ? provenAt : genTime);
   }
-  return { ...custody, stamped, ...(lastStampedAt === undefined ? {} : { lastStampedAt }), ...(extraInvalid === 0 ? {} : { extraInvalid }), ...(late === 0 ? {} : { late }), ...(lateInvalid === 0 ? {} : { lateInvalid }) };
+  return { ...custody, stamped, ...(signedLines.length === 0 ? {} : { signedLines }), ...(lastStampedAt === undefined ? {} : { lastStampedAt }), ...(extraInvalid === 0 ? {} : { extraInvalid }), ...(late === 0 ? {} : { late }), ...(lateInvalid === 0 ? {} : { lateInvalid }) };
 }
 
 /**

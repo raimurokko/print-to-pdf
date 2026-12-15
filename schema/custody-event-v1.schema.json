@@ -31,6 +31,7 @@
       "description": "For \"received\" (from 0.26): seq and own sha256 of the earlier \"handed-over\" line this receipt answers. Each hand-over can be answered once; a hand-over without receipt is open.",
       "properties": { "seq": { "type": "integer", "minimum": 1 }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
     },
+    "device": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", "description": "Device that wrote and signed this line (from 0.26, only with a device key); the signature lies in <id>_custody/<seq>.dsig (schema device-signature-v1), the device's public record in <id>_custody/device-<deviceId>.json (schema device-v1)" },
     "prev": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
   }

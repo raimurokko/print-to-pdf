@@ -15,8 +15,8 @@
  *   the log first, so a damaged log is never extended.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, cp, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { appendFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import {
   buildCaseProof,
   CASE_FILE,
@@ -35,6 +35,8 @@ import {
   nextCaseLine,
   nextCustodyLine,
   roleHints,
+  deviceRegister,
+  deviceStanding,
   TIMESTAMP_NAME,
   TOOL_NAME,
   TOOL_VERSION,
@@ -47,16 +49,22 @@ import {
   type CustodyEvent,
   type LineRef,
   type PerformerRole,
+  type DeviceKind,
+  type DeviceRecord,
+  type RevokeReason,
   type RoleHint,
 } from '@print-to-pdf/core';
-import { checkFolder } from './check.ts';
-import { stampCustodyLine, writeLineStamps, type LineStamper } from './custody.ts';
+import { checkFolder, lineDeviceProblem, type SignedLine } from './check.ts';
+import { deviceField, stampCustodyLine, writeLineStamps, type LineStamper } from './custody.ts';
+import { activeDevice, CASE_SIGNATURE_FOLDER, deviceFingerprint, withLineSignature } from './device.ts';
+import { continuesPin, fingerprintOf, normaliseFingerprint, pinAt, readPin, SIGNATURES, writePin } from './casesign.ts';
+import { checkPlainSignatures, createPlainSigningKey, dropStatement, hasSigningField, hasStatementFor, lineNonce, MIN_SIGNING_PASSPHRASE, openPlainSigningKey, PlainSignError, plainSigningOf, signLogState, type PlainSignatureCheck } from './plainsign.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
 
 /** Why a case operation failed; the message names files, never content. */
 export class CaseError extends Error {
-  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover';
+  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device';
   constructor(reason: CaseError['reason'], message: string) {
     super(message);
     this.name = 'CaseError';
@@ -98,22 +106,54 @@ export async function readCase(dir: string): Promise<{ info: CaseInfo; lines: st
   return { info, lines: text.split('\n').filter((l) => l !== ''), members: [...check.members], events: check.events };
 }
 
+/** The fields of a new case log line that the caller chooses. */
+export type CaseFields = Omit<Parameters<typeof nextCaseLine>[2], 'at' | 'caseId'>;
+
 /**
  * What: Appends one event and, if asked, time-stamps it.
  * Why: One place writes log lines and their stamps.
  * Security/quality: The stamp file is created new (never overwritten).
  */
-type CaseFields = Omit<Parameters<typeof nextCaseLine>[2], 'at' | 'caseId'>;
-
-async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, input: CaseFields, now: Date, stamp?: LineStamper): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
-  const next = await nextCaseLine(state.lines[state.lines.length - 1], state.members, { ...input, at: iso(now), caseId: state.info.caseId });
-  await appendFile(join(dir, CASE_LOG_FILE), `${next.line}\n`, { mode: 0o644 });
+async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, input: CaseFields, now: Date, stamp?: LineStamper, keyholder?: { readonly secretKey: string }): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+  // With a device key, the line names the device and is signed before it
+  // is written (see device.ts). A key-holder line also carries a random
+  // value and gets its case statement before it is written.
+  const device = activeDevice()?.record.deviceId;
+  // A device the case has revoked writes nothing more into it.
+  if (device !== undefined && deviceRegister(state.events).devices.get(device)?.revoked !== undefined) throw new CaseError('bad-device', `${device} is revoked in this case`);
+  const next = await nextCaseLine(state.lines[state.lines.length - 1], state.members, {
+    ...input,
+    ...(device === undefined ? {} : { device }),
+    ...(keyholder === undefined ? {} : { nonce: lineNonce() }),
+    at: iso(now),
+    caseId: state.info.caseId,
+  });
   const event = JSON.parse(next.line) as CaseEvent;
+  const statement = keyholder === undefined ? undefined : await signLogState(dir, state.info.caseId, [...state.lines, next.line], await readFile(join(dir, CASE_FILE)), keyholder.secretKey, iso(now), 'keyholder-line');
+  try {
+    await withLineSignature(join(dir, CASE_SIGNATURE_FOLDER), event.seq, next.line, () => appendFile(join(dir, CASE_LOG_FILE), `${next.line}\n`, { mode: 0o644 }));
+  } catch (error) {
+    if (statement !== undefined) await dropStatement(statement);
+    throw error;
+  }
   if (stamp === undefined) return { event };
   const got = await stamp(new TextEncoder().encode(next.line));
   if (got === undefined) return { event, stampFailed: true };
   await writeLineStamps(join(dir, CASE_STAMP_FOLDER), event.seq, got);
   return { event, stampedAt: got.genTime };
+}
+
+/**
+ * What: Appends one line to a plain case log, signed by the active device
+ *   if there is one, without a time-stamp.
+ * Why: A rekeyed case records where it came from in its own log before it
+ *   is locked again; the plain copy used for that is temporary.
+ * Security/quality: The log is read and checked first (readCase); the line
+ *   is built by the core like every other line; a revoked device is
+ *   refused (see append).
+ */
+export async function appendToPlainLog(dir: string, input: CaseFields, now: Date = new Date()): Promise<CaseEvent> {
+  return (await append(dir, await readCase(dir), input, now)).event;
 }
 
 /**
@@ -148,7 +188,7 @@ function who(options: { readonly actor?: string; readonly performerRole?: Perfor
  * Security/quality: Refuses a folder that already holds files, so an
  *   existing case or collection is never overwritten.
  */
-export async function initCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+export async function initCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper; signingPassphrase?: string } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true; fingerprint?: string }> {
   await mkdir(dir, { recursive: true });
   if ((await readdir(dir)).some((n) => !n.startsWith('.'))) throw new CaseError('exists', dir);
   const now = options.now ?? new Date();
@@ -161,9 +201,231 @@ export async function initCase(dir: string, options: { title?: string; actor?: s
     createdAt: iso(now),
     tool: { name: TOOL_NAME, version: TOOL_VERSION },
   };
+  if (options.signingPassphrase !== undefined && [...options.signingPassphrase].length < MIN_SIGNING_PASSPHRASE) throw new PlainSignError('weak-passphrase', String(MIN_SIGNING_PASSPHRASE));
   await writeFile(join(dir, CASE_FILE), `${JSON.stringify(info, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
+  // With a signing passphrase the case gets its key at once, and the first
+  // line is confirmed by a statement.
+  const key = options.signingPassphrase === undefined ? undefined : await createPlainSigningKey(dir, info.caseId, options.signingPassphrase);
   const done = await append(dir, { info, lines: [], members: [], events: [] }, { action: 'opened', ...who(options) }, now, options.stamp);
-  return { caseId: info.caseId, ...done };
+  if (key !== undefined) {
+    const state = await readCase(dir);
+    await signLogState(dir, info.caseId, state.lines, await readFile(join(dir, CASE_FILE)), key.secretKey, iso(now), 'state');
+    await writePin(plainPinId(info.caseId), await pinLocations(dir), pinAt(key.fingerprint, state.lines, true), process.env, true);
+  }
+  return { caseId: info.caseId, ...done, ...(key === undefined ? {} : { fingerprint: key.fingerprint }) };
+}
+
+/**
+ * What: Signs the current state of a plain case, giving it a signing key
+ *   first if it has none.
+ * Why: "case sign" on a plain case: key holders confirm the log as it is,
+ *   including lines added without the key.
+ * Security/quality: The case must pass the log check; an existing key is
+ *   opened and checked against case.json. Never "repairs": with signature
+ *   problems (a register line without its own statement, a changed
+ *   case.json) or a state that does not continue this device's pin,
+ *   nothing is signed. The pin of this device is updated and marked
+ *   verified (key holders know their own case); a new key replaces it.
+ */
+export async function signPlainCase(dir: string, passphrase: string, now: Date = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<{ fingerprint: string; seq: number; created: boolean }> {
+  let state = await readCase(dir);
+  let caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  let secretKey: string;
+  let created = false;
+  if (plainSigningOf(caseJson) === undefined) {
+    if (hasSigningField(caseJson)) throw new PlainSignError('damaged', join(dir, CASE_FILE));
+    // A key made now must not bless register lines nobody could sign.
+    if (state.events.some((e) => e.action === 'device-added' || e.action === 'device-revoked')) throw new CaseError('broken', 'the case has device register lines without a signing key; only the case they came from can confirm them');
+    secretKey = (await createPlainSigningKey(dir, state.info.caseId, passphrase)).secretKey;
+    created = true;
+    caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+    state = await readCase(dir);
+  } else {
+    secretKey = await openPlainSigningKey(dir, state.info.caseId, caseJson, passphrase);
+    await keyholderPreflight(dir, state, caseJson, env);
+  }
+  const signing = plainSigningOf(caseJson) as NonNullable<ReturnType<typeof plainSigningOf>>;
+  if (!(await hasStatementFor(dir, state.info.caseId, state.lines, signing.publicKey))) await signLogState(dir, state.info.caseId, state.lines, caseJson, secretKey, iso(now), 'state');
+  const fingerprint = fingerprintOf(state.info.caseId, signing);
+  await writePin(plainPinId(state.info.caseId), await pinLocations(dir), pinAt(fingerprint, state.lines, true), env, created);
+  return { fingerprint, seq: state.lines.length, created };
+}
+
+/**
+ * What: Checks a signed plain case before a key holder signs anything in
+ *   it.
+ * Why: Signing over a forged register line or a rolled-back log would make
+ *   it look clean; key holders must see the problem instead.
+ * Security/quality: Refuses on any signature problem and when the log does
+ *   not continue this device's pin (other fingerprint or shorter or
+ *   changed log); leftovers alone do not stop it.
+ */
+async function keyholderPreflight(dir: string, state: Awaited<ReturnType<typeof readCase>>, caseJson: Uint8Array, env: NodeJS.ProcessEnv): Promise<void> {
+  const sig = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, registerSeqs(state.events));
+  if (sig.problems.length > 0) throw new CaseError('broken', sig.problems.join('; '));
+  const pin = (await readPin(plainPinId(state.info.caseId), await pinLocations(dir), env)).pin;
+  if (pin !== undefined && (pin.fingerprint !== sig.fingerprint || !continuesPin(pin, state.lines))) throw new CaseError('broken', 'the case does not continue the state this device saw last (rolled back, replaced or other key)');
+}
+
+/** Line numbers of the device register lines of a case log. */
+function registerSeqs(events: readonly CaseEvent[]): number[] {
+  return events.filter((e) => e.action === 'device-added' || e.action === 'device-revoked').map((e) => e.seq);
+}
+
+/**
+ * What: The folder names under which a case is pinned: as given and as
+ *   resolved.
+ * Why: The same case must be found again whichever way it is reached
+ *   (relative path, link).
+ * Security/quality: Resolving a link that no longer exists falls back to
+ *   the plain resolved path.
+ */
+async function pinLocations(dir: string): Promise<string[]> {
+  return [...new Set([resolve(dir), await realpath(dir).catch(() => resolve(dir))])];
+}
+
+/**
+ * What: Registers a device in a plain case or revokes one.
+ * Why: The device register says which devices may sign lines of this case
+ *   (deliberate, by key holders only).
+ * Security/quality:
+ *   - Key-holder lines: the signing key must open, and the statement is
+ *     made for exactly the new line before it is written.
+ *   - Registering needs the device's fingerprint typed back (--confirm),
+ *     so nobody registers a key they did not compare.
+ *   - The core refuses a device registered twice, a key used twice, and
+ *     revoking an unknown or revoked device.
+ */
+export async function caseDevice(
+  dir: string,
+  action: 'add' | 'revoke',
+  options: DeviceOptions & { passphrase: string; now?: Date; stamp?: LineStamper; env?: NodeJS.ProcessEnv },
+): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true; fingerprint?: string }> {
+  const state = await readCase(dir);
+  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  const secretKey = await openPlainSigningKey(dir, state.info.caseId, caseJson, options.passphrase);
+  await keyholderPreflight(dir, state, caseJson, options.env ?? process.env);
+  const { input, fingerprint } = deviceInput(state.events, action, options);
+  const done = await append(dir, state, input, options.now ?? new Date(), options.stamp, { secretKey });
+  return { ...done, ...(fingerprint === undefined ? {} : { fingerprint }) };
+}
+
+/** What a device registration or revocation is given. */
+export interface DeviceOptions {
+  readonly record?: DeviceRecord;
+  readonly confirm?: string;
+  readonly kinds?: readonly DeviceKind[];
+  readonly label?: string;
+  readonly person?: string;
+  readonly deviceId?: string;
+  readonly reason?: RevokeReason;
+  readonly actor?: string;
+  readonly performerRole?: PerformerRole;
+  readonly note?: string;
+}
+
+/**
+ * What: Builds the fields of a device registration or revocation from the
+ *   events of a checked case log.
+ * Why: Plain and encrypted cases keep the same device register by the same
+ *   rules; only the way the line is signed and stored differs.
+ * Security/quality: Registering needs the device's fingerprint typed back
+ *   (--confirm), so nobody registers a key they did not compare; a device
+ *   registered twice, or revoking an unknown or revoked one, is refused
+ *   here and again by the core.
+ */
+export function deviceInput(events: readonly CaseEvent[], action: 'add' | 'revoke', options: DeviceOptions): { input: CaseFields; fingerprint?: string } {
+  const register = deviceRegister(events).devices;
+  if (action === 'add') {
+    const record = options.record;
+    if (record === undefined) throw new CaseError('bad-device', 'no device record');
+    const fingerprint = deviceFingerprint(record);
+    if (options.confirm === undefined || normaliseDeviceFingerprint(options.confirm) !== fingerprint) throw new CaseError('confirm-device', fingerprint);
+    if (register.has(record.deviceId)) throw new CaseError('bad-device', `${record.deviceId} is already registered`);
+    const entry = { deviceId: record.deviceId, alg: record.alg, publicKey: record.publicKey, kinds: [...(options.kinds ?? ['capture'])], ...(options.label === undefined ? {} : { label: options.label }) };
+    return { input: { action: 'device-added', ...who(options), ...(options.note === undefined ? {} : { note: options.note }), registeredDevice: entry, ...(options.person === undefined ? {} : { target: options.person }) }, fingerprint };
+  }
+  const id = options.deviceId;
+  if (id === undefined || !register.has(id)) throw new CaseError('bad-device', `${id ?? ''} is not registered`);
+  if (register.get(id)?.revoked !== undefined) throw new CaseError('bad-device', `${id} is already revoked`);
+  return { input: { action: 'device-revoked', ...who(options), ...(options.note === undefined ? {} : { note: options.note }), revokedDevice: id, reason: options.reason ?? 'other' } };
+}
+
+/**
+ * What: Checks a plain case before this device writes into it (capture
+ *   with --case, custody of a capture in the case).
+ * Why: The same protection as for encrypted cases where the case has a
+ *   signing key: the signatures must hold, the fingerprint must be the
+ *   pinned or given one, and the log must continue what this device saw
+ *   last. A device the case has revoked writes nothing more.
+ * Security/quality:
+ *   - Fails closed on a damaged pin store or bad signatures.
+ *   - A case this device pinned as signed must still be signed: taking
+ *     the key out of case.json (or breaking its form) is refused, as is a
+ *     given fingerprint for a case without a key.
+ *   - First contact without a given fingerprint pins it (trust on first
+ *     use); at the high-risk level the fingerprint must be given; a new
+ *     pin (--replace-pin) needs the fingerprint.
+ *   - Returns "unregistered" when this device signs but is not in the
+ *     register (a hint; refused at the high-risk level).
+ */
+export async function guardPlainCase(dir: string, options: { expectedFingerprint?: string; replacePin?: boolean; highRisk?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<{ unregistered?: true }> {
+  const env = options.env ?? process.env;
+  const state = await readCase(dir);
+  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  const locations = await pinLocations(dir);
+  // The pin is read whether or not the case still names a key: removing
+  // the key from case.json must not switch the checks off.
+  const known = await readPin(plainPinId(state.info.caseId), locations, env);
+  const given = options.expectedFingerprint === undefined ? undefined : normaliseFingerprint(options.expectedFingerprint);
+  if (options.replacePin === true && given === undefined) throw new CaseError('broken', 'a new pin needs the case fingerprint (--case-fingerprint)');
+  if (plainSigningOf(caseJson) === undefined) {
+    if (hasSigningField(caseJson)) throw new CaseError('broken', 'case.json names a signing key of the wrong form');
+    if (given !== undefined) throw new CaseError('broken', 'a case fingerprint was given, but the case has no signing key');
+    if (known.pin !== undefined) throw new CaseError('broken', 'this device knows the case as signed, but it has no signing key now');
+  } else {
+    const sig = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, registerSeqs(state.events));
+    if (sig.problems.length > 0) throw new CaseError('broken', sig.problems.join('; '));
+    const fingerprint = sig.fingerprint as string;
+    if (given !== undefined && given !== fingerprint) throw new CaseError('broken', `fingerprint ${fingerprint}, expected ${given}`);
+    const pin = options.replacePin === true ? undefined : known.pin;
+    if (pin !== undefined && pin.fingerprint !== fingerprint) throw new CaseError('broken', `fingerprint ${fingerprint}, pinned ${pin.fingerprint}`);
+    if (pin !== undefined && !continuesPin(pin, state.lines)) throw new CaseError('broken', 'the case log was rolled back or replaced since this device last saw it');
+    if (pin === undefined && given === undefined && options.highRisk === true) throw new CaseError('broken', 'at this protection level the case fingerprint must be given (--case-fingerprint)');
+    await writePin(plainPinId(state.info.caseId), locations, pinAt(fingerprint, state.lines, given !== undefined), env, options.replacePin === true);
+  }
+  const device = activeDevice()?.record.deviceId;
+  if (device === undefined) return {};
+  const entry = deviceRegister(state.events).devices.get(device);
+  if (entry?.revoked !== undefined) throw new CaseError('bad-device', `${device} is revoked in this case`);
+  if (entry === undefined) {
+    if (options.highRisk === true) throw new CaseError('bad-device', `${device} is not registered in this case`);
+    return { unregistered: true };
+  }
+  return {};
+}
+
+/**
+ * What: The key under which this device pins an unencrypted case.
+ * Why: An encrypted copy of the case keeps the case identifier but has its
+ *   own signing key and seal; the two pins must never meet, or one would
+ *   look like a replaced or rolled-back version of the other.
+ * Security/quality: A fixed prefix, so no case identifier can collide.
+ */
+function plainPinId(caseId: string): string {
+  return `plain:${caseId}`;
+}
+
+/**
+ * What: Brings a device fingerprint the user typed into the printed form.
+ * Why: Fingerprints are read out or copied from paper, with other case,
+ *   spaces or missing dashes.
+ * Security/quality: Only case, spaces and dashes are tolerated; the
+ *   comparison afterwards is exact.
+ */
+function normaliseDeviceFingerprint(text: string): string {
+  const core = text.toLowerCase().replace(/[\s-]/gu, '').replace(/^ptpdfp1/u, '');
+  return `ptp-dfp1-${core.match(/.{1,4}/gu)?.join('-') ?? core}`;
 }
 
 /**
@@ -261,9 +523,10 @@ async function continueCopiedChain(dir: string, name: string, member: CaseMember
     manifestSha256: member.manifestSha256,
     ...(tsr === undefined ? {} : { timestampSha256: createHash('sha256').update(tsr).digest('hex') }),
     resultSha256: member.manifestSha256,
+    ...deviceField(),
   });
-  await appendFile(file, `${line}\n`, { mode: 0o644 });
   const event = JSON.parse(line) as CustodyEvent;
+  await withLineSignature(join(dir, custodyStampFolder(name)), event.seq, line, () => appendFile(file, `${line}\n`, { mode: 0o644 }));
   const stampFailed = options.stamp !== undefined && (await stampCustodyLine(dir, name, event.seq, line, options.stamp)) === undefined;
   return { head: { seq: event.seq, sha256: event.sha256 }, ...(stampFailed ? { stampFailed: true as const } : {}) };
 }
@@ -300,29 +563,40 @@ export async function caseTransfer(
   options: { actor?: string; performerRole?: PerformerRole; note?: string; target?: string; location?: string; answers?: number; now?: Date; stamp?: LineStamper },
 ): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
   const state = await readCase(dir);
+  return append(dir, state, await transferInput({ caseId: state.info.caseId, lines: state.lines, events: state.events }, action, options), options.now ?? new Date(), options.stamp);
+}
+
+/**
+ * What: Builds the fields of a hand-over, receipt or role change from a
+ *   case log that was already read and checked.
+ * Why: Plain cases and encrypted cases (whose log is opened with the key
+ *   first) must record these events by exactly the same rules.
+ * Security/quality: A receipt names the open hand-over it answers (the
+ *   only open one unless a number is given), taken from the checked log,
+ *   never from outside; the core checks the rest when the line is built.
+ */
+export async function transferInput(
+  log: { readonly caseId: string; readonly lines: readonly string[]; readonly events: readonly CaseEvent[] },
+  action: 'handed-over' | 'received' | 'role-assigned' | 'role-revoked',
+  options: { actor?: string; performerRole?: PerformerRole; note?: string; target?: string; location?: string; answers?: number },
+): Promise<CaseFields> {
   let answers: LineRef | undefined;
   if (action === 'received') {
-    const open = (await checkCaseLog(state.lines.join('\n'), state.info.caseId)).openHandovers ?? [];
+    const open = (await checkCaseLog(log.lines.join('\n'), log.caseId)).openHandovers ?? [];
     const seq = options.answers ?? (open.length === 1 ? open[0] : undefined);
     if (seq === undefined) throw new CaseError(open.length === 0 ? 'no-handover' : 'which-handover', open.join(', '));
-    const event = state.events.find((e) => e.seq === seq);
+    const event = log.events.find((e) => e.seq === seq);
     if (event === undefined || !open.includes(seq)) throw new CaseError('no-handover', String(seq));
     answers = { seq, sha256: event.sha256 };
   }
-  return append(
-    dir,
-    state,
-    {
-      action,
-      ...who(options),
-      ...(options.note === undefined ? {} : { note: options.note }),
-      ...(options.target === undefined ? {} : { target: options.target }),
-      ...(options.location === undefined ? {} : { location: options.location }),
-      ...(answers === undefined ? {} : { answers }),
-    },
-    options.now ?? new Date(),
-    options.stamp,
-  );
+  return {
+    action,
+    ...who(options),
+    ...(options.note === undefined ? {} : { note: options.note }),
+    ...(options.target === undefined ? {} : { target: options.target }),
+    ...(options.location === undefined ? {} : { location: options.location }),
+    ...(answers === undefined ? {} : { answers }),
+  };
 }
 
 /**
@@ -364,6 +638,12 @@ export interface CaseCheck {
   readonly openHandovers?: readonly number[];
   /** Events that do not fit the roles assigned in the case (remarks only). */
   readonly roleHints?: readonly RoleHint[];
+  /** Device signatures against the device register, if any device is involved. */
+  readonly devices?: CaseDeviceReport;
+  /** Signing key and statements of the case, if it has a key (or problems). */
+  readonly signatures?: PlainSignatureCheck;
+  /** Set when a fingerprint was given and the case's does not match. */
+  readonly fingerprintMismatch?: { readonly expected: string; readonly found: string };
 }
 
 /**
@@ -373,7 +653,7 @@ export interface CaseCheck {
  *   compared with it in both directions; every member gets the full folder
  *   check; each stamp must cover its exact line and times must not go back.
  */
-export async function checkCase(dir: string, lists?: TrustedLists): Promise<CaseCheck> {
+export async function checkCase(dir: string, lists?: TrustedLists, expectedFingerprint?: string): Promise<CaseCheck> {
   const empty = { events: 0, members: 0, missing: [], unlisted: [], changed: [], invalid: [], stamps: { valid: 0, invalid: 0 } };
   let state: Awaited<ReturnType<typeof readCase>>;
   try {
@@ -388,6 +668,9 @@ export async function checkCase(dir: string, lists?: TrustedLists): Promise<Case
   const unlisted = folders.filter((f) => !memberFolders.has(f));
   const changed: string[] = [];
   const invalid: string[] = [];
+  const signed: Array<SignedLine & { readonly where: string; readonly publicKey?: string }> = [];
+  const logStampAt = new Map<number, Date>();
+  const deviceProblems: string[] = [];
   for (const m of state.members) {
     if (missing.includes(m.folder)) continue;
     const now = await memberOf(join(dir, m.folder)).catch(() => undefined);
@@ -395,7 +678,9 @@ export async function checkCase(dir: string, lists?: TrustedLists): Promise<Case
       changed.push(m.folder);
       continue;
     }
-    if (!(await checkFolder(join(dir, m.folder), undefined, lists)).ok) invalid.push(m.folder);
+    const folderCheck = await checkFolder(join(dir, m.folder), undefined, lists);
+    if (!folderCheck.ok) invalid.push(m.folder);
+    for (const l of folderCheck.custody?.signedLines ?? []) signed.push({ ...l, where: m.folder });
   }
   let valid = 0;
   let bad = 0;
@@ -405,9 +690,11 @@ export async function checkCase(dir: string, lists?: TrustedLists): Promise<Case
   for (const [i, line] of state.lines.entries()) {
     const digest = createHash('sha256').update(line, 'utf8').digest();
     const tsr = await readFile(join(dir, CASE_STAMP_FOLDER, custodyStampName(i + 1))).catch(() => undefined);
+    let provenAt: Date | undefined;
     if (tsr !== undefined) {
       try {
         const { token } = await verifyTimeStamp(new Uint8Array(tsr), digest, undefined, anchors);
+        provenAt = token.genTime;
         if (last !== undefined && token.genTime.getTime() < last.getTime() - 1000) bad += 1;
         else {
           valid += 1;
@@ -417,6 +704,10 @@ export async function checkCase(dir: string, lists?: TrustedLists): Promise<Case
         bad += 1;
       }
     }
+    if (provenAt !== undefined) logStampAt.set(i + 1, provenAt);
+    const lineDevice = await lineDeviceProblem(join(dir, CASE_SIGNATURE_FOLDER), i + 1, line);
+    if (lineDevice.problem !== undefined) deviceProblems.push(`case log ${lineDevice.problem}`);
+    else if (lineDevice.record !== undefined) signed.push({ seq: i + 1, deviceId: lineDevice.record.deviceId, fingerprint: deviceFingerprint(lineDevice.record), publicKey: lineDevice.record.publicKey, ...(provenAt === undefined ? {} : { provenAt }), where: 'case log' });
     // Further stamps from other authorities: each must fit the line; a bad
     // one is reported, the main stamp still decides the order.
     for (let n = 2; n <= MAX_EVENT_STAMPS; n += 1) {
@@ -443,8 +734,12 @@ export async function checkCase(dir: string, lists?: TrustedLists): Promise<Case
   }
   const pairs = await checkCaseLog(state.lines.join('\n'), state.info.caseId);
   const hints = roleHints(state.events, chains);
+  const devices = deviceReport(state.events, signed, deviceProblems, logStampAt);
+  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  const signatures = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, state.events.filter((e) => e.action === 'device-added' || e.action === 'device-revoked').map((e) => e.seq));
+  const fingerprintProblem = expectedFingerprint !== undefined && signatures.fingerprint !== normaliseFingerprint(expectedFingerprint);
   const lastEvent = state.events[state.events.length - 1];
-  const ok = missing.length === 0 && unlisted.length === 0 && changed.length === 0 && invalid.length === 0 && bad === 0 && custodyMismatch.size === 0;
+  const ok = missing.length === 0 && unlisted.length === 0 && changed.length === 0 && invalid.length === 0 && bad === 0 && custodyMismatch.size === 0 && devices.problems.length === 0 && signatures.problems.length === 0 && !fingerprintProblem;
   return {
     ok,
     caseId: state.info.caseId,
@@ -459,7 +754,82 @@ export async function checkCase(dir: string, lists?: TrustedLists): Promise<Case
     ...(custodyMismatch.size === 0 ? {} : { custodyMismatch: [...custodyMismatch] }),
     ...((pairs.openHandovers ?? []).length === 0 ? {} : { openHandovers: pairs.openHandovers }),
     ...(hints.length === 0 ? {} : { roleHints: hints }),
+    ...(devices.signedLines === 0 && devices.registered === 0 && devices.problems.length === 0 ? {} : { devices }),
+    ...(signatures.fingerprint === undefined && signatures.problems.length === 0 && signatures.unconfirmedRegister === undefined ? {} : { signatures }),
+    ...(fingerprintProblem ? { fingerprintMismatch: { expected: normaliseFingerprint(expectedFingerprint ?? ''), found: signatures.fingerprint ?? '' } } : {}),
   };
+}
+
+/**
+ * What: Tells whether a failed case check failed only because of device
+ *   findings.
+ * Why: Opening, encrypting and rekeying must go on in that case: anyone
+ *   with write access could add a line signed by a revoked device, and
+ *   would otherwise lock the key holders out of their evidence.
+ * Security/quality: Every other finding still counts; the device findings
+ *   stay in the check of the result.
+ */
+export function onlyDeviceFindings(check: CaseCheck): boolean {
+  return (
+    check.problem === undefined && check.missing.length === 0 && check.unlisted.length === 0 && check.changed.length === 0 && check.invalid.length === 0 && check.stamps.invalid === 0 &&
+    (check.custodyMismatch ?? []).length === 0 && (check.signatures?.problems ?? []).length === 0 && check.fingerprintMismatch === undefined && (check.devices?.problems ?? []).length > 0
+  );
+}
+
+/** What the device check of a case found. */
+export interface CaseDeviceReport {
+  /** Devices in the register, and how many of them are revoked. */
+  readonly registered: number;
+  readonly revoked: number;
+  /** Lines (case log and chains) with a valid device signature. */
+  readonly signedLines: number;
+  /** Devices that signed lines but are not in the register (hint). */
+  readonly unregistered: ReadonlyArray<{ readonly deviceId: string; readonly fingerprint: string }>;
+  /** Signed lines that do not count (revoked device, other key). */
+  readonly problems: readonly string[];
+}
+
+/**
+ * What: Holds every device-signed line of a case against the register.
+ * Why: A revoked device's lines count only if they came before the
+ *   revocation: in the case log by their place before the revocation line,
+ *   in chains by a valid time-stamp before the revocation's own stamp (or
+ *   its stated time); a line whose key is not the one the register holds
+ *   for that device does not count at all.
+ * Security/quality: The register comes from the checked case log only.
+ *   Unregistered devices are a hint, not an error, because a device may be
+ *   registered after its first captures.
+ */
+function deviceReport(events: readonly CaseEvent[], signed: ReadonlyArray<SignedLine & { readonly where: string; readonly publicKey?: string }>, problems: readonly string[], logStampAt: ReadonlyMap<number, Date>): CaseDeviceReport {
+  const register = deviceRegister(events).devices;
+  const out = [...problems];
+  const unregistered = new Map<string, string>();
+  const revocationOf = new Map(events.filter((e) => e.action === 'device-revoked').map((e) => [e.seq, e.revokedDevice]));
+  for (const line of signed) {
+    const device = register.get(line.deviceId);
+    // A device may sign its own revocation (the key holders' signature is
+    // what makes that line count).
+    if (line.where === 'case log' && revocationOf.get(line.seq) === line.deviceId) continue;
+    if (device !== undefined && line.fingerprint !== deviceFingerprint(device)) {
+      out.push(`${line.where} event ${line.seq}: signed with a key other than the registered one`);
+      continue;
+    }
+    // In the case log, order decides: a line before the key holders'
+    // revocation line came first (hash chain). Chains are held against the
+    // revocation's time-stamp, or its stated time if it has none.
+    if (line.where === 'case log' && device?.revoked !== undefined && line.seq < device.revoked.seq) continue;
+    if (line.where === 'case log' && device?.revoked !== undefined && line.seq > device.revoked.seq) {
+      out.push(`${line.where} event ${line.seq}: signed by a revoked device after its revocation`);
+      continue;
+    }
+    const cutoff = device?.revoked === undefined ? undefined : logStampAt.get(device.revoked.seq)?.toISOString();
+    const standing = deviceStanding(device, line.provenAt?.toISOString(), cutoff);
+    if (standing === 'unregistered') unregistered.set(line.deviceId, line.fingerprint);
+    else if (standing === 'after-revocation') out.push(`${line.where} event ${line.seq}: signed by a revoked device after its revocation`);
+    else if (standing === 'unproven') out.push(`${line.where} event ${line.seq}: signed by a revoked device, and no time-stamp shows it was before the revocation`);
+  }
+  const all = [...register.values()];
+  return { registered: all.length, revoked: all.filter((d) => d.revoked !== undefined).length, signedLines: signed.length, unregistered: [...unregistered].map(([deviceId, fingerprint]) => ({ deviceId, fingerprint })), problems: out };
 }
 
 /**

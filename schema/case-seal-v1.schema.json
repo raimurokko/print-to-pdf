@@ -89,9 +89,10 @@
         "appended",
         "confirmed",
         "resealed",
-        "signing-key"
+        "signing-key",
+        "event"
       ],
-      "description": "For later 'locked' lines: why files changed ('appended': a capture added without a key; 'resealed'; 'signing-key': a case from before signatures got its signing key; 'confirmed': a key holder opened, checked and signed the captures added without a key)."
+      "description": "For later 'locked' lines: why files changed ('appended': a capture added without a key; 'resealed'; 'signing-key': a case from before signatures got its signing key; 'confirmed': a key holder opened, checked and signed the captures added without a key; 'event' (from 0.26): a key holder added events such as hand-over, receipt, roles, device register, opening or rekeying, signed before the line)."
     },
     "destroyed": {
       "type": "array",
@@ -107,7 +108,7 @@
     "nonce": {
       "type": "string",
       "pattern": "^[0-9a-f]{32}$",
-      "description": "Random value on lines a key holder writes (destroyed, confirmed, resealed, signing-key), so a signature written before its line never fits a line someone else rebuilds."
+      "description": "Random value on lines a key holder writes (destroyed, confirmed, resealed, signing-key, event), so a signature written before its line never fits a line someone else rebuilds."
     }
   }
 }

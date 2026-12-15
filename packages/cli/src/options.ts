@@ -12,6 +12,8 @@ import { parseArgs } from 'node:util';
 import { CUSTODY_ACTIONS, PERFORMER_ROLES, type PerformerRole, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic, levelProfile, parseProtectionLevel, type ProtectionLevel } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
 import { parseSecretRef, type AuthKind, type AuthSpec, type SecretRef } from './secrets.ts';
+import { DEVICE_PASSPHRASE_ENV } from './device.ts';
+import { DEVICE_KINDS, isDeviceId, REVOKE_REASONS, type DeviceKind, type RevokeReason } from '@print-to-pdf/core';
 import type { Authority } from './timestamp.ts';
 import { parseProxy, PROXY_ENV, type Proxy } from './netpath.ts';
 
@@ -92,7 +94,13 @@ export interface CliOptions {
    * "index": rebuild index.jsonl of the output folder; "validate": check
    * saved capture folders again; "save" (default): save pages.
    */
-  readonly command: 'save' | 'index' | 'validate' | 'custody' | 'wacz-key' | 'case' | 'search';
+  readonly command: 'save' | 'index' | 'validate' | 'custody' | 'wacz-key' | 'case' | 'search' | 'device';
+  /** For "device": what to do, and for export the target file. */
+  readonly deviceCommand?: { readonly sub: 'init' | 'show' | 'export'; readonly file?: string };
+  /** Reference to the passphrase of the device key (never the passphrase). */
+  readonly devicePassphrase?: SecretRef;
+  /** Write without the device key on purpose (lines name no device). */
+  readonly noDevice?: true;
   /** For "search": the search input, where to search and how many hits to show. */
   readonly search?: { readonly query: string; readonly paths: readonly string[]; readonly limit: number };
   /** For "case": what to do, with which case or proof and further names. */
@@ -100,6 +108,10 @@ export interface CliOptions {
     readonly sub: CaseSub;
     readonly target: string;
     readonly args: readonly string[];
+    /** Reference to the signing passphrase of a plain case (never the passphrase). */
+    readonly signingPassphrase?: SecretRef;
+    /** For "case device": register (with the record file) or revoke (with the identifier). */
+    readonly device?: { readonly action: 'add'; readonly file: string; readonly kinds: readonly DeviceKind[]; readonly label?: string } | { readonly action: 'revoke'; readonly deviceId: string; readonly reason: RevokeReason };
     readonly title?: string;
     readonly note?: string;
     readonly actor?: string;
@@ -176,11 +188,11 @@ export type PdfaCheck = 'auto' | 'local' | 'docker' | 'podman' | 'off';
 const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 'off'];
 
 /** A value given for an option that is not allowed; `option` names it. */
-export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'search' | 'proxy';
+export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'search' | 'proxy' | 'device';
 
 /** Sub-commands of "case". */
-export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign' | 'selectors' | 'report' | 'hand-over' | 'receive' | 'role';
-const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign', 'selectors', 'report', 'hand-over', 'receive', 'role'];
+export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign' | 'selectors' | 'report' | 'hand-over' | 'receive' | 'role' | 'device';
+const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign', 'selectors', 'report', 'hand-over', 'receive', 'role', 'device'];
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -357,6 +369,12 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       'replace-pin': { type: 'boolean', default: false },
       'add-signing-key': { type: 'boolean', default: false },
       'force-unsigned': { type: 'boolean', default: false },
+      'device-passphrase': { type: 'string' },
+      'signing-passphrase': { type: 'string' },
+      'device-kind': { type: 'string' },
+      label: { type: 'string' },
+      reason: { type: 'string' },
+      'no-device': { type: 'boolean', default: false },
       case: { type: 'string' },
       recipient: { type: 'string', multiple: true },
       holder: { type: 'string', multiple: true },
@@ -454,7 +472,25 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
               ? 'case'
               : positionals[0] === 'search'
                 ? 'search'
-                : 'save';
+                : positionals[0] === 'device'
+                  ? 'device'
+                  : 'save';
+  // "device init|show|export <file>": the device key of this computer.
+  // The passphrase is named by reference only (keychain or environment);
+  // it may also come from PRINT_TO_PDF_DEVICE_PASSPHRASE.
+  let deviceCommand: CliOptions['deviceCommand'];
+  if (command === 'device') {
+    const sub = positionals[1];
+    if (sub !== 'init' && sub !== 'show' && sub !== 'export') throw new OptionError('device');
+    if (sub === 'export' && (positionals[2] === undefined || positionals[2].trim() === '')) throw new OptionError('device');
+    if (positionals.length > (sub === 'export' ? 3 : 2)) throw new OptionError('device');
+    deviceCommand = { sub, ...(sub === 'export' ? { file: resolveOutDir(positionals[2] as string, cwd) } : {}) };
+  }
+  const passValue = values['device-passphrase'] ?? env[DEVICE_PASSPHRASE_ENV];
+  const devicePassphrase = passValue === undefined || passValue.trim() === '' ? undefined : parseSecretRef(passValue.trim());
+  if (passValue !== undefined && passValue.trim() !== '' && devicePassphrase === undefined) throw new OptionError('device');
+  if (values['no-device'] === true && values['device-passphrase'] !== undefined) throw new OptionError('device');
+  if (command === 'device' && values['no-device'] === true) throw new OptionError('device');
   // "case <sub> <case or proof> [names …]": each part is checked; a wrong
   // one stops the command instead of acting on the wrong folder.
   let caseCommand: CliOptions['caseCommand'];
@@ -507,14 +543,41 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     // A hand-over names its recipient; a role change names person and role.
     if (sub === 'hand-over' && to === undefined) throw new OptionError('case');
     if (sub === 'role' && (actor === undefined || performerRole === undefined)) throw new OptionError('case');
+    // "case device <case> add <record file> --confirm <fingerprint>" or
+    // "case device <case> revoke <device id> --reason <why>".
+    let device: NonNullable<CliOptions['caseCommand']>['device'];
+    if (sub === 'device') {
+      const a = args[0];
+      if ((a !== 'add' && a !== 'revoke') || args.length !== 2) throw new OptionError('case');
+      if (a === 'add') {
+        const kinds = (values['device-kind'] ?? 'capture').split(',').map((k) => k.trim()).filter((k) => k !== '');
+        if (kinds.length === 0 || new Set(kinds).size !== kinds.length || kinds.some((k) => !(DEVICE_KINDS as readonly string[]).includes(k))) throw new OptionError('case');
+        const label = text(values.label);
+        if (label !== undefined && label.length > 80) throw new OptionError('case');
+        if (values.reason !== undefined) throw new OptionError('case');
+        device = { action: 'add', file: resolveOutDir(args[1] as string, cwd), kinds: kinds as DeviceKind[], ...(label === undefined ? {} : { label }) };
+      } else {
+        if (!isDeviceId(args[1]) || values['device-kind'] !== undefined || values.label !== undefined) throw new OptionError('case');
+        const why = values.reason ?? 'other';
+        if (!(REVOKE_REASONS as readonly string[]).includes(why)) throw new OptionError('case');
+        device = { action: 'revoke', deviceId: args[1] as string, reason: why as RevokeReason };
+      }
+    } else if (values['device-kind'] !== undefined || values.label !== undefined || values.reason !== undefined) throw new OptionError('case');
+    const signingPassValue = values['signing-passphrase'];
+    const signingPassphrase = signingPassValue === undefined ? undefined : ref(signingPassValue);
+    if (signingPassphrase !== undefined && sub !== 'init' && sub !== 'sign' && sub !== 'device') throw new OptionError('case');
+    // "case device" needs --signing-passphrase on a plain case only; an
+    // encrypted case uses its own signing key (checked when it runs).
     // Options that the sub-command would not use are refused rather than
     // silently dropped, so nobody believes they were recorded.
-    if (to !== undefined && sub !== 'hand-over') throw new OptionError('case');
-    if (location !== undefined && sub !== 'hand-over' && sub !== 'receive') throw new OptionError('case');
+    if (to !== undefined && sub !== 'hand-over' && !(sub === 'device' && device?.action === 'add')) throw new OptionError('case');
+    if (location !== undefined && sub !== 'hand-over' && sub !== 'receive' && sub !== 'open') throw new OptionError('case');
     if (values.revoke === true && sub !== 'role') throw new OptionError('case');
     if (event !== undefined && sub !== 'prove' && sub !== 'receive') throw new OptionError('case');
     caseCommand = {
       ...(selectorAction === undefined ? {} : { selectorAction }),
+      ...(device === undefined ? {} : { device }),
+      ...(signingPassphrase === undefined ? {} : { signingPassphrase }),
       ...(reportOut === undefined ? {} : { reportOut }),
       sub,
       target: resolveOutDir(target, cwd),
@@ -593,7 +656,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
   // When saving, --role names the collector's part; it is recorded in the
   // chain's first line and, with --case, in the case log.
   const saveRole = command === 'save' ? roleOf(values.role, 'collector') : undefined;
-  const input = command === 'save' ? positionals[0] : command === 'search' ? undefined : positionals[1];
+  const input = command === 'save' ? positionals[0] : command === 'search' || command === 'device' ? undefined : positionals[1];
   // Protection level: from the option, else the environment, else standard.
   // An unknown name stops the run rather than falling back to a weaker level.
   const profileValue = values.profile ?? env[PROFILE_ENV];
@@ -645,6 +708,9 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     tags: uniqueTags(tags),
     command,
     ...(caseCommand === undefined ? {} : { caseCommand }),
+    ...(deviceCommand === undefined ? {} : { deviceCommand }),
+    ...(devicePassphrase === undefined ? {} : { devicePassphrase }),
+    ...(values['no-device'] === true ? { noDevice: true as const } : {}),
     ...(search === undefined ? {} : { search }),
     ...(caseDir === undefined ? {} : { caseDir }),
     ...(custody === undefined ? {} : { custody }),
