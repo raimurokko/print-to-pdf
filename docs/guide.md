@@ -384,13 +384,13 @@ print-to-pdf case remove ~/Cases/Harbour 2026-…__ptp --note "duplicate"   # re
 print-to-pdf case check ~/Cases/Harbour                            # check the whole case
 ```
 
-- Every change is an event in the **case log** (`case-log.jsonl`): opened, added, removed, note. Each event names the one before it, the number of captures and a **root**: one checksum over all captures (Merkle tree after RFC 6962, as in Certificate Transparency). Each event gets its own time-stamp (`case-log/<n>.tsr`).
+- Every change is an event in the **case log**: opened, added, removed, note. Each event names the one before it, the number of captures and a **root**: one checksum over all captures (Merkle tree after RFC 6962, as in Certificate Transparency). Each event gets its own time-stamp. Where all of this is kept is described below under "Storage after OCFL".
 - `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in. The copy of the chain gets the line `copied` (target: this case). The case log names the state of the chain. Events you later add with `custody` to a capture in the case are recorded in the case log too (`custody`). `case check` reports a chain that was cut back or rewritten later.
 - **Hand-over of the whole case:** `case hand-over <case> --to <recipient>`; the recipient runs `case receive <case>` (with `--event` if several hand-overs are open). `case check` shows open hand-overs.
 - **Roles:** `case role <case> --actor <name> --role <role>` assigns a role; `--revoke` takes it back. `case check` then gives a **note** when someone acts in a role they did not have at the time, or when no person is named. **Limit:** roles are recorded and checked, but not enforced. Anyone with keys and write access can name any role. The check makes deviations visible; it cannot prevent them.
 - `case add` takes the **private record** (`…_private.json`) along only with `--private-record`. An unencrypted case is passed on as it is, and the record holds computer, user, network and perhaps your real name. Without the option it stays next to the capture, and the tool says so. Capturing with `--case` into an unencrypted case together with `--private-record` gives a warning: encrypt the case before you pass it on.
 - With `case init`, `add`, `remove` and `note`, `--actor` names who acts and `--role` optionally the role (`investigator`, `examiner`, `custodian`, `recipient`), as for the chain of custody (3.8). Capturing with `--case` uses the role from `--role`.
-- `case remove` **deletes nothing**; it only records the removal with a reason. Move the folder out of the case yourself afterwards (with its chain `…_custody.jsonl` and `…_custody/`). While it is still in the case, the check says so.
+- `case remove` **deletes nothing**; it only records the removal with a reason. The capture stays stored (nothing is ever deleted there) but no longer counts as part of the case. The same capture cannot be taken in again afterwards.
 - `case check` reports: captures that are missing without a recorded removal; captures in the case that were never taken in; changed captures; invalid time-stamps; a damaged log. The tool never adds to a damaged log.
 
 **Hand over a single capture without showing the case:**
@@ -401,6 +401,26 @@ print-to-pdf case verify-proof proof.json 2026-…__ptp            # at the rece
 ```
 
 The proof shows that this capture was part of the case at the time of the event (with that event's time-stamp), without naming the other captures. With `--event <n>` it applies to an earlier event. Format: `schema/case-proof-v1.schema.json`; the method is openly described and can be recomputed with other tools.
+
+#### Storage after OCFL 1.1 and older cases
+
+From version 0.26 an unencrypted case is kept in an open, standard storage: **OCFL 1.1** (Oxford Common File Layout, https://ocfl.io/1.1/spec/). So it stays checkable with other tools in 20 years.
+
+```
+<case>/
+├── AKTE.txt      short guide (DE/EN) on how to check the case without print-to-pdf
+├── case.json     identifier, title, storage ("layout": "ocfl-1.1"), identifier of the log object
+├── selectors.json, case-report_*.pdf   working files (not part of the evidence)
+└── ocfl/         the storage: one object for the case log, one object per capture
+```
+
+- **Nothing in `ocfl/` is ever changed or deleted.** Every step (capture, taking in, custody event, note, signing, a late stamp) is a new **version** of an object. A step becomes visible only once it is complete on disk; a run that was stopped is finished by the next command.
+- The **log object** holds `log/<n>.jsonl` per event, plus `stamps/<n>.tsr`, device signatures and statements. Each **capture object** (`urn:uuid:<captureId>`) holds the capture folder unchanged and the chain of custody as `custody/<n>.json` with its stamps.
+- Commands name captures as before: `print-to-pdf custody ~/Cases/Port/2026-…__ptp …`, `validate ~/Cases/Port`, `search --case`, `case report`.
+- `case check` also checks the whole storage (inventories, the checksum of every file, nothing foreign) and reports objects that were never taken in.
+- **Checking without print-to-pdf:** check `ocfl/` with an OCFL validator (for example `ocfl-py` or `rocfl`); checksums with `sha256sum`, stamps with `openssl ts -verify`. The validators give a note W004 (SHA-512 recommended): the case uses SHA-256 on purpose, like all captures.
+- **Older cases** (before 0.26, with `case-log.jsonl` next to the capture folders) can still be checked but no longer extended. Move them with `print-to-pdf case migrate <old case> <new folder>`; log, stamps, chains and device signatures stay unchanged. A case with a signing key needs `--signing-passphrase`, because the new `case.json` is confirmed. The old case stays until you delete it.
+- Encrypting and opening use a private working folder in the system's temporary folder; `case open` makes the opened copy a case stored in OCFL.
 
 #### Devices, device signatures and the case signing key
 

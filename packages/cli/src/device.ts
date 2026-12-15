@@ -248,9 +248,11 @@ export function deviceRecordName(deviceId: string): string {
  * Security/quality: Unreadable or unparsable files count as absent; the
  *   form is checked by checkLineSignature.
  */
-export async function readLineSignature(folder: string, seq: number, deviceId: string): Promise<{ signature?: unknown; record?: DeviceRecord }> {
+export async function readLineSignature(folder: string | ((name: string) => Promise<Uint8Array | undefined>), seq: number, deviceId: string): Promise<{ signature?: unknown; record?: DeviceRecord }> {
+  const readName = typeof folder === 'string' ? (name: string) => readFile(join(folder, name)).then((b) => new Uint8Array(b), () => undefined) : folder;
   const parse = async (name: string): Promise<unknown> => {
-    const text = await readFile(join(folder, name), 'utf8').catch(() => undefined);
+    const bytes = await readName(name);
+    const text = bytes === undefined ? undefined : new TextDecoder().decode(bytes);
     if (text === undefined) return undefined;
     try {
       return JSON.parse(text) as unknown;

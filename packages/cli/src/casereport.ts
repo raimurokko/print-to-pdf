@@ -43,7 +43,7 @@ import {
 } from '@print-to-pdf/core';
 import { launchChrome } from './browser.ts';
 import type { Proxy } from './netpath.ts';
-import { checkCase, readCase } from './case.ts';
+import { checkAnyCase, readAnyCase, type AnyCaseState } from './caseops.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
 import { settle } from './pdfa.ts';
 import { CollectionIndex, loadCollection, SearchError } from './search.ts';
@@ -118,14 +118,14 @@ async function printHtml(html: string, frame: { header: string; footer: string }
  */
 export async function caseReportInput(dir: string, options: { readonly locale: Locale; readonly lists?: TrustedLists; readonly now?: Date }): Promise<CaseReportInput> {
   if ((await isEncryptedCase(dir)) || (await hasEncryptedFiles(dir))) throw new SearchError('encrypted', dir);
-  let state: Awaited<ReturnType<typeof readCase>>;
+  let state: AnyCaseState;
   try {
-    state = await readCase(dir);
+    state = await readAnyCase(dir);
   } catch (error) {
     throw new SearchError('broken-case', (error as Error).message);
   }
   const lists = options.lists;
-  const check = await checkCase(dir, lists);
+  const check = await checkAnyCase(dir, lists);
   const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
   const collection = await loadCollection([dir], { withStamps: true, ...(anchors === undefined ? {} : { anchors }) });
   const label = FINDINGS[options.locale];
@@ -152,7 +152,7 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
         ...(e.location === undefined ? {} : { location: e.location }),
         ...(e.note === undefined ? {} : { note: e.note }),
         members: e.members,
-        stamped: await stat(join(dir, CASE_STAMP_FOLDER, `${e.seq}.tsr`)).then(() => true, () => false),
+        stamped: await state.logStamped(e.seq),
       })),
     );
     const now = options.now ?? new Date();
@@ -160,9 +160,9 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
       locale: options.locale,
       createdAt: formatIsoWithOffset(now, localOffsetMinutes(now)),
       tool: `${TOOL_NAME} ${TOOL_VERSION}`,
-      caseId: state.info.caseId,
-      ...(state.info.title === undefined ? {} : { caseTitle: state.info.title }),
-      caseCreatedAt: state.info.createdAt,
+      caseId: state.caseId,
+      ...(state.title === undefined ? {} : { caseTitle: state.title }),
+      caseCreatedAt: state.createdAt,
       check: { ok: check.ok, members: check.members, events: check.events, ...(check.root === undefined ? {} : { root: check.root }), stampsValid: check.stamps.valid, stampsInvalid: check.stamps.invalid, problems },
       captures: collection.captures.map((c, i) => {
         const mine = collection.selectors.filter((s) => hits.get(s)?.has(i) === true);

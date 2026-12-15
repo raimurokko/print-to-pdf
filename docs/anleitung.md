@@ -386,13 +386,13 @@ print-to-pdf case remove ~/Akten/Hafen 2026-…__ptp --note "doppelt"   # Austra
 print-to-pdf case check ~/Akten/Hafen                          # Akte vollständig prüfen
 ```
 
-- Jede Änderung ist ein Ereignis im **Akten-Protokoll** (`case-log.jsonl`): angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel (`case-log/<n>.tsr`).
+- Jede Änderung ist ein Ereignis im **Akten-Protokoll**: angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel. Wo das alles liegt, steht unten unter „Ablage nach OCFL“.
 - `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht. Die Kopie der Kette bekommt die Zeile `copied` (Ziel: diese Akte). Das Akten-Protokoll nennt den Stand der Kette. Ereignisse, die Sie danach mit `custody` an einen Beleg in der Akte hängen, vermerkt das Akten-Protokoll ebenfalls (`custody`). `case check` meldet, wenn eine Kette später gekürzt oder umgeschrieben wurde.
 - **Übergabe der ganzen Akte:** `case hand-over <Akte> --to <Empfänger>`, beim Empfänger `case receive <Akte>` (bei mehreren offenen Übergaben mit `--event`). `case check` zeigt offene Übergaben.
 - **Rollen:** `case role <Akte> --actor <Name> --role <Rolle>` weist eine Rolle zu, mit `--revoke` wird sie entzogen. `case check` gibt dann einen **Hinweis**, wenn jemand in einer Rolle handelt, die er zu der Zeit nicht hatte, oder wenn keine Person genannt ist. **Grenze:** Rollen werden festgehalten und geprüft, aber nicht erzwungen. Wer Schlüssel und Schreibzugriff hat, kann jede Rolle angeben. Die Prüfung macht Abweichungen sichtbar, verhindern kann sie sie nicht.
 - Die **private Aufzeichnung** (`…_private.json`) nimmt `case add` nur mit `--private-record` mit. Eine unverschlüsselte Akte wird so weitergegeben, wie sie ist; die Aufzeichnung enthält Rechner, Benutzer, Netz und vielleicht Ihren Klarnamen. Ohne die Option bleibt sie neben dem Beleg liegen, und das Werkzeug sagt es. Wer mit `--case` in eine unverschlüsselte Akte erfasst und `--private-record` angibt, bekommt eine Warnung: Verschlüsseln Sie die Akte vor der Weitergabe.
 - Bei `case init`, `add`, `remove` und `note` nennt `--actor`, wer handelt, und `--role` wahlweise die Rolle (`investigator`, `examiner`, `custodian`, `recipient`), wie bei der Verwahrkette (3.8). Beim Erfassen mit `--case` gilt die Rolle aus `--role`.
-- `case remove` **löscht nichts**, sondern vermerkt nur, mit Begründung. Den Ordner verschieben Sie danach selbst aus der Akte (mit seiner Verwahrkette `…_custody.jsonl` und `…_custody/`). Solange er noch in der Akte liegt, meldet die Prüfung das.
+- `case remove` **löscht nichts**, sondern vermerkt nur, mit Begründung. Der Beleg bleibt in der Ablage gespeichert (dort wird nie etwas gelöscht), zählt aber nicht mehr zur Akte. Derselbe Beleg lässt sich danach nicht erneut aufnehmen.
 - `case check` meldet: Belege, die fehlen, ohne ausgetragen zu sein; Belege in der Akte, die nie aufgenommen wurden; geänderte Belege; ungültige Zeitstempel; ein beschädigtes Protokoll. An ein beschädigtes Protokoll hängt das Werkzeug nichts mehr an.
 
 **Einen einzelnen Beleg weitergeben, ohne die Akte zu zeigen:**
@@ -403,6 +403,26 @@ print-to-pdf case verify-proof beweis.json 2026-…__ptp        # beim Empfänge
 ```
 
 Der Beweis zeigt, dass dieser Beleg zum Zeitpunkt des Ereignisses Teil der Akte war (mit dessen Zeitstempel), ohne die anderen Belege zu nennen. Mit `--event <n>` gilt er für ein früheres Ereignis. Aufbau: `schema/case-proof-v1.schema.json`; das Verfahren ist offen beschrieben und lässt sich auch mit anderen Werkzeugen nachrechnen.
+
+#### Ablage nach OCFL 1.1 und ältere Akten
+
+Ab Version 0.26 liegt eine unverschlüsselte Akte in einer offenen, genormten Ablage: **OCFL 1.1** (Oxford Common File Layout, https://ocfl.io/1.1/spec/). So bleibt sie auch in 20 Jahren mit fremden Werkzeugen prüfbar.
+
+```
+<Akte>/
+├── AKTE.txt      kurze Anleitung (DE/EN), wie man die Akte ohne print-to-pdf prüft
+├── case.json     Kennung, Titel, Ablage ("layout": "ocfl-1.1"), Kennung des Protokoll-Objekts
+├── selectors.json, case-report_*.pdf   Arbeitsmittel (nicht Teil der Belege)
+└── ocfl/         die Ablage: ein Objekt für das Akten-Protokoll, ein Objekt je Beleg
+```
+
+- **Nichts in `ocfl/` wird je geändert oder gelöscht.** Jeder Schritt (Erfassen, Aufnehmen, Verwahr-Ereignis, Notiz, Signieren, nachgeholter Stempel) ist eine neue **Version** eines Objekts. Ein Schritt wird erst sichtbar, wenn er vollständig auf der Platte ist; ein abgebrochener Lauf wird beim nächsten Befehl zu Ende geführt.
+- Das **Protokoll-Objekt** enthält je Ereignis `log/<n>.jsonl`, dazu `stamps/<n>.tsr`, Geräte-Signaturen und Aussagen. Jedes **Beleg-Objekt** (`urn:uuid:<captureId>`) enthält den Beleg-Ordner unverändert und die Verwahrkette als `custody/<n>.json` mit ihren Stempeln.
+- Befehle nennen Belege wie bisher: `print-to-pdf custody ~/Akten/Hafen/2026-…__ptp …`, `validate ~/Akten/Hafen`, `search --case`, `case report`.
+- `case check` prüft zusätzlich die ganze Ablage (Inventare, Prüfsummen jeder Datei, nichts Fremdes) und meldet Objekte, die nie aufgenommen wurden.
+- **Ohne print-to-pdf prüfen:** `ocfl/` mit einem OCFL-Prüfprogramm (z. B. `ocfl-py` oder `rocfl`); Prüfsummen mit `sha256sum`, Stempel mit `openssl ts -verify`. Die Prüfprogramme melden einen Hinweis W004 (SHA-512 empfohlen): Die Akte nutzt bewusst SHA-256, wie alle Belege.
+- **Ältere Akten** (vor 0.26, mit `case-log.jsonl` neben den Beleg-Ordnern) lassen sich weiter prüfen, aber nicht mehr ergänzen. Umziehen mit `print-to-pdf case migrate <alte Akte> <neuer Ordner>`; Protokoll, Stempel, Ketten und Geräte-Signaturen bleiben unverändert. Hat die Akte einen Signaturschlüssel, braucht es `--signing-passphrase`, denn die neue `case.json` wird bestätigt. Die alte Akte bleibt liegen, bis Sie sie löschen.
+- Verschlüsseln und Öffnen nutzen einen privaten Zwischenordner im System-Temp-Ordner; `case open` legt die geöffnete Kopie als OCFL-Akte an.
 
 #### Geräte, Geräte-Signatur und Signaturschlüssel der Akte
 

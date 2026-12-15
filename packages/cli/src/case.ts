@@ -64,7 +64,7 @@ import type { TrustedLists } from './trustedlist.ts';
 
 /** Why a case operation failed; the message names files, never content. */
 export class CaseError extends Error {
-  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device';
+  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy';
   constructor(reason: CaseError['reason'], message: string) {
     super(message);
     this.name = 'CaseError';
@@ -73,7 +73,7 @@ export class CaseError extends Error {
 }
 
 /** Contents of case.json. */
-interface CaseInfo {
+export interface CaseInfo {
   readonly schema: 'print-to-pdf/case';
   readonly schemaVersion: 1;
   readonly caseId: string;
@@ -83,7 +83,7 @@ interface CaseInfo {
 }
 
 /** Current time as ISO 8601 with offset. */
-function iso(now: Date): string {
+export function iso(now: Date): string {
   return formatIsoWithOffset(now, localOffsetMinutes(now));
 }
 
@@ -178,7 +178,7 @@ async function chainHead(dir: string, folder: string, captureId: string): Promis
  * Security/quality: Never adds a name or role on its own; the role is
  *   checked again when the line is built (nextCaseLine).
  */
-function who(options: { readonly actor?: string; readonly performerRole?: PerformerRole }): { actor?: string; performerRole?: PerformerRole } {
+export function who(options: { readonly actor?: string; readonly performerRole?: PerformerRole }): { actor?: string; performerRole?: PerformerRole } {
   return { ...(options.actor === undefined ? {} : { actor: options.actor }), ...(options.performerRole === undefined ? {} : { performerRole: options.performerRole }) };
 }
 
@@ -260,7 +260,7 @@ export async function signPlainCase(dir: string, passphrase: string, now: Date =
  *   not continue this device's pin (other fingerprint or shorter or
  *   changed log); leftovers alone do not stop it.
  */
-async function keyholderPreflight(dir: string, state: Awaited<ReturnType<typeof readCase>>, caseJson: Uint8Array, env: NodeJS.ProcessEnv): Promise<void> {
+export async function keyholderPreflight(dir: string, state: Awaited<ReturnType<typeof readCase>>, caseJson: Uint8Array, env: NodeJS.ProcessEnv): Promise<void> {
   const sig = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, registerSeqs(state.events));
   if (sig.problems.length > 0) throw new CaseError('broken', sig.problems.join('; '));
   const pin = (await readPin(plainPinId(state.info.caseId), await pinLocations(dir), env)).pin;
@@ -268,7 +268,7 @@ async function keyholderPreflight(dir: string, state: Awaited<ReturnType<typeof 
 }
 
 /** Line numbers of the device register lines of a case log. */
-function registerSeqs(events: readonly CaseEvent[]): number[] {
+export function registerSeqs(events: readonly CaseEvent[]): number[] {
   return events.filter((e) => e.action === 'device-added' || e.action === 'device-revoked').map((e) => e.seq);
 }
 
@@ -280,7 +280,7 @@ function registerSeqs(events: readonly CaseEvent[]): number[] {
  * Security/quality: Resolving a link that no longer exists falls back to
  *   the plain resolved path.
  */
-async function pinLocations(dir: string): Promise<string[]> {
+export async function pinLocations(dir: string): Promise<string[]> {
   return [...new Set([resolve(dir), await realpath(dir).catch(() => resolve(dir))])];
 }
 
@@ -412,7 +412,7 @@ export async function guardPlainCase(dir: string, options: { expectedFingerprint
  *   look like a replaced or rolled-back version of the other.
  * Security/quality: A fixed prefix, so no case identifier can collide.
  */
-function plainPinId(caseId: string): string {
+export function plainPinId(caseId: string): string {
   return `plain:${caseId}`;
 }
 
@@ -433,7 +433,7 @@ function normaliseDeviceFingerprint(text: string): string {
  * Why: These two values form the capture's leaf in the Merkle tree.
  * Security/quality: Untrusted file; only the two values are used.
  */
-async function memberOf(folder: string): Promise<CaseMember> {
+export async function memberOf(folder: string): Promise<CaseMember> {
   let manifest: Buffer;
   try {
     manifest = await readFile(join(folder, MANIFEST_NAME));
@@ -640,6 +640,8 @@ export interface CaseCheck {
   readonly roleHints?: readonly RoleHint[];
   /** Device signatures against the device register, if any device is involved. */
   readonly devices?: CaseDeviceReport;
+  /** For a case stored in OCFL: what the check of the storage root found. */
+  readonly storage?: { readonly objects: number; readonly problems: readonly string[] };
   /** Signing key and statements of the case, if it has a key (or problems). */
   readonly signatures?: PlainSignatureCheck;
   /** Set when a fingerprint was given and the case's does not match. */
@@ -771,7 +773,7 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
  */
 export function onlyDeviceFindings(check: CaseCheck): boolean {
   return (
-    check.problem === undefined && check.missing.length === 0 && check.unlisted.length === 0 && check.changed.length === 0 && check.invalid.length === 0 && check.stamps.invalid === 0 &&
+    check.problem === undefined && (check.storage?.problems ?? []).length === 0 && check.missing.length === 0 && check.unlisted.length === 0 && check.changed.length === 0 && check.invalid.length === 0 && check.stamps.invalid === 0 &&
     (check.custodyMismatch ?? []).length === 0 && (check.signatures?.problems ?? []).length === 0 && check.fingerprintMismatch === undefined && (check.devices?.problems ?? []).length > 0
   );
 }
@@ -800,7 +802,7 @@ export interface CaseDeviceReport {
  *   Unregistered devices are a hint, not an error, because a device may be
  *   registered after its first captures.
  */
-function deviceReport(events: readonly CaseEvent[], signed: ReadonlyArray<SignedLine & { readonly where: string; readonly publicKey?: string }>, problems: readonly string[], logStampAt: ReadonlyMap<number, Date>): CaseDeviceReport {
+export function deviceReport(events: readonly CaseEvent[], signed: ReadonlyArray<SignedLine & { readonly where: string; readonly publicKey?: string }>, problems: readonly string[], logStampAt: ReadonlyMap<number, Date>): CaseDeviceReport {
   const register = deviceRegister(events).devices;
   const out = [...problems];
   const unregistered = new Map<string, string>();

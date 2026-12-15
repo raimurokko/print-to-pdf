@@ -25,11 +25,34 @@ import { checkLineSignature, deviceFingerprint, readLineSignature } from './devi
 /** Ending of a capture packed as ZIP (see --bundle zip). */
 export const BUNDLE_ZIP_ENDING = '.zip';
 
-/** Read access to the files of one capture, in a folder or in a ZIP. */
+/**
+ * Reads a file that lies next to a capture folder (its chain of custody,
+ * the stamp folder "<id>_custody/…", the private record) by its name
+ * relative to that place.
+ */
+export type SideReader = (name: string) => Promise<Uint8Array | undefined>;
+
+/** Read access to the files of one capture, in a folder, a ZIP or a case. */
 export interface CaptureSource {
   readonly id: string;
   readonly names: readonly string[];
   read(name: string): Promise<Uint8Array | undefined>;
+  /** Files next to the capture; for folders and ZIPs the parent folder. */
+  readonly side?: SideReader;
+}
+
+/**
+ * What: A side reader for a folder on disk.
+ * Why: Folders and ZIPs keep their chain and private record next to them.
+ * Security/quality: Names may hold one "/" (into "<id>_custody/") and no
+ *   "..", so reading never leaves the folder.
+ */
+export function folderSide(dir: string): SideReader {
+  return async (name) => {
+    const parts = name.split('/');
+    if (parts.length > 2 || parts.some((p) => p === '' || p === '.' || p === '..' || p.includes('\\'))) return undefined;
+    return readFile(join(dir, ...parts)).then((b) => new Uint8Array(b), () => undefined);
+  };
 }
 
 /**
@@ -176,7 +199,7 @@ export interface SignedLine {
  *   problem, never a silent "unsigned". Returns the device's record on
  *   success.
  */
-export async function lineDeviceProblem(folder: string, seq: number, line: string): Promise<{ problem?: string; record?: DeviceRecord }> {
+export async function lineDeviceProblem(folder: string | SideReader, seq: number, line: string): Promise<{ problem?: string; record?: DeviceRecord }> {
   let device: unknown;
   try {
     device = (JSON.parse(line) as { device?: unknown }).device;
@@ -205,7 +228,7 @@ export async function lineDeviceProblem(folder: string, seq: number, line: strin
  *   with receipts held by others.
  */
 export async function checkCustodyStamps(
-  side: string,
+  sideOrFolder: string | SideReader,
   id: string,
   chain: string,
   custody: NonNullable<FolderCheck['custody']>,
@@ -215,6 +238,8 @@ export async function checkCustodyStamps(
     (await verifyTimeStamp(tsr, digest, undefined, anchors)).token.genTime,
 ): Promise<NonNullable<FolderCheck['custody']>> {
   const lines = chain.split('\n').filter((l) => l !== '');
+  const side = typeof sideOrFolder === 'string' ? folderSide(sideOrFolder) : sideOrFolder;
+  const stampFile = (name: string) => side(`${custodyStampFolder(id)}/${name}`);
   const anchors = lists === undefined ? undefined : (c: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(c);
   let stamped = 0;
   let extraInvalid = 0;
@@ -225,13 +250,13 @@ export async function checkCustodyStamps(
   const signedLines: SignedLine[] = [];
   for (const [index, line] of lines.entries()) {
     const seq = index + 1;
-    const signed = await lineDeviceProblem(join(side, custodyStampFolder(id)), seq, line);
+    const signed = await lineDeviceProblem(stampFile, seq, line);
     if (signed.problem !== undefined) return { ...custody, status: 'invalid', stamped, problem: signed.problem };
     let provenAt: Date | undefined;
     // Further stamps from other authorities (--timestamp-all) must each fit
     // the line; a bad one is counted and reported, the main one decides.
     for (let n = 2; n <= MAX_EVENT_STAMPS; n += 1) {
-      const more = await readFile(join(side, custodyStampFolder(id), custodyStampName(seq, n))).catch(() => undefined);
+      const more = await stampFile(custodyStampName(seq, n));
       if (more === undefined) continue;
       await verify(new Uint8Array(more), createHash('sha256').update(line, 'utf8').digest(), anchors).catch(() => {
         extraInvalid += 1;
@@ -239,7 +264,7 @@ export async function checkCustodyStamps(
     }
     // A stamp added later only shows that the line existed by then; it is
     // checked against its line but kept out of the order check.
-    const lateTsr = await readFile(join(side, custodyStampFolder(id), custodyLateStampName(seq))).catch(() => undefined);
+    const lateTsr = await stampFile(custodyLateStampName(seq));
     if (lateTsr !== undefined) {
       const fits = await verify(new Uint8Array(lateTsr), createHash('sha256').update(line, 'utf8').digest(), anchors).then((t) => t, () => undefined);
       if (fits !== undefined) {
@@ -247,7 +272,7 @@ export async function checkCustodyStamps(
         provenAt = fits;
       } else lateInvalid += 1;
     }
-    const tsr = await readFile(join(side, custodyStampFolder(id), custodyStampName(seq))).catch(() => undefined);
+    const tsr = await stampFile(custodyStampName(seq));
     const note = (at: Date | undefined): void => {
       if (signed.record !== undefined) signedLines.push({ seq, deviceId: signed.record.deviceId, fingerprint: deviceFingerprint(signed.record), ...(at === undefined ? {} : { provenAt: at }) });
     };
@@ -277,10 +302,11 @@ export async function checkCustodyStamps(
  * Why: See module comment.
  * Security/quality: Every problem is reported, none stops the check.
  */
-export async function checkFolder(folder: string, validator?: Validator, lists?: TrustedLists): Promise<FolderCheck> {
+export async function checkFolder(folderOrSource: string | { readonly label: string; readonly source: CaptureSource }, validator?: Validator, lists?: TrustedLists): Promise<FolderCheck> {
   let source: CaptureSource;
+  const folder = typeof folderOrSource === 'string' ? folderOrSource : folderOrSource.label;
   try {
-    source = await openCapture(folder);
+    source = typeof folderOrSource === 'string' ? await openCapture(folderOrSource) : folderOrSource.source;
   } catch (error) {
     const id = basename(folder);
     return { folder, id, ok: false, checkedFiles: 0, missing: [], changed: [], unlisted: [], pdfa: [], timestamp: { status: 'none' }, problem: (error as Error).message };
@@ -380,9 +406,10 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
   }
   // Chain of custody and private record live next to the folder; both are
   // optional, but if present they must fit this capture.
-  const side = dirname(folder);
+  const side = source.side ?? folderSide(dirname(folder));
   let custody: FolderCheck['custody'];
-  const chain = await readFile(join(side, custodyFileName(id)), 'utf8').catch(() => undefined);
+  const chainBytes = await side(custodyFileName(id));
+  const chain = chainBytes === undefined ? undefined : new TextDecoder().decode(chainBytes);
   if (chain !== undefined) {
     const result = await checkCustody(chain, {
       ...(captureId === undefined ? {} : { captureId }),
@@ -400,7 +427,7 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
   }
   let privateRecord: FolderCheck['privateRecord'];
   if (commitment !== undefined) {
-    const bytes = await readFile(join(side, `${id}_private.json`)).catch(() => undefined);
+    const bytes = await side(`${id}_private.json`);
     privateRecord = bytes === undefined ? 'not-present' : createHash('sha256').update(bytes).digest('hex') === commitment ? 'matches' : 'differs';
   }
   // The stamp summary is written after the stamp and not covered by it.

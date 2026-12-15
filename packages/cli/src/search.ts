@@ -40,7 +40,7 @@ import {
   type EvidenceRecord,
   type Selector,
 } from '@print-to-pdf/core';
-import { readCase } from './case.ts';
+import { readAnyCase, type AnyCaseState } from './caseops.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
 import { captureFolders, openCapture } from './check.ts';
 import type { AnchorSource } from './timestamp.ts';
@@ -134,11 +134,11 @@ function refang(value: string): string {
  * Security/quality: The record and the article must have the hash the
  *   manifest lists; otherwise the capture is skipped as "changed".
  */
-async function readOne(path: string, anchors: AnchorSource | undefined, withStamp: boolean): Promise<CollectedCapture | SkippedCapture> {
+async function readOne(path: string, anchors: AnchorSource | undefined, withStamp: boolean, given?: () => Promise<Awaited<ReturnType<typeof openCapture>>>): Promise<CollectedCapture | SkippedCapture> {
   const id = basename(path);
   let source: Awaited<ReturnType<typeof openCapture>>;
   try {
-    source = await openCapture(path);
+    source = given === undefined ? await openCapture(path) : await given();
   } catch {
     return { id, reason: 'unreadable' };
   }
@@ -225,27 +225,34 @@ export async function loadCollection(paths: readonly string[], options: { readon
   const onlyCase = paths.length === 1 ? paths[0] : undefined;
   if (onlyCase !== undefined && ((await isEncryptedCase(onlyCase)) || (await hasEncryptedFiles(onlyCase)))) throw new SearchError('encrypted', onlyCase);
   if (onlyCase !== undefined && (await isCase(onlyCase))) {
-    let state: Awaited<ReturnType<typeof readCase>>;
+    let state: AnyCaseState;
     try {
-      state = await readCase(onlyCase);
+      state = await readAnyCase(onlyCase);
     } catch (error) {
       throw new SearchError('broken-case', (error as Error).message);
     }
-    const present = new Set((await captureFolders(onlyCase)).map((p) => basename(p)));
-    for (const m of state.members) {
-      if (!present.has(m.folder)) skipped.push({ id: m.folder, reason: 'missing' });
-      else add(await readOne(join(onlyCase, m.folder), options.anchors, options.withStamps === true));
+    // A case stored in OCFL is read through its store (members only, every
+    // file digest-checked); the folder layout from its folders.
+    const store = state.store;
+    if (store !== undefined) {
+      for (const m of state.members) add(await readOne(join(onlyCase, m.folder), options.anchors, options.withStamps === true, () => store.captureSource(m)));
+    } else {
+      const present = new Set((await captureFolders(onlyCase)).map((p) => basename(p)));
+      for (const m of state.members) {
+        if (!present.has(m.folder)) skipped.push({ id: m.folder, reason: 'missing' });
+        else add(await readOne(join(onlyCase, m.folder), options.anchors, options.withStamps === true));
+      }
+      const members = new Set(state.members.map((m) => m.folder));
+      for (const name of present) if (!members.has(name)) skipped.push({ id: name, reason: 'not-in-case' });
     }
-    const members = new Set(state.members.map((m) => m.folder));
-    for (const name of present) if (!members.has(name)) skipped.push({ id: name, reason: 'not-in-case' });
     return {
       kind: 'case',
       roots: [onlyCase],
-      caseId: state.info.caseId,
-      ...(state.info.title === undefined ? {} : { caseTitle: state.info.title }),
+      caseId: state.caseId,
+      ...(state.title === undefined ? {} : { caseTitle: state.title }),
       captures,
       skipped,
-      selectors: await readCaseSelectors(onlyCase, state.info.caseId),
+      selectors: await readCaseSelectors(onlyCase, state.caseId),
     };
   }
   for (const p of paths) {

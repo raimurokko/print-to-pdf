@@ -20,7 +20,7 @@ import { buildPdfA3, settlePdfA2 } from './pdfa.ts';
 import { findValidator, type Validator } from './validate.ts';
 import { syncClock, TIME_SOURCES } from './timesync.ts';
 import { loadExtractor } from './extractor.ts';
-import { captureFolders, checkFolder } from './check.ts';
+import { captureFolders, checkFolder, type CaptureSource } from './check.ts';
 import { buildWacz } from './warc.ts';
 import { describeRef, readSecret, resolveCredentials, SecretError, type Credentials } from './secrets.ts';
 import { checkWaczSignature, loadWaczKey, publicKeyOf, waczSigner, WACZ_SIGNING_STANDARD, writeNewWaczKey } from './waczsign.ts';
@@ -28,7 +28,10 @@ import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts'
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
-import { addToCase, CaseError, caseDevice, guardPlainCase, caseTransfer, checkCase, signPlainCase, checkProof, initCase, proveInCase, readCase, recordCaptured, recordChainHead, removeOrNote } from './case.ts';
+import { CaseError, checkProof, initCase, readCase } from './case.ts';
+import { checkAnyCase, guardAnyCase, isAnyPlainCase, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
+import { isOcflCase, type CaseStore } from './casestore.ts';
+import { importCapture, importLegacyCase, initOcflCase, materialiseCase, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { removeOnSignal } from './cleanup.ts';
@@ -587,7 +590,8 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       if (c.sub === 'sign' && !(await isEncryptedCase(c.target)) && !(await hasEncryptedFiles(c.target))) {
         // A plain case: its own signing key (made on first use).
         if (c.signingPassphrase === undefined) throw new PlainSignError('no-key', c.target);
-        const r = await signPlainCase(c.target, (await readSecret(c.signingPassphrase, env)).value);
+        await requireOcflCase(c.target);
+        const r = await ocflSign(c.target, (await readSecret(c.signingPassphrase, env)).value);
         io.out(m.plainSigned(r.fingerprint, r.seq, r.created));
         emit('case', { action: 'sign', fingerprint: r.fingerprint, seq: r.seq, newKey: r.created });
         return EXIT.ok;
@@ -649,8 +653,16 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       }
       if (c.sub === 'encrypt' || c.sub === 'open') {
         if (c.sub === 'encrypt') {
-          const made = await encryptCase(
-            c.target,
+          // A case stored in OCFL is written out in the exchange layout in a
+          // private temporary folder first (removed afterwards, also on
+          // Ctrl+C); an older case is encrypted as it is.
+          const source = (await isOcflCase(c.target)) ? await mkdtemp(join(tmpdir(), 'ptp-case-')) : undefined;
+          const forgetSource = source === undefined ? () => undefined : removeOnSignal(source);
+          let made: Awaited<ReturnType<typeof encryptCase>>;
+          try {
+            if (source !== undefined) await materialiseCase(c.target, join(source, 'case'));
+            made = await encryptCase(
+            source === undefined ? c.target : join(source, 'case'),
             c.args[0] as string,
             {
               recipients: await recipientsOf(c.recipients ?? []),
@@ -660,6 +672,10 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             lists,
             env,
           );
+          } finally {
+            if (source !== undefined) await rm(source, { recursive: true, force: true });
+            forgetSource();
+          }
           await afterEncrypt(made, c.args[0] as string, false);
           io.out(m.caseEncrypted(c.args[0] as string, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
           // Case reports are derived and not part of the encrypted case
@@ -674,9 +690,18 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (k.rolledBack || (k.given === undefined && k.otherCasesThere)) io.err(m.openReplacedWarning);
           return k.anchor;
         });
-        const opened = await openAndRecord(
+        // The opened copy is made in the exchange layout in a private
+        // temporary folder and then taken into a new case stored in OCFL at
+        // the target; the temporary folder is removed afterwards.
+        // The target must be new or empty before the opening is recorded.
+        if ((await readdir(c.args[0] as string).catch(() => [] as string[])).some((n) => !n.startsWith('.'))) throw new CaseError('exists', c.args[0] as string);
+        const openTmp = await mkdtemp(join(tmpdir(), 'ptp-case-'));
+        const forgetOpen = removeOnSignal(openTmp);
+        let opened: Awaited<ReturnType<typeof openAndRecord>>;
+        try {
+        opened = await openAndRecord(
           c.target,
-          c.args[0] as string,
+          join(openTmp, 'case'),
           {
             ...(await (async () => {
               // Secrets from references and key files: age identities, key
@@ -698,6 +723,11 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           },
           env,
         );
+        await importLegacyCase(join(openTmp, 'case'), c.args[0] as string, { ...(lists === undefined ? {} : { lists }), env });
+        } finally {
+          await rm(openTmp, { recursive: true, force: true });
+          forgetOpen();
+        }
         for (const e of opened.recorded ?? []) io.out(m.caseOpenRecorded(e.action, e.seq));
         if (opened.notRecorded !== undefined) io.err(m.caseOpenNotRecorded(opened.notRecorded));
         else if (options.timestamp) io.out(m.caseEventNotStamped);
@@ -708,8 +738,18 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         emit('case', { action: 'open', members: opened.members, root: opened.root, ...(opened.recorded === undefined ? {} : { recorded: opened.recorded.map((e) => ({ action: e.action, seq: e.seq, sha256: e.sha256 })) }), ...(opened.notRecorded === undefined ? {} : { notRecorded: opened.notRecorded }) });
         return EXIT.ok;
       }
+      if (c.sub === 'migrate') {
+        // An older case (folder layout) is copied into a new case stored in
+        // OCFL; the old folder stays until the user removes it.
+        const passphrase = c.signingPassphrase === undefined ? undefined : (await readSecret(c.signingPassphrase, env)).value;
+        const r = await importLegacyCase(c.target, c.args[0] as string, { ...(lists === undefined ? {} : { lists }), ...(passphrase === undefined ? {} : { signingPassphrase: passphrase }), env, note: 'Moved into OCFL storage (case migrate)' });
+        io.out(m.caseMigrated(c.target, c.args[0] as string, r.members, r.events));
+        if (r.fingerprint !== undefined) io.out(m.plainSigned(r.fingerprint, r.events, false));
+        emit('case', { action: 'migrate', members: r.members, events: r.events, ...(r.fingerprint === undefined ? {} : { fingerprint: r.fingerprint }) });
+        return EXIT.ok;
+      }
       if (c.sub === 'check') {
-        const r = await checkCase(c.target, lists, options.caseFingerprint);
+        const r = await checkAnyCase(c.target, lists, options.caseFingerprint);
         if (r.ok) io.out(m.caseCheckOk(r.members, r.events, r.root ?? '', r.stamps.valid));
         else {
           io.err(m.caseCheckBad);
@@ -756,7 +796,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       }
       if (c.sub === 'prove') {
         // The proof goes to standard output, ready to be saved to a file.
-        const proof = await proveInCase(c.target, c.args[0] as string, c.event);
+        const proof = await proveAnyCase(c.target, c.args[0] as string, c.event);
         streams.out(JSON.stringify(proof, null, 2));
         return EXIT.ok;
       }
@@ -789,7 +829,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         const lockIt = (c.recipients ?? []).length > 0 || c.passphrase !== undefined || c.shares !== undefined;
         if (!lockIt) {
           const signingPassphrase = c.signingPassphrase === undefined ? undefined : (await readSecret(c.signingPassphrase, env)).value;
-          const r = await initCase(c.target, { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }), ...(signingPassphrase === undefined ? {} : { signingPassphrase }) });
+          const r = await initOcflCase(c.target, { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }), ...(signingPassphrase === undefined ? {} : { signingPassphrase }) });
           io.out(m.caseOpened(c.target, r.caseId));
           done(r);
           if (r.fingerprint !== undefined) io.out(m.plainSigned(r.fingerprint, 1, true));
@@ -827,7 +867,8 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       }
       if (c.sub === 'add') {
         for (const capture of c.args) {
-          const r = await addToCase(c.target, capture, { ...who, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }), ...(lists === undefined ? {} : { lists }), ...(c.withPrivateRecord === true ? { withPrivateRecord: true } : {}) });
+          await requireOcflCase(c.target);
+          const r = await importCapture(c.target, capture, { copied: true, ...who, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }), ...(lists === undefined ? {} : { lists }), ...(c.withPrivateRecord === true ? { withPrivateRecord: true } : {}) });
           // The private record stays where it is unless asked for: an
           // unencrypted case is handed on as it is.
           if (r.privateRecordLeft === true) io.err(m.casePrivateRecordLeft(basename(capture)));
@@ -888,12 +929,14 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         const passphrase = (await readSecret(c.signingPassphrase, env)).value;
         if (d.action === 'add') {
           const record = await deviceRecordFile(d.file);
-          const r = await caseDevice(c.target, 'add', { ...who, passphrase, record, kinds: d.kinds, ...(d.label === undefined ? {} : { label: d.label }), ...(c.to === undefined ? {} : { person: c.to }), ...(c.confirm === undefined ? {} : { confirm: c.confirm }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) });
+          await requireOcflCase(c.target);
+          const r = await ocflDevice(c.target, 'add', { ...who, passphrase, record, kinds: d.kinds, ...(d.label === undefined ? {} : { label: d.label }), ...(c.to === undefined ? {} : { person: c.to }), ...(c.confirm === undefined ? {} : { confirm: c.confirm }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) });
           done(r);
           io.out(m.caseDeviceAdded(r.event.seq, r.fingerprint ?? ''));
           return EXIT.ok;
         }
-        const r = await caseDevice(c.target, 'revoke', { ...who, passphrase, deviceId: d.deviceId, reason: d.reason, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) });
+        await requireOcflCase(c.target);
+        const r = await ocflDevice(c.target, 'revoke', { ...who, passphrase, deviceId: d.deviceId, reason: d.reason, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) });
         done(r);
         io.out(m.caseDeviceRevoked(r.event.seq, d.deviceId));
         return EXIT.ok;
@@ -902,7 +945,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // Hand-over, receipt and roles of a plain case.
         const action = c.sub === 'hand-over' ? 'handed-over' : c.sub === 'receive' ? 'received' : c.revoke === true ? 'role-revoked' : 'role-assigned';
         done(
-          await caseTransfer(c.target, action, {
+          await ocflTransfer(c.target, action, {
             ...who,
             ...(c.note === undefined ? {} : { note: c.note }),
             ...(c.to === undefined ? {} : { target: c.to }),
@@ -913,7 +956,8 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         );
         return EXIT.ok;
       }
-      done(await removeOrNote(c.target, c.sub === 'remove' ? 'removed' : 'note', { ...who, ...(c.args[0] === undefined ? {} : { which: c.args[0] }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) }));
+      await requireOcflCase(c.target);
+      done(await ocflRemoveOrNote(c.target, c.sub === 'remove' ? 'removed' : 'note', { ...who, ...(c.args[0] === undefined ? {} : { which: c.args[0] }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) }));
       return EXIT.ok;
     } catch (error) {
       const text =
@@ -973,7 +1017,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       if (receipt !== undefined) {
         const inside = (dir: string): boolean => resolve(receipt).startsWith(`${resolve(dir)}/`) || resolve(receipt).startsWith(`${resolve(dir)}\\`);
         const exists = await stat(receipt).then(() => true, () => false);
-        if (exists || inside(target) || ((await isPlainCase(dirname(target))) && inside(dirname(target)))) {
+        if (exists || inside(target) || ((await isAnyPlainCase(dirname(target))) && inside(dirname(target)))) {
           io.err(m.receiptRefused(receipt));
           emit('error', { code: 'usage', message: m.receiptRefused(receipt) });
           return EXIT.usage;
@@ -981,12 +1025,12 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       }
       // A capture inside an unencrypted case also moves the case log on.
       const side = dirname(target);
-      const recordHead = (await isPlainCase(side)) ? recordChainHead : undefined;
+      const recordHead = (await isAnyPlainCase(side)) ? recordAnyChainHead : undefined;
       // The same checks as for a capture into the case: signatures, pin, and
       // no writing by a device the case revoked.
       if (recordHead !== undefined) {
         try {
-          const guard = await guardPlainCase(side, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, highRisk: options.profile === 'high-risk', env });
+          const guard = await guardAnyCase(side, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, highRisk: options.profile === 'high-risk', env });
           if (guard.unregistered === true) io.err(m.deviceNotRegistered);
         } catch (error) {
           const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : m.cannotRead(side, reason(error, ''));
@@ -1027,9 +1071,15 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
   if (options.command === 'validate') {
     const target = resolveOutDir(options.input ?? options.outDir, process.cwd());
-    let folders: string[];
+    let folders: Array<string | { readonly label: string; readonly source: CaptureSource }>;
     try {
-      folders = await captureFolders(target);
+      // In a case stored in OCFL the members are read from their objects
+      // (the storage root itself is checked by "case check").
+      if (await isOcflCase(target)) {
+        const state = await readAnyCase(target);
+        const store = state.store as CaseStore;
+        folders = await Promise.all(state.members.map(async (mem) => ({ label: join(target, mem.folder), source: await store.captureSource(mem) })));
+      } else folders = await captureFolders(target);
     } catch (error) {
       io.err(m.cannotRead(target, reason(error, '')));
       emit('error', { code: 'usage', message: m.cannotRead(target, reason(error, '')) });
@@ -1136,6 +1186,9 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   // case are made in a private working folder inside it, locked into the
   // case right away and removed; no key that opens the case is needed.
   let encryptedCase = false;
+  // A case stored in OCFL: captures are saved in a private working folder
+  // and then taken into the case as objects (see importCapture).
+  let ocflCase = false;
   let caseIdOfCase = '';
   let casePin: Pin | undefined;
   let caseExpected: string | undefined;
@@ -1190,8 +1243,12 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       else {
         // A plain case with a signing key is checked like an encrypted one
         // (signatures, fingerprint, pin); a device it revoked is refused.
-        const guard = await guardPlainCase(options.caseDir, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, highRisk: options.profile === 'high-risk', env });
+        const guard = await guardAnyCase(options.caseDir, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, highRisk: options.profile === 'high-risk', env });
         if (guard.unregistered === true) io.err(m.deviceNotRegistered);
+        ocflCase = true;
+        // A case keeps each capture as its own stored folder; a ZIP would
+        // only be unpacked again.
+        if (options.bundle === 'zip') io.err(m.caseZipIgnored);
         // In an unencrypted case the private record lies inside the case and
         // travels with it when the case is passed on; say so before saving.
         if (options.privateRecord) io.err(m.casePrivateRecordInPlainCase);
@@ -1289,7 +1346,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   if (level.defaults.spotlightAdvice && process.platform === 'darwin' && !spotlightSkips(folder)) io.err(m.spotlightAdvice);
   let forgetWork = (): void => undefined;
   try {
-    if (encryptedCase) {
+    if (encryptedCase || ocflCase) {
       // Plain working folders left by an earlier run that was cut short.
       // Plain working folders older than an hour are most likely left by a
       // run that was cut short (a run still going would be younger).
@@ -1680,7 +1737,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         saved += 1;
         // Inside an encrypted case each capture is packed and encrypted
         // anyway; a plain ZIP first would only remove the folder it needs.
-        const zipPath = options.bundle === 'zip' && !encryptedCase ? await packBundle(bundle) : undefined;
+        const zipPath = options.bundle === 'zip' && !encryptedCase && !ocflCase ? await packBundle(bundle) : undefined;
         io.out(zipPath === undefined ? m.saved(`${bundle.id}/${bundle.pdfName}`) : m.saved(`${bundle.id}.zip`));
         if (options.caseDir !== undefined && encryptedCase) {
           // Locked into the encrypted case and removed from the working
@@ -1706,11 +1763,15 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           // Taken into the case right after saving; a failure here is
           // reported, the capture itself stays.
           try {
-            const r = await recordCaptured(options.caseDir, bundle.id, { ...(options.collector === undefined ? {} : { actor: options.collector }), ...(options.performerRole === undefined ? {} : { performerRole: options.performerRole }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists, options.timestampAll) } : {}) });
+            const r = await importCapture(options.caseDir, bundle.folder, { copied: false, withPrivateRecord: options.privateRecord, ...(options.collector === undefined ? {} : { actor: options.collector }), ...(options.performerRole === undefined ? {} : { performerRole: options.performerRole }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists, options.timestampAll) } : {}), ...(options.trustedList ? { lists: indexLists } : {}) });
+            // Taken in: the working copy goes (the case holds it now).
+            await rm(bundle.folder, { recursive: true, force: true });
+            for (const n of await readdir(folder)) if (n.startsWith(`${bundle.id}_`)) await rm(join(folder, n), { recursive: true, force: true });
             io.out(`      ${m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root)}`);
             if (r.stampedAt !== undefined) io.out(m.caseStamped(r.event.seq, formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
             if (r.stampFailed === true) io.err(m.caseStampFailed(r.event.seq));
           } catch (error) {
+            appendFailed = true;
             io.err(error instanceof CaseError ? m.caseProblem(error.reason, error.message) : reason(error, ''));
           }
         }
@@ -1719,7 +1780,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           finalUrl: capture.finalUrl,
           title: capture.title,
           id: bundle.id,
-          ...(zipPath === undefined ? { folder: bundle.folder } : { zip: zipPath }),
+          ...(zipPath === undefined ? { folder: ocflCase ? join(options.caseDir as string, bundle.id) : bundle.folder } : { zip: zipPath }),
           retrievedAt: bundle.record.retrieval.retrievedAt,
           files: bundle.files.map((f) => ({ path: f.path, role: f.role, sha256: f.sha256, sizeBytes: f.sizeBytes, ...(f.pdfa === undefined ? {} : { pdfa: f.pdfa }) })),
           ...(bundle.timestampedAt === undefined ? {} : { timestampedAt: formatIsoWithOffset(bundle.timestampedAt, localOffsetMinutes(bundle.timestampedAt)) }),
@@ -1764,9 +1825,9 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     }
   } finally {
     await browser.close().catch(() => undefined);
-    // The working folder of an encrypted case is removed if it is empty of
-    // captures; a capture that could not be locked stays and is reported.
-    if (encryptedCase) {
+    // The working folder of a case is removed if it is empty of captures;
+    // a capture that could not be taken in stays and is reported.
+    if (encryptedCase || ocflCase) {
       const left = (await readdir(folder).catch(() => [] as string[])).filter((n) => n !== 'index.jsonl');
       if (!appendFailed && left.length === 0) await rm(folder, { recursive: true, force: true });
       else io.err(m.workLeft(folder));
@@ -1775,9 +1836,9 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   }
 
   io.out('');
-  io.out(m.summary(saved, failures.length, encryptedCase ? (options.caseDir as string) : folder));
+  io.out(m.summary(saved, failures.length, encryptedCase || ocflCase ? (options.caseDir as string) : folder));
   // For an encrypted case the working folder is gone; name the case.
-  emit('summary', { saved, failed: failures.length, outDir: encryptedCase ? (options.caseDir as string) : folder });
+  emit('summary', { saved, failed: failures.length, outDir: encryptedCase || ocflCase ? (options.caseDir as string) : folder });
   if (failures.length > 0) {
     io.out(m.failedHeading);
     for (const f of failures) io.out(`  - ${f.url}\n    ${f.reason}`);
