@@ -123,6 +123,7 @@ Die Erweiterung sichert die Seite **so, wie sie im Browser der Person gerade gel
 | `capture-report.md` | Technischer Bericht (Annex-IV-Aufbau). |
 | *neben dem Ordner:* `…_custody.jsonl` | Verwahrkette: Erfassung und alle späteren Ereignisse. |
 | *nur in einer Akte:* `case.json`, `case-log.jsonl`, `case-log/<n>.tsr` | Akte: Kennung, Protokoll aller Aufnahmen und Austragungen mit Merkle-Wurzel, Zeitstempel je Ereignis (Anleitung 3.10). |
+| *nur in einer Akte, Arbeitsmittel:* `selectors.json`, `case-report_….pdf` | Selektoren (Begriffe und Kennungen, deren Treffer markiert werden) und Fallbericht (PDF/A: Deckblatt mit Prüfergebnis, Belegliste mit Prüfsumme, Zeitstempel und Qualifikation, Selektor-Treffer, Protokoll, Verfahrenshinweis). Beide sind **keine Belege**: Sie stehen in keinem Manifest und nicht im Protokoll; jede Angabe im Bericht lässt sich an den Beleg-Ordnern nachprüfen. Die Suche schreibt nichts: Ihr Index entsteht im Arbeitsspeicher aus den Beleg-Ordnern (Anleitung 3.10). |
 | *neben dem Ordner, nur auf Wunsch:* `…_private.json` | Versiegelte interne Aufzeichnung (Abschnitt 6). Nicht zur Weitergabe. |
 | `manifest.json` | Prüfsummen aller oben genannten Dateien. |
 | `manifest.tsr` | Zeitstempel über `manifest.json`. |

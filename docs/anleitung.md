@@ -181,7 +181,8 @@ Ging etwas schief, steht unter **Fehlgeschlagen:** jede betroffene Adresse mit d
 | Option | Bedeutung | Beispiel |
 |---|---|---|
 | `--out <Ordner>` oder `-o` | Zielordner (wird angelegt, falls nötig) | `--out ~/Belege/Cyber` |
-| `--case <Akte>` | direkt in eine Akte speichern (statt `--out`), siehe 3.10 | `--case ~/Akten/Hafen` |
+| `--case <Akte>` | direkt in eine Akte speichern (statt `--out`); bei `search`: in dieser Akte suchen; siehe 3.10 | `--case ~/Akten/Hafen` |
+| `--limit <n>` | `search`: höchstens n Treffer zeigen (1–1000, Standard 50), siehe 3.10 | `--limit 10` |
 | `--profile <Stufe>` | Schutzstufe `standard`, `elevated` (erhöht) oder `high-risk` (hochrisiko), siehe 3.9; auch über die Variable `PRINT_TO_PDF_PROFILE` | `--profile elevated` |
 | `--allow-synced-folder` | auch in einen Cloud-Ordner speichern, den die Stufe sonst ablehnt, siehe 3.9 | |
 | `--case-fingerprint <Fingerabdruck>` | Fingerabdruck einer verschlüsselten Akte, auf anderem Weg erhalten; beim Erfassen auf dem Gerät gemerkt, siehe 3.10 | `--case-fingerprint ptp-fp1-abcd-…` |
@@ -238,7 +239,7 @@ pbpaste | node packages/cli/src/main.ts -
 
 ### 3.4 Für Programme: `--json`
 
-Mit `--json` schreibt die Kommandozeile auf die **Standardausgabe** nur noch **eine JSON-Zeile je Ereignis**: `start`, `saved` (gespeichert), `failed` (fehlgeschlagen), `summary` (Zusammenfassung), bei `index` das Ereignis `index` und bei falschem Aufruf `error`. Die gewohnten Meldungen erscheinen weiter, aber auf der **Fehlerausgabe**. So kann ein anderes Programm die Ergebnisse lesen, während Sie den Fortschritt sehen:
+Mit `--json` schreibt die Kommandozeile auf die **Standardausgabe** nur noch **eine JSON-Zeile je Ereignis**: `start`, `saved` (gespeichert), `failed` (fehlgeschlagen), `summary` (Zusammenfassung), bei `index` das Ereignis `index`, bei `search` das Ereignis `search` (Treffer mit markierten Stellen) und bei falschem Aufruf `error`. Die gewohnten Meldungen erscheinen weiter, aber auf der **Fehlerausgabe**. So kann ein anderes Programm die Ergebnisse lesen, während Sie den Fortschritt sehen:
 
 ```bash
 node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
@@ -351,7 +352,8 @@ Die Stufe steht im Erfassungsprotokoll (`settings.protectionLevel`).
 - Ordner- und Dateinamen mit Datum, Uhrzeit und Seitentitel;
 - `index.jsonl` im Zielordner sowie `<Beleg>_custody.jsonl`, `<Beleg>_custody/` und `<Beleg>_private.json` neben den Beleg-Ordnern;
 - ein Zwischenspeicher für Werbefilter- und Vertrauenslisten (`~/Library/Caches/print-to-pdf` bzw. `~/.cache/print-to-pdf`); er zeigt nur, *dass* das Werkzeug benutzt wurde;
-- Ihre Linklisten und der Verlauf Ihrer Kommandozeile (Adressen, die Sie eingegeben haben);
+- Ihre Linklisten und der Verlauf Ihrer Kommandozeile (Adressen und Suchbegriffe, die Sie eingegeben haben);
+- im Akten-Ordner: `selectors.json` und Fallberichte (`case-report_….pdf`), beide nur für Sie lesbar. Die Suche selbst hinterlässt nichts: Ihr Index lebt nur im Arbeitsspeicher;
 - Systemdienste: Vorschaubilder, „Zuletzt benutzt“, Backups (z. B. Time Machine).
 
 ### 3.10 Akten: Sammlungen, deren Vollständigkeit sich beweisen lässt
@@ -381,6 +383,41 @@ print-to-pdf case verify-proof beweis.json 2026-…__ptp        # beim Empfänge
 
 Der Beweis zeigt, dass dieser Beleg zum Zeitpunkt des Ereignisses Teil der Akte war (mit dessen Zeitstempel), ohne die anderen Belege zu nennen. Mit `--event <n>` gilt er für ein früheres Ereignis. Aufbau: `schema/case-proof-v1.schema.json`; das Verfahren ist offen beschrieben und lässt sich auch mit anderen Werkzeugen nachrechnen.
 
+#### Suchen, Selektoren und Fallbericht
+
+```bash
+print-to-pdf search "Hafen Nord" --case ~/Akten/Hafen          # in einer Akte suchen
+print-to-pdf search cve-2024-3094 ~/Downloads                   # in einem Ordner mit Belegen suchen
+print-to-pdf case selectors ~/Akten/Hafen add CVE-2024-3094 "evil[.]example" "Müller" "Straßensperr*"
+print-to-pdf case selectors ~/Akten/Hafen                       # Liste zeigen
+print-to-pdf case selectors ~/Akten/Hafen remove "Müller"
+print-to-pdf case report ~/Akten/Hafen                          # Fallbericht als PDF/A
+```
+
+**Suche.** `search` sucht in Titel, Adresse, Artikeltext, Kennungen (CVE, Domains, IP-Adressen, Hashes …) und Seitenangaben (Beschreibung, Autorinnen und Autoren, Schlagworte, Themen). Regeln:
+- Alle Wörter müssen vorkommen. Mehrere Wörter in Anführungszeichen gelten als feste Wortfolge.
+- Groß- und Kleinschreibung und Akzente zählen nicht: `munchen` findet „München“.
+- Ein `*` am Wortende sucht nach dem Wortanfang: `straßensperr*` findet „Straßensperren“.
+- Entschärfte Angaben werden erkannt: `evil.example` findet auch `evil[.]example`.
+- Zeichen wie `OR`, `NEAR` oder `:` sind normale Suchwörter, keine Befehle.
+
+Treffer sind mit `»…«` markiert, mit `--json` mit `[[…]]`. `--limit <n>` zeigt höchstens n Treffer (Standard 50). Ohne Ordner sucht `search` in der Akte aus `--case`, sonst im Zielordner (`--out`, Standard `~/Downloads`).
+
+**Der Suchindex entsteht bei jeder Suche neu im Arbeitsspeicher** (SQLite-Volltextsuche, in Node eingebaut) und wird **nie auf die Platte geschrieben** – auch kein Zwischenspeicher. Die Beleg-Ordner bleiben die einzige Quelle. Gelesen wird nur, was das Manifest mit der richtigen Prüfsumme nennt; ein geänderter Beleg wird gemeldet und nicht durchsucht. In einer Akte werden nur Belege durchsucht, die im Akten-Protokoll stehen. Bei 50 Belegen dauert das unter einer Sekunde.
+
+**Selektoren** sind Begriffe und Kennungen, die für eine Akte wichtig sind (Namen, Orte, Domains, CVE-Nummern …). Jeder Beleg, der einen Selektor enthält, ist in der Suche („Selektoren: …“) und im Fallbericht markiert. Für Selektoren gelten dieselben Regeln wie für die Suche (feste Wortfolge, `*` am Ende). Das Werkzeug erkennt, ob ein Wert eine Kennung ist, und zeigt Domains und IP-Adressen entschärft. Die Liste liegt in `selectors.json` im Akten-Ordner, nur für Sie lesbar. Sie ist ein Arbeitsmittel, kein Beleg: Sie steht in keinem Manifest und nicht im Akten-Protokoll.
+
+**Fallbericht.** `case report` prüft zuerst die ganze Akte (wie `case check`) und schreibt dann ein PDF/A mit:
+- **Deckblatt:** Akte, Kennung, Zeitpunkte, Zahl der Belege und Ereignisse, Merkle-Wurzel, Ergebnis der Prüfung und die strengste TLP-Kennzeichnung der Belege (sie steht auch auf jeder Seite);
+- **Belegliste:** je Beleg Titel, Adresse, Ordner, Erfassungszeit, SHA-256 von `manifest.json`, Zeitstempel und dessen Qualifikation, Selektor-Treffer;
+- **Selektor-Treffer:** je Selektor die Nummern der Belege;
+- **Akten-Protokoll** mit allen Ereignissen, je mit handelnder Person und Rolle (`--role`), wenn angegeben;
+- **Anhang:** Hinweise zum Verfahren und wie man jede Angabe ohne dieses Werkzeug nachprüft.
+
+Der Bericht landet im Akten-Ordner (`case-report_<Datum>_<Uhrzeit>.pdf`, nur für Sie lesbar) oder mit `--out <Datei.pdf>` woanders. Er braucht Chrome; die Seite wird ohne Netz und ohne Skripte gedruckt. Mit `--proxy` startet Chrome auch hier nur über den Proxy, wie beim Erfassen. Ist ein Prüfprogramm (veraPDF) da, wird die PDF/A-Stufe geprüft (Ziel 2a), sonst als 2u ohne Prüfung vermerkt. Besteht die Akte die Prüfung nicht, entsteht der Bericht trotzdem, nennt die Befunde auf dem Deckblatt und das Werkzeug endet mit Fehlercode 1. Der Bericht ist eine Zusammenfassung, kein Beleg; maßgeblich bleiben die Beleg-Ordner und das Protokoll.
+
+**Verschlüsselte Akten** durchsucht das Werkzeug nicht direkt. Öffnen Sie die Akte mit `case open` in einen eigenen Ordner und arbeiten Sie dort (Suche, Selektoren, Bericht). `case encrypt` nimmt `selectors.json` verschlüsselt mit, `case open` stellt sie wieder her. Fallberichte nimmt es **nicht** mit – sie bleiben im Klartext-Ordner, das Werkzeug weist beim Verschlüsseln darauf hin. Nach `case open` lassen sie sich jederzeit neu erstellen.
+
 #### Verschlüsselte Akten
 
 Eine Akte lässt sich verschlüsseln, damit bei Verlust oder Beschlagnahme nichts Lesbares herauskommt: keine Titel, Adressen, Ordnernamen, Notizen oder Personen.
@@ -406,6 +443,7 @@ print-to-pdf case open /Volumes/Stick/Hafen ~/Arbeit/Hafen --share teil1.json --
 ```
 
 - **Ohne Schlüssel prüfbar:** `seal.jsonl` enthält Zufallskennungen, die Zahl der Belege, Wurzeln, Prüfsummen und die Zeitpunkte der Ereignisse; die Zeitstempel liegen offen daneben. Wer einen einzelnen Beleg besitzt, kann daran erkennen, ob er in dieser Akte liegt.
+- **Selektorliste:** Liegt in der Akte eine `selectors.json` (Begriffe und Kennungen, deren Treffer markiert werden), wird sie mit verschlüsselt (`selectors.age`, im Siegel gelistet) und bei `case open` wieder als `selectors.json` hergestellt, nur für Sie lesbar. `case rekey` nimmt sie mit. Gehört die Liste zu einer anderen Akte, bricht das Verschlüsseln ab. Änderungen an der Liste machen Sie in der geöffneten Kopie; in die verschlüsselte Akte kommen sie erst mit dem nächsten `case encrypt`.
 - **Was ohne Schlüssel sichtbar bleibt:** neben dem Siegel die Zahl und Art der Empfänger mit ihren öffentlichen Schlüsseln (wer denselben Schlüssel in mehreren Akten nutzt, lässt sich darüber verknüpfen) und die ungefähre Größe jedes Belegs.
 - **Erfassen ohne Schlüssel:** Neue Belege werden mit den öffentlichen Empfängern verschlüsselt; auf dem Gerät muss nichts liegen, was die Akte öffnet. Bis dahin entsteht jeder Beleg in einem privaten Arbeitsordner auf der Systemplatte (nicht in der Akte, nicht auf dem Stick). In der Stufe `high-risk` ist das der einzige Weg zu speichern, und FileVault muss an sein. `--bundle zip` gilt hier nicht: jeder Beleg wird ohnehin gepackt und verschlüsselt.
 - **Signatur und Fingerabdruck:** Jede verschlüsselte Akte hat einen eigenen Signaturschlüssel (SLH-DSA, rein hashbasiert, ohne Gitter). Er liegt verschlüsselt in der Akte, zusammen mit der Liste der Empfänger, für die er gemacht wurde. Wer die Akte öffnen kann, signiert damit ihren öffentlichen Stand (`case.json`, Empfänger, Siegel, Zeitstempel): beim Anlegen, bei `reseal`, `destroy` und mit `print-to-pdf case sign <Akte> --passphrase …`. Beim Anlegen nennt das Werkzeug einen **Fingerabdruck** (`ptp-fp1-xxxx-…`). Geben Sie ihn auf anderem Weg (Papier, Telefon) an jedes Gerät weiter, das in die Akte erfasst, und an alle, die sie prüfen:

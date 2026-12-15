@@ -123,6 +123,7 @@ The extension saves the page **as it is currently loaded in the person's browser
 | `capture-report.md` | Technical report (Annex IV layout). |
 | *next to the folder:* `…_custody.jsonl` | Chain of custody: the capture and all later events. |
 | *only in a case file:* `case.json`, `case-log.jsonl`, `case-log/<n>.tsr` | Case file: identifier, log of every capture taken in or removed with a Merkle root, a time-stamp per event (guide 3.10). |
+| *only in a case file, working aids:* `selectors.json`, `case-report_….pdf` | Selectors (terms and identifiers whose hits are marked) and case report (PDF/A: cover with the check result, list of captures with checksum, time-stamp and qualification, selector hits, log, notes on the procedure). Neither is **evidence**: they are in no manifest and not in the log; every value in the report can be checked against the capture folders. The search writes nothing: its index is built in memory from the capture folders (guide 3.10). |
 | *next to the folder, only on request:* `…_private.json` | Sealed private record (section 6). Not for handing over. |
 | `manifest.json` | Checksums of all files above. |
 | `manifest.tsr` | Time-stamp over `manifest.json`. |
