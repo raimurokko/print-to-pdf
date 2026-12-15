@@ -110,6 +110,12 @@ export interface CliMessages {
   readonly badWaczKey: string;
   readonly badProfile: string;
   readonly badCase: string;
+  readonly badProxy: string;
+  readonly proxyReady: (proxy: string) => string;
+  readonly proxyMissing: (proxy: string, reason: string) => string;
+  readonly clockOffProxy: string;
+  readonly clockDirect: string;
+  readonly directPathRisk: string;
   readonly plainShareWritten: (file: string) => string;
   readonly caseResealed: (dir: string, count: number) => string;
   readonly caseRekeyed: (from: string, to: string, members: number) => string;
@@ -129,6 +135,7 @@ export interface CliMessages {
   readonly pinFileDamaged: (file: string) => string;
   readonly confirmedCapture: (captureId: string, at: string, stamped: boolean) => string;
   readonly pinNotStored: (file: string, why: string) => string;
+  readonly pendingFinished: (outcome: 'finished' | 'dropped') => string;
   readonly destroyUnsigned: (why: string) => string;
   readonly openReplacedWarning: string;
   readonly rekeyNewFingerprint: string;
@@ -316,6 +323,12 @@ const de: CliMessages = {
     '  --no-tdm-check        tdmrep.json und robots.txt des Servers nicht abrufen',
     '                        (Vorbehalt für Text und Data Mining; Header und Meta',
     '                        werden trotzdem gelesen)',
+    '  --proxy socks5://HOST:PORT  alle Abrufe über diesen SOCKS5-Proxy, z. B. Tor',
+    '                        (127.0.0.1:9050, Tor Browser: 9150). Die Namen löst der',
+    '                        Proxy auf. Ohne Proxy keine Erfassung. Auch über',
+    '                        PRINT_TO_PDF_PROXY. Zeitabgleich ist dann aus.',
+    '  --direct-time-sync    mit --proxy: Zeitserver trotzdem direkt fragen (der',
+    '                        Zeitserver sieht dann Ihre IP, aber nicht die Seite)',
     '  --no-article          keine Textfassung (Markdown), keine Seitendaten',
     '  --no-mhtml            keine MHTML-Datei',
     '  --no-screenshot       kein Bildschirmfoto der ganzen Seite',
@@ -387,10 +400,10 @@ const de: CliMessages = {
   networkSaved: (n) => {
     const last = n.hops[n.hops.length - 1];
     const parts = [
-      `Server ${last?.remoteAddress ?? 'unbekannt'}`,
+      n.via === undefined ? `Server ${last?.remoteAddress ?? 'unbekannt'}` : 'über Proxy (Server-IP nicht bekannt)',
       n.hops.length > 1 ? `${n.hops.length - 1} Weiterleitung(en)` : 'keine Weiterleitung',
       n.tls === undefined ? 'ohne TLS' : `${n.tls.protocol}, ${n.tls.certificates.length} Zertifikat(e)`,
-      n.dns === undefined ? 'ohne DNS' : n.dns.serverAddressListed === false ? 'DNS nennt eine andere Adresse' : 'DNS passt',
+      n.dns === undefined ? (n.via === undefined ? 'ohne DNS' : 'keine eigene DNS-Abfrage') : n.dns.serverAddressListed === false ? 'DNS nennt eine andere Adresse' : 'DNS passt',
     ];
     return `      Netzbelege: ${parts.join(', ')}${n.redactions > 0 ? ` (${n.redactions} Werte geschwärzt)` : ''}`;
   },
@@ -485,6 +498,7 @@ const de: CliMessages = {
   pinFileDamaged: (file) => `Achtung: Die Datei mit den gemerkten Fingerabdrücken ist beschädigt oder gesperrt: ${file}. Bitte prüfen; bis dahin wird nichts in verschlüsselte Akten erfasst.`,
   confirmedCapture: (id, at, stamped) => `        bestätigt: Beleg ${id}, erfasst ${at}${stamped ? ', mit Zeitstempel' : ' – OHNE Zeitstempel'}`,
   pinNotStored: (file, why) => `Hinweis: Der Beleg ist in der Akte, aber dieses Gerät konnte seinen letzten Stand nicht speichern (${file}: ${why}). Die Prüfung auf Zurückdrehen beginnt beim früheren Stand.`,
+  pendingFinished: (o) => o === 'finished' ? 'Hinweis: Ein abgebrochener Schritt (z. B. reseal) war signiert und wurde jetzt zu Ende geführt.' : 'Hinweis: Ein Journal eines abgebrochenen Schritts passte nicht zur Akte (oder war nicht signiert) und wurde verworfen; an der Akte wurde nichts geändert.',
   destroyUnsigned: (why) => `Achtung: Notlöschung ohne Signatur (${SIGNATURE_DE[why] ?? why}). Später lässt sich nicht von einer gefälschten Löschung unterscheiden, dass Sie gelöscht haben.`,
   openReplacedWarning: 'Achtung: Dieses Gerät hat in diesem Ordner eine andere Akte oder einen späteren Stand gesehen. Die Akte wurde trotzdem geöffnet und vollständig geprüft – bitte mit dem Fingerabdruck und Ihrem letzten Stand vergleichen.',
   rekeyNewFingerprint: '      Die neue Akte hat einen neuen Fingerabdruck. Geräte, die die alte Akte kennen, brauchen ihn: --case-fingerprint <neu> --replace-pin.',
@@ -521,7 +535,7 @@ const de: CliMessages = {
       'age-program': `Das Programm age (mit Plugin) konnte nicht entschlüsseln: ${detail}`,
       destroyed: `Diese Akte wurde am ${detail} durch Vernichten der Schlüssel gelöscht. Sie lässt sich nicht mehr öffnen oder ändern.`,
       'not-confirmed': `Das Löschen ist endgültig. Bitte zur Bestätigung die Kennung der Akte angeben: --confirm ${detail}`,
-      'old-format': `Nur Akten im neuen Format lassen sich durch Vernichten der Schlüssel löschen. Bitte vorher „case rekey“ nutzen: ${detail}`,
+      'old-format': `Das geht nur mit Akten im neuen Format. Bitte vorher „case rekey“ nutzen: ${detail}`,
       'needs-shares': `Diese Akte hat Teilschlüssel. Zum Löschen braucht es ${detail} davon (--share).`,
       'not-anchored': detail.startsWith('this case has no signing key') ? 'Diese Akte hat keinen Signaturschlüssel. Nachrüsten mit „case sign --add-signing-key“ und dem Akten-Schlüssel.' : `Dem Signaturschlüssel der Akte kann nicht vertraut werden (${detail}). Bitte den Fingerabdruck angeben, den Sie auf anderem Weg bekommen haben: --case-fingerprint …`,
       'pin-store': `Die Datei mit den gemerkten Fingerabdrücken ist beschädigt: ${detail}. Bitte prüfen oder löschen (dann gilt jede Akte wieder als erster Kontakt).`,
@@ -530,6 +544,12 @@ const de: CliMessages = {
       signature: `${SIGNATURE_DE[detail] ?? detail} Nichts wurde geändert.`,
       'work-left': `In der Akte liegen noch unverschlüsselte Arbeitsordner von fehlgeschlagenen Erfassungen: ${detail}. Bitte erst ansehen und entfernen (oder neu erfassen); sonst blieben sie nach dem Löschen lesbar.`,
     })[reason],
+  badProxy: 'Proxy ungültig. Bitte so angeben: --proxy socks5://127.0.0.1:9050 (nur SOCKS5, mit Port, ohne Benutzername und Passwort). --direct-time-sync geht nur zusammen mit --proxy und ohne --no-time-sync.',
+  proxyReady: (proxy) => `Netzweg: alle Abrufe über den Proxy ${proxy} (Namen löst der Proxy auf)`,
+  proxyMissing: (proxy, reason) => `Der Proxy ${proxy} antwortet nicht: ${reason}\nEs wurde nichts abgerufen. Läuft Tor? (Tor: Port 9050, Tor Browser: Port 9150)`,
+  clockOffProxy: 'Zeit: nur Rechneruhr. Zeitserver nutzen UDP, und das geht nicht über den Proxy. Der Zeitstempel läuft über den Proxy und bestätigt die Zeit. Bitte die Rechneruhr prüfen. (Ausnahme: --direct-time-sync)',
+  clockDirect: 'Achtung: Der Zeitserver wird direkt gefragt (--direct-time-sync). Er sieht Ihre IP zum Zeitpunkt der Erfassung, aber nicht die Seite.',
+  directPathRisk: 'Achtung: Netzweg direkt. Die Seiten, Zeitserver und Zeitstempelstellen sehen Ihre IP. Für Hochrisiko: --proxy socks5://127.0.0.1:9050 (Tor).',
   badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign oder destroy, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
@@ -712,6 +732,12 @@ const en: CliMessages = {
     '  --no-tdm-check        do not fetch tdmrep.json and robots.txt of the server',
     '                        (reservation of text and data mining; header and meta',
     '                        are still read)',
+    '  --proxy socks5://HOST:PORT  send every request through this SOCKS5 proxy, e.g.',
+    '                        Tor (127.0.0.1:9050, Tor Browser: 9150). The proxy',
+    '                        looks up names. No capture without the proxy. Also',
+    '                        PRINT_TO_PDF_PROXY. Time sync is then off.',
+    '  --direct-time-sync    with --proxy: still ask the time server directly (it',
+    '                        then sees your IP, but not the page)',
     '  --no-article          no text version (Markdown), no page facts',
     '  --no-mhtml            no MHTML file',
     '  --no-screenshot       no screenshot of the whole page',
@@ -782,10 +808,10 @@ const en: CliMessages = {
   networkSaved: (n) => {
     const last = n.hops[n.hops.length - 1];
     const parts = [
-      `server ${last?.remoteAddress ?? 'unknown'}`,
+      n.via === undefined ? `server ${last?.remoteAddress ?? 'unknown'}` : 'through proxy (server IP not known)',
       n.hops.length > 1 ? `${n.hops.length - 1} redirect(s)` : 'no redirect',
       n.tls === undefined ? 'no TLS' : `${n.tls.protocol}, ${n.tls.certificates.length} certificate(s)`,
-      n.dns === undefined ? 'no DNS' : n.dns.serverAddressListed === false ? 'DNS names another address' : 'DNS matches',
+      n.dns === undefined ? (n.via === undefined ? 'no DNS' : 'no own DNS query') : n.dns.serverAddressListed === false ? 'DNS names another address' : 'DNS matches',
     ];
     return `      Network facts: ${parts.join(', ')}${n.redactions > 0 ? ` (${n.redactions} values blacked out)` : ''}`;
   },
@@ -880,6 +906,7 @@ const en: CliMessages = {
   pinFileDamaged: (file) => `Warning: the file with the stored fingerprints is damaged or locked: ${file}. Please check it; until then nothing is captured into encrypted cases.`,
   confirmedCapture: (id, at, stamped) => `        confirmed: capture ${id}, captured ${at}${stamped ? ', with time-stamp' : ' – WITHOUT time-stamp'}`,
   pinNotStored: (file, why) => `Note: the capture is in the case, but this device could not store its last state (${file}: ${why}). The roll-back check starts from the earlier state.`,
+  pendingFinished: (o) => o === 'finished' ? 'Note: a step that was cut short (for example reseal) was signed and has now been finished.' : 'Note: a journal of a step that was cut short did not fit the case (or was not signed) and was dropped; nothing in the case was changed.',
   destroyUnsigned: (why) => `Warning: emergency destruction without a signature (${SIGNATURE_EN[why] ?? why}). Later nobody can tell it apart from a forged destruction.`,
   openReplacedWarning: 'Warning: this device saw another case or a later state in this folder. The case was opened and fully checked anyway – please compare with the fingerprint and your last state.',
   rekeyNewFingerprint: '      The new case has a new fingerprint. Devices that know the old case need it: --case-fingerprint <new> --replace-pin.',
@@ -916,7 +943,7 @@ const en: CliMessages = {
       'age-program': `The age program (with plugin) could not decrypt: ${detail}`,
       destroyed: `This case was destroyed on ${detail} by destroying its keys. It can no longer be opened or changed.`,
       'not-confirmed': `Destroying is final. Please repeat the case identifier to confirm: --confirm ${detail}`,
-      'old-format': `Only cases in the new format can be destroyed by destroying their keys. Please run "case rekey" first: ${detail}`,
+      'old-format': `This needs a case in the new format. Please run "case rekey" first: ${detail}`,
       'needs-shares': `This case has key shares. Destroying it needs ${detail} of them (--share).`,
       'not-anchored': detail.startsWith('this case has no signing key') ? 'This case has no signing key. Add one with "case sign --add-signing-key" and the case key.' : `The signing key of the case cannot be trusted (${detail}). Please give the fingerprint you got on another channel: --case-fingerprint …`,
       'pin-store': `The file with the stored fingerprints is damaged: ${detail}. Please check or delete it (then every case counts as a first contact again).`,
@@ -925,6 +952,12 @@ const en: CliMessages = {
       signature: `${SIGNATURE_EN[detail] ?? detail} Nothing was changed.`,
       'work-left': `The case still holds unencrypted working folders from failed captures: ${detail}. Please look at them and remove them (or capture again) first; otherwise they would stay readable after the destruction.`,
     })[reason],
+  badProxy: 'Proxy not valid. Please give it like this: --proxy socks5://127.0.0.1:9050 (SOCKS5 only, with port, without user name and password). --direct-time-sync only works together with --proxy and without --no-time-sync.',
+  proxyReady: (proxy) => `Network path: every request goes through the proxy ${proxy} (the proxy looks up names)`,
+  proxyMissing: (proxy, reason) => `The proxy ${proxy} does not answer: ${reason}\nNothing was fetched. Is Tor running? (Tor: port 9050, Tor Browser: port 9150)`,
+  clockOffProxy: 'Time: computer clock only. Time servers use UDP, which cannot pass the proxy. The time-stamp goes through the proxy and confirms the time. Please check the computer clock. (Exception: --direct-time-sync)',
+  clockDirect: 'Warning: the time server is asked directly (--direct-time-sync). It sees your IP at the time of the capture, but not the page.',
+  directPathRisk: 'Warning: direct network path. Pages, time servers and time-stamp authorities see your IP. For high risk: --proxy socks5://127.0.0.1:9050 (Tor).',
   badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign or destroy, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,

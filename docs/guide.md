@@ -205,6 +205,8 @@ If something went wrong, every affected address is listed under **Failed:** with
 | `--wacz-key <ref>` | **sign** the web archive (WACZ Signing 0.1.0, anonymous). The key comes from the keychain or a variable, never from the command line. Make a key with `print-to-pdf wacz-key <file>`; then move it into your keychain and delete the file. Your team can publish the public key. | `--wacz-key keychain:WACZ` |
 | `--no-network-evidence` | no network facts (server IP, redirects, headers, TLS certificates, DNS query) | `--no-network-evidence` |
 | `--no-tdm-check` | do not fetch `tdmrep.json` and `robots.txt` of the server (text and data mining reservation; headers and meta elements are still read) | `--no-tdm-check` |
+| `--proxy socks5://HOST:PORT` | send every request through a SOCKS5 proxy, e.g. Tor; the proxy looks up names; no capture without a reachable proxy; also `PRINT_TO_PDF_PROXY`, see 3.11 | `--proxy socks5://127.0.0.1:9050` |
+| `--direct-time-sync` | with `--proxy`: still ask the time server directly (it then sees your IP), see 3.11 | |
 | `--bundle zip` | save each capture as **one ZIP file** `…__ptp.zip` instead of a folder; unpacked it gives the same folder | `--bundle zip` |
 | `--json` | for programs: one JSON line per event (see 3.4) | `--json` |
 | `--no-article` | no text version (Markdown), no page facts and identifiers | `--no-article` |
@@ -241,7 +243,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.22.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.22.2","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -330,7 +332,7 @@ People who secure evidence face very different risks. A law firm in the EU needs
 |---|---|---|
 | `standard` | law firm, authority, research in the EU | as before |
 | `elevated` | newsroom, sensitive topics | time-stamps from all authorities (`--timestamp-all`); **refuses cloud folders**; Spotlight note |
-| `high-risk` | work in or for countries with persecution | as `elevated` |
+| `high-risk` | work in or for countries with persecution | as `elevated`; **warns without `--proxy`** (Tor, see 3.11) |
 
 **Important:** the levels `elevated` and `high-risk` call for more protection that the tool does **not** offer yet: an encrypted case file, capturing straight into it, neutral names, no traces outside the case file, and keys on a hardware token. The tool says so clearly at every start. Until then:
 - Put the output folder into an **encrypted area** (for example an encrypted container or an encrypted drive) and **not** into a folder that iCloud, OneDrive or Dropbox synchronises.
@@ -414,6 +416,7 @@ print-to-pdf case open /Volumes/Stick/Harbour ~/Work/Harbour --share part1.json 
 - **What the device stores:** the fingerprint, the last state and which case was in which folder (in its own settings folder, on macOS `~/Library/Application Support/print-to-pdf/case-pins.json`; never on the stick). From then on it refuses to capture if someone changed the recipients, deleted signatures, swapped the signing key, rolled the case back or replaced it, or forged seal lines. `case check` reports the same. Without `--case-fingerprint` the device stores what it finds the first time and says clearly that nothing was compared; at the level `high-risk` the fingerprint is required. `case open`, `sign`, `reseal`, `rekey` and `destroy` also compare with the fingerprint when it is given or stored.
 - **New fingerprint:** `case rekey` makes a new case with a new fingerprint. Devices that know the old one take it on deliberately with `--case-fingerprint <new> --replace-pin`.
 - **Confirming:** `case check` counts captures made without a key until someone with a key runs `case sign`. The tool then opens and checks them fully, lists each one (identifier, time) and records the confirmation as a seal line of its own. Check the list: whoever has write access can add captures like any capture device. The tool never "repairs": if the signature has a problem (changed recipients, deleted signatures or time-stamps, foreign lines), it signs nothing. Then only a trusted copy of the case (a backup) helps, and `case rekey` from there.
+- **Steps cut short:** if `reseal` or adding a signing key stops (power cut, stick pulled, Ctrl+C), the case holds `seal.pending.json`. The next command that opens, checks or changes the case finishes the step – but only if a valid signature covers it; otherwise it drops the journal without changing the case.
 - **Checking needs plain text space:** `case sign` and `reseal` open the case for checking, briefly, in a private staging folder (like `rekey`) – use them only with disk encryption.
 - **Encrypting anew (`rekey`)** works only when the signature holds and all captures without a key are confirmed. The device that makes, rekeys or signs a case stores its fingerprint as confirmed.
 - **Emergency destruction:** if the signature has a problem, `case destroy` destroys only with `--force-unsigned`. Such a destruction is not signed and cannot later be told apart from a forged one. For cases with key shares, holders can destroy with their key files (k of them).
@@ -425,7 +428,33 @@ print-to-pdf case open /Volumes/Stick/Harbour ~/Work/Harbour --share part1.json 
 - **Deleting for good:** `print-to-pdf case destroy <case> --confirm <identifier> [--note "reason"]` destroys the case's keys: all envelopes, the passphrase file and the case's own key (`casekey/`), and the sealed key shares. Afterwards nobody can open the data – not with the passphrase, paper shares or a personal key. If the case has key shares (variant A or B), destroying needs **k key shares** (`--share`); otherwise a key that opens the case. To confirm, you type the case identifier (in `case.json`; without `--confirm` the tool names it and deletes nothing). The encrypted data and the seal stay: `case check` shows without any key that the case existed, when it was destroyed (with a time-stamp from a time-stamp authority, if time-stamps are on) and that no keys came back afterwards. The reason (`--note`) is in the seal and stays readable without a key – no names or confidential details. If the case still holds unencrypted working folders from older versions (`.work-…`), the tool does not destroy; please look at them and remove them first. The tool enforces the "k shares" rule; whoever has write access can delete files anyway – only backups protect against unwanted loss. If destroying is cut short, `case check` says so; running it again finishes it. Important: copies of the case and backups (for example Time Machine, cloud folders) still hold the keys – delete the case there too. The tool overwrites the key files before removing them; but on SSDs and file systems such as APFS (macOS) this does not reliably reach old blocks, and snapshots stay too. So what counts is that all copies are gone. Only cases in the new format can be destroyed this way (otherwise run `case rekey` first).
 - Plain text cannot be deleted reliably on SSDs – use your operating system's encryption (FileVault, BitLocker, LUKS) as the base layer.
 
-### 3.11 Personal data and legal frameworks (preparing for exports)
+### 3.11 Capturing through Tor or a proxy
+
+Without a proxy, the page, its server and the time-stamp authorities see **your IP address**. With `--proxy`, **every** request of a capture goes through a SOCKS5 proxy, for example Tor:
+
+```bash
+node packages/cli/src/main.ts links.txt --proxy socks5://127.0.0.1:9050 --profile high-risk
+```
+
+- **You start Tor yourself.** The Tor service listens on port `9050`, Tor Browser on port `9150` (it must be open for this). `ssh -D 1080 server` also gives you a SOCKS5 proxy.
+- **Always:** `export PRINT_TO_PDF_PROXY=socks5://127.0.0.1:9050`. This then also applies to `validate` and `case`.
+- **What goes through the proxy:** the page in Chrome with everything it loads; `robots.txt` and `tdmrep.json`; the time-stamps (also with a client certificate); the EU trusted lists; the ad filter lists.
+- **The proxy looks up names.** The tool does **not** ask DNS for any target itself. In Chrome, every own name lookup is blocked, WebRTC may only use the proxy, and QUIC is off.
+- **No proxy, no capture.** Before the first request, the tool checks that the proxy answers. If it does not, the tool stops and fetches **nothing** directly. If the proxy fails later, the requests fail; there is no fallback to the direct path.
+- **Time:** time servers use UDP, and UDP cannot pass SOCKS5 or Tor. With a proxy, the tool therefore asks **no time server**; the retrieval time comes from the computer clock (the record says so). The time-stamp goes through the proxy and confirms the time for others; if the clock is far off, the tool warns. To ask the time server anyway: `--direct-time-sync`. The time server then sees your IP at the time of the capture, but not the page.
+- **Network facts:** with a proxy there is no own DNS query and no server IP (Chrome then only knows the proxy). Instead, the record says `"via": "socks5-proxy"`.
+- **What the record says:** only *that* a proxy was used (`network.via`, in the capture log `settings.networkPath`). This matters for the evidence: the server saw another location and may have shown other content. The **proxy's address** is only in the sealed private record (`--private-record`).
+- **SOCKS5 without log-in only.** Chrome cannot log in to SOCKS proxies, and a password in the address would end up in your shell history. HTTP proxies are not accepted.
+- **Level `high-risk` without a proxy:** the tool warns at every start. It does not refuse, because some work needs your own address.
+
+**Limits:**
+- Through Tor, more sites lock visitors out (bot checks, captchas), and pages load more slowly. Some regional content looks different.
+- The Tor exit node sees unencrypted traffic, that is everything over `http://` (for example the DigiCert time-stamp: only a checksum).
+- Chrome and the other requests may take different Tor paths; the server then sees two different Tor addresses, but never yours.
+- The proxy does not protect against recognising the browser (fingerprinting), against log-ins in your own browser or against a monitored device. Other programs on your computer still go to the network directly.
+- The Chrome extension uses your browser's network settings; this switch applies to the command line only.
+
+### 3.12 Personal data and legal frameworks (preparing for exports)
 
 Captured pages often name people who have nothing to do with your case: names, e-mail addresses, phone numbers, accounts. Future exports (for other platforms) can carry these data further. The tool prepares two **separate** things for this:
 
@@ -525,7 +554,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.22.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.22.2", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```
@@ -548,7 +577,7 @@ node packages/cli/src/main.ts index ~/Downloads
   - `hops`: every redirect step up to the page, with status, protocol, **server IP** and the response headers. `browserInternal` marks steps Chrome made itself (e.g. switching to https).
   - `tls`: encryption (version, method) and the **certificate chain** as the server sent it, each certificate with owner, issuer, validity, SHA-256 and the certificate itself (PEM).
   - `dns`: an own query of the name right after loading (A, AAAA, CNAME) and whether the server IP is among the answers. Chrome may use another DNS service; the server IP under `hops` is what counts.
-  - **Blacked out** is what says something about you or your network: cookie values (only names stay), headers with your IP, IP addresses in other headers, secrets in addresses. A server IP from a private range (proxy, company network) appears as `REDACTED-PRIVATE`, with `viaPrivateAddress: true`. The count is under `redactions`. What your browser **sends** (request headers) is never recorded.
+  - **Blacked out** is what says something about you or your network: cookie values (only names stay), headers with your IP, IP addresses in other headers, secrets in addresses. A server IP from a private range (proxy, company network) appears as `REDACTED-PRIVATE`, with `viaPrivateAddress: true`. When captured through a proxy (`--proxy`, see 3.11), server IP and DNS query are left out; instead the record says `"via": "socks5-proxy"`. The count is under `redactions`. What your browser **sends** (request headers) is never recorded.
   - Switch off with `--no-network-evidence`.
 - `tdm` – **text and data mining reservation**: did the rights holder state, in a machine-readable way, that their content should not be analysed automatically (for example to train AI)? In the EU, rights holders may reserve this (Art. 4(3) of Directive (EU) 2019/790). The tool **records** what it finds; it does not decide whether an analysis is allowed.
   - Sources: the **TDMRep** protocol (file `/.well-known/tdmrep.json`, header `tdm-reservation`, meta element `tdm-reservation`) and rules in **`robots.txt`** that keep known AI crawlers away from the page.

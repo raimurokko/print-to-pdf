@@ -15,6 +15,8 @@
 import { createHash, randomBytes, verify, X509Certificate } from 'node:crypto';
 import { request as httpsRequest } from 'node:https';
 import { getCACertificates } from 'node:tls';
+import type { Socket } from 'node:net';
+import { activeProxy, openThroughProxy } from './netpath.ts';
 import { buildTimeStampRequest, checkTimeStamp, readTimeStampResponse, toHex, type TimeStampToken } from '@print-to-pdf/core';
 import { scrubSecret, type AuthSpec, type Credentials } from './secrets.ts';
 
@@ -256,9 +258,25 @@ function checkAnswer(status: number, type: string, length: number): void {
  * Why: fetch() in Node cannot present a client certificate; node:https can.
  * Security/quality: Same rules as the plain request: time limit, no
  *   redirects, size limit. The server certificate is checked against the
- *   usual roots; `extraCa` exists for tests with a private test root.
+ *   usual roots; `extraCa` exists for tests with a private test root. On
+ *   the proxy path the connection (with the same TLS settings) is opened
+ *   through the proxy, never directly.
  */
 function postWithCertificate(url: string, body: Uint8Array, timeoutMs: number, credentials: Extract<Credentials, { kind: 'p12' }>, extraCa?: string): Promise<Uint8Array> {
+  const ca = extraCa === undefined ? {} : { ca: [...getCACertificates('default'), extraCa] };
+  const proxy = activeProxy();
+  const viaProxy =
+    proxy === undefined
+      ? {}
+      : {
+          createConnection: (_options: unknown, done: (error: Error | null, socket?: Socket) => void) => {
+            openThroughProxy(proxy, new URL(url), undefined, { pfx: Buffer.from(credentials.pfx), passphrase: credentials.passphrase, ...ca }).then(
+              (socket) => done(null, socket),
+              (error: unknown) => done(error as Error),
+            );
+            return undefined;
+          },
+        };
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
       url,
@@ -268,8 +286,9 @@ function postWithCertificate(url: string, body: Uint8Array, timeoutMs: number, c
         pfx: Buffer.from(credentials.pfx),
         passphrase: credentials.passphrase,
         timeout: timeoutMs,
-        ...(extraCa === undefined ? {} : { ca: [...getCACertificates('default'), extraCa] }),
-      },
+        ...ca,
+        ...viaProxy,
+      } as Parameters<typeof httpsRequest>[1],
       (res) => {
         try {
           checkAnswer(res.statusCode ?? 0, String(res.headers['content-type'] ?? ''), Number(res.headers['content-length'] ?? '0'));

@@ -15,6 +15,7 @@ import { blockRequests, hideAdElements } from './adblock.ts';
 import { NetworkRecorder, type EventSession, type Exchange } from './warc.ts';
 import { NetworkWatcher } from './netevidence.ts';
 import type { RawNetwork } from '@print-to-pdf/core';
+import { chromeProxyArgs, type Proxy } from './netpath.ts';
 
 /** Most scroll steps used to trigger lazy loading on long pages. */
 const MAX_SCROLL_STEPS = 40;
@@ -36,15 +37,21 @@ const SCROLL_SCRIPT = `(async (maxSteps) => {
 })(${MAX_SCROLL_STEPS})`;
 
 /**
- * What: Launches Chrome in headless mode.
+ * What: Launches Chrome in headless mode, optionally with every request
+ *   going through a SOCKS5 proxy.
  * Why: Without a path, puppeteer finds the installed stable Google Chrome.
+ *   With a proxy, the page's servers see the proxy's address instead of
+ *   the user's.
  * Security/quality: No extra command-line switches that weaken the browser
- *   (no disabled sandbox, no disabled web security).
+ *   (no disabled sandbox, no disabled web security). The proxy switches
+ *   also close local DNS, WebRTC and QUIC as ways around the proxy (see
+ *   chromeProxyArgs).
  */
-export async function launchChrome(chromePath?: string): Promise<Browser> {
+export async function launchChrome(chromePath?: string, proxy?: Proxy): Promise<Browser> {
+  const args = proxy === undefined ? [] : chromeProxyArgs(proxy);
   return chromePath === undefined
-    ? puppeteer.launch({ channel: 'chrome', headless: true })
-    : puppeteer.launch({ executablePath: chromePath, headless: true });
+    ? puppeteer.launch({ channel: 'chrome', headless: true, args })
+    : puppeteer.launch({ executablePath: chromePath, headless: true, args });
 }
 
 /** Error with a text meant for the user. */
@@ -128,6 +135,8 @@ export async function capturePageAt(
     readonly wacz?: boolean;
     /** Collect network facts of the main page (redirects, server, TLS, DNS). */
     readonly network?: boolean;
+    /** The page is loaded through a proxy: no own DNS query, no server address. */
+    readonly viaProxy?: boolean;
     /** Step log of this capture (see capture-log.json). */
     readonly log?: StepLog;
   },
@@ -185,7 +194,7 @@ export async function capturePageAt(
     const network =
       watcher === undefined
         ? (log.skip('network-facts', 'off'), undefined)
-        : await log.run('network-facts', () => watcher.finish(options.now?.() ?? new Date()), (n) => (n === undefined ? 'none' : `${n.hops.length} steps${n.tls === undefined ? '' : `, ${n.tls.protocol}`}`)).catch(() => undefined);
+        : await log.run('network-facts', () => watcher.finish(options.now?.() ?? new Date(), undefined, options.viaProxy === true), (n) => (n === undefined ? 'none' : `${n.hops.length} steps${n.tls === undefined ? '' : `, ${n.tls.protocol}`}`)).catch(() => undefined);
     return {
       ...(network === undefined ? {} : { network }),
       ...(mainHeaders === undefined ? {} : { mainHeaders }),

@@ -16,6 +16,7 @@
 import { X509Certificate } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { PROXY_VIA } from './netpath.ts';
 import { formatIsoWithOffset, localOffsetMinutes, type DnsInfo, type RawNetwork, type TlsCertificate, type TlsInfo } from '@print-to-pdf/core';
 import type { EventSession } from './warc.ts';
 
@@ -170,8 +171,12 @@ export class NetworkWatcher {
    * Why: Called once the page has been captured.
    * Security/quality: The chain is asked for the final answer's origin
    *   only; failures leave the part out rather than stopping the capture.
+   *   Through a proxy, the tool does not ask DNS itself (that query would
+   *   leave the computer outside the proxy and name the page's host), and
+   *   the address the browser reports is the proxy's, not the server's, so
+   *   it is left out and the path is noted instead.
    */
-  async finish(now: Date, dns?: DnsLookup): Promise<RawNetwork | undefined> {
+  async finish(now: Date, dns?: DnsLookup, viaProxy = false): Promise<RawNetwork | undefined> {
     if (this.hops.length === 0) return undefined;
     let tls: TlsInfo | undefined;
     let host = '';
@@ -198,6 +203,10 @@ export class NetworkWatcher {
         ...(this.tls.certificateTransparencyCompliance === undefined ? {} : { certificateTransparency: this.tls.certificateTransparencyCompliance }),
         certificates,
       };
+    }
+    if (viaProxy) {
+      const hops = this.hops.map(({ remoteAddress: _a, remotePort: _p, ...rest }) => rest);
+      return { hops, ...(tls === undefined ? {} : { tls }), via: PROXY_VIA };
     }
     const last = this.hops[this.hops.length - 1];
     const dnsInfo = await lookupHost(host, last?.remoteAddress, now, dns).catch(() => undefined);
