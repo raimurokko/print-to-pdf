@@ -22,113 +22,35 @@
  *     a new key goes into a new file with mode 0600.
  *   - Hardware tokens are used through the installed age program and its
  *     plugin, as an outside program with a fixed argument list.
+ *   - This module holds the commands. Shared parts live in their own
+ *     modules, so every command applies the same rules: caseformat.ts
+ *     (layout and types), caseseal.ts (checking without a key and
+ *     inspectCase), casekeyring.ts (resolving keys, trusting the signing
+ *     key, resolveKeys), casejournal.ts (lock, seal replacement, journal).
  */
-import { execFile } from 'node:child_process';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+
+import { randomBytes, randomUUID } from 'node:crypto';
 import { chmod, cp, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
-import { Decrypter, identityToRecipient } from 'age-encryption';
-import { combine, split } from 'shamir-secret-sharing';
-import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, caseRoot, checkCaseLog, formatIsoWithOffset, isBundleFolderName, localOffsetMinutes, MANIFEST_NAME, nextCaseLineAfter, type CaseEvent, type CaseMember } from '@print-to-pdf/core';
+import { Decrypter } from 'age-encryption';
+import { split } from 'shamir-secret-sharing';
+import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, checkCaseLog, formatIsoWithOffset, isBundleFolderName, localOffsetMinutes, MANIFEST_NAME, nextCaseLineAfter, type CaseEvent, type CaseMember } from '@print-to-pdf/core';
 import { checkCase, readCase } from './case.ts';
-import { fileKeyOf, joinKeys, KeyError, lockFile, lockWithKey, makeKey, newKey, openWithKey, parseRecipient, parseSecret, publicFileOf, recipientId, type Envelope, type OpeningKeys, type PublicRecipient } from './casekeys.ts';
+import { fileKeyOf, KeyError, lockFile, lockWithKey, makeKey, newKey, openWithKey, parseRecipient, publicFileOf, recipientId, type Envelope, type OpeningKeys, type PublicRecipient } from './casekeys.ts';
 import { removeOnSignal } from './cleanup.ts';
-import { checkSignatures, continuesPin, fingerprintOf, newSigningKey, normaliseFingerprint, pinAt, publicKeyOfSecret, recipientHashes, sameSnapshot, SIGNATURES, STAMP_NAME, signState, SIGNING_ALG, stampHashes, statementOf, takeSnapshot, type Pin, type SignatureCheck, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
-import { verifyTimeStamp } from './timestamp.ts';
+import { continuesPin, fingerprintOf, newSigningKey, pinAt, recipientHashes, sameSnapshot, signState, SIGNING_ALG, stampHashes, statementOf, takeSnapshot, type Pin, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
+import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
+import { commitStaged, finishInterrupted, replaceSeal, signedStep, withCaseLock } from './casejournal.ts';
+import { ageProgram, downgradeError, ownKeyOf, resolveKeys, sharedIdentity, trustedSigning } from './casekeyring.ts';
+import { checkSeal, inspectCase, leftovers, type CaseInfo } from './caseseal.ts';
 
-/** Names inside an encrypted case. */
-export const SEAL_FILE = 'seal.jsonl';
-export const SEAL_STAMPS = 'seal-stamps';
-const LOG_AGE = 'log.age';
-/** Content type of the case's own key since signatures exist. */
-const OWN_KEY_SCHEMA = 'print-to-pdf/case-own-key';
-/** The case's secret signing key, encrypted like the case. */
-const SIGNING_AGE = 'casekey/signing.age';
-const INFO_AGE = 'info.age';
-const LOG_DIR = 'log';
-const PASS_AGE = 'passphrase.age';
-const ITEMS = 'items';
-const SHARES = 'shares';
-const KEYS = 'keys';
-const RECIPIENTS = 'recipients';
-const CASEKEY_PASS = 'casekey/passphrase.age';
-const CASE_RECIPIENT = 'casekey/case-recipient.age';
-/** Format name of encrypted cases with symmetric data and key envelopes. */
-export const FORMAT_V2 = 'print-to-pdf/case-v2';
-
-/** Smallest passphrase length accepted (a floor only; the guide advises six or more random words). */
-export const MIN_PASSPHRASE = 20;
-
-/** Why an encryption step failed; messages name files or kinds, never secrets. */
-export class CryptError extends Error {
-  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store';
-  constructor(reason: CryptError['reason'], message: string) {
-    super(message);
-    this.name = 'CryptError';
-    this.reason = reason;
-  }
-}
-
-/** SHA-256 as hex. */
-const sha = (data: Uint8Array | string): string => createHash('sha256').update(data).digest('hex');
-
-/**
- * What: Checks a recipient string and names its kind.
- * Why: Only post-quantum recipients may be used (see module comment).
- * Security/quality: Prefix and character set are checked; anything else,
- *   including older "age1…" X25519 and "age1tag1…" keys, is refused.
- */
-export function recipientKind(recipient: string): 'pq' | 'tagpq' {
-  const r = recipient.trim();
-  if (/^age1pq1[0-9a-z]{100,4000}$/u.test(r)) return 'pq';
-  if (/^age1tagpq1[0-9a-z]{50,4000}$/u.test(r)) return 'tagpq';
-  throw new CryptError('bad-recipient', r.slice(0, 12));
-}
-
-/** One line of the public seal. */
-export interface SealLine {
-  readonly schema: 'print-to-pdf/case-seal';
-  readonly schemaVersion: 1;
-  readonly seq: number;
-  readonly caseId: string;
-  /** Time of the case event (as in the locked log). */
-  readonly at: string;
-  readonly action: 'event' | 'locked' | 'destroyed';
-  /** For "event": SHA-256 of the exact log line, which its time-stamp covers. */
-  readonly eventSha256?: string;
-  /**
-   * For "event" lines that add or remove a capture: its identifier and
-   * manifest hash, i.e. its Merkle leaf. With these the root can be
-   * recomputed and new captures appended without any key. Whoever holds a
-   * capture can therefore see whether it is in this case.
-   */
-  readonly change?: 'added' | 'removed';
-  readonly captureId?: string;
-  readonly manifestSha256?: string;
-  readonly members: number;
-  readonly root: string;
-  /** For "locked": hashes of every encrypted file. */
-  readonly files?: Readonly<Record<string, string>>;
-  /** For "locked": why the files changed (absent when the case was first locked). */
-  readonly reason?: 'appended' | 'resealed' | 'signing-key' | 'confirmed';
-  /** For "destroyed": the key files that were destroyed (the files listed stay). */
-  readonly destroyed?: readonly string[];
-  /** For "destroyed": the reason the user gave. */
-  readonly note?: string;
-  /** Random value on lines a key holder writes (see nonce). */
-  readonly nonce?: string;
-  readonly prev: string | null;
-  readonly sha256: string;
-}
-
-/** Adds the own hash to a seal line body. */
-function sealLine(body: Omit<SealLine, 'sha256'>): string {
-  return JSON.stringify({ ...body, sha256: sha(JSON.stringify(body)) });
-}
-
+// The public interface stays here; parts live in their own modules.
+export { type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, MIN_PASSPHRASE, SEAL_FILE, SEAL_STAMPS, type SealLine, recipientKind } from './caseformat.ts';
+export { finishInterrupted } from './casejournal.ts';
+export { type SealCheck, checkSeal, hasEncryptedFiles, isEncryptedCase } from './caseseal.ts';
 
 /** Files of a folder, recursively, as ZIP entries (relative names). */
 async function folderEntries(root: string, base: string): Promise<Array<{ name: string; data: Uint8Array; deflate: boolean }>> {
@@ -143,66 +65,6 @@ async function folderEntries(root: string, base: string): Promise<Array<{ name: 
   await walk(root);
   return out;
 }
-
-/** Ways to open an encrypted case. */
-export interface CaseKeys {
-  /** Post-quantum identities ("AGE-SECRET-KEY-PQ-1…"). */
-  readonly identities?: readonly string[];
-  readonly passphrase?: string;
-  /** Plain key shares (JSON text as written by the holders). */
-  readonly shares?: readonly string[];
-  /** Identity files for the age program (hardware plugins). */
-  readonly ageIdentityFiles?: readonly string[];
-  /** Classic McEliece secret keys (format 2). */
-  readonly mceSecretKeys?: readonly Uint8Array[];
-  /** The symmetric case key itself (\"ptp-ck1-…\", format 2). */
-  readonly caseKeys?: readonly string[];
-}
-
-/** One key share as handed to its holder (inside an age file to them). */
-interface Share {
-  readonly schema: 'print-to-pdf/case-key-share';
-  readonly schemaVersion: 1;
-  readonly caseId: string;
-  readonly variant: 'A' | 'B';
-  readonly k: number;
-  readonly n: number;
-  readonly index: number;
-  /** SHA-256 of the shared recipient, so shares of other keys are refused. */
-  readonly sharedRecipientSha256: string;
-  readonly share: string;
-}
-
-/** Options for encrypting a case (format 2). */
-export interface EncryptOptions {
-  /** Public recipients: age post-quantum, Classic McEliece, or both together. */
-  readonly recipients: readonly PublicRecipient[];
-  /** Passphrase that protects the symmetric case key. */
-  readonly passphrase?: string;
-  /**
-   * k of n shares of the symmetric case key: handed to holders sealed to
-   * their own public recipients and/or written as plain share files into a
-   * folder, to be passed on outside any public-key method (paper, stick).
-   */
-  readonly shares?: { readonly k: number; readonly holders: readonly PublicRecipient[]; readonly plainCount?: number; readonly plainOut?: string; readonly variant: 'A' | 'B' };
-}
-
-/** One share of the case key. */
-interface CaseKeyShare {
-  readonly schema: 'print-to-pdf/case-key-share';
-  readonly schemaVersion: 2;
-  readonly caseId: string;
-  readonly variant: 'A' | 'B';
-  readonly k: number;
-  readonly n: number;
-  readonly index: number;
-  /** SHA-256 of the case key, so shares of other keys are refused. */
-  readonly caseKeySha256: string;
-  readonly share: string;
-}
-
-/** File name of the envelope of a locked file. */
-const envelopeName = (name: string): string => `${KEYS}/${name.replace(/\//gu, '__')}.json`;
 
 /**
  * What: Writes an encrypted copy of a plain case into a new folder
@@ -349,411 +211,6 @@ export async function encryptCase(plain: string, target: string, options: Encryp
   return { caseId: state.info.caseId, members: last.members, root: last.root, files: Object.keys(allFiles).length, ...(plainShares.length === 0 ? {} : { plainShares }), ...(caseRecipientKind === undefined ? {} : { caseRecipientKind }), fingerprint: fingerprintOf(state.info.caseId, signing) };
 }
 
-/** Result of checking an encrypted case without a key. */
-export interface SealCheck {
-  readonly ok: boolean;
-  readonly caseId?: string;
-  readonly events: number;
-  readonly members: number;
-  readonly root?: string;
-  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date };
-  readonly problem?: string;
-  /** Set if the case was destroyed by destroying its keys. */
-  readonly destroyed?: { readonly at: string; readonly stampedAt?: Date; readonly unfinished?: true };
-  /** The signatures of the public state (see casesign.ts). */
-  readonly signature?: SignatureCheck;
-  /** True if everything but the signature is in order (chain, files, stamps). */
-  readonly structuralOk?: boolean;
-  /** Encrypted files the seal does not cover (left by an interrupted capture, or planted); never opened. */
-  readonly unlisted?: readonly string[];
-}
-
-/**
- * What: Tells whether a folder holds files that only an encrypted case has.
- * Why: case.json alone decides nothing: someone could strip its
- *   "encrypted" field so that later captures are written in plain text.
- * Security/quality: Read-only; callers refuse plain-case work on such a
- *   folder.
- */
-export async function hasEncryptedFiles(dir: string): Promise<boolean> {
-  for (const name of [SEAL_FILE, INFO_AGE, LOG_AGE, KEYS, RECIPIENTS]) if (await stat(join(dir, name)).then(() => true, () => false)) return true;
-  return false;
-}
-
-/** True if the folder holds an encrypted case. */
-export async function isEncryptedCase(dir: string): Promise<boolean> {
-  try {
-    return (JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { encrypted?: unknown }).encrypted !== undefined;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * What: Checks an encrypted case without any key.
- * Why: Anyone (a court, a partner) can confirm that the locked case is
- *   whole, complete as sealed and dated, without being able to read it.
- * Security/quality: The seal chain and own hashes; member counts and roots
- *   in order; each encrypted file against its hash; each public stamp
- *   against the hash of its log line, with times never going back.
- */
-export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?: string, given?: Snapshot): Promise<SealCheck> {
-  const empty = { events: 0, members: 0, stamps: { valid: 0, invalid: 0 } };
-  // The public part is read once; the caller may pass what it read itself,
-  // so that what is checked is exactly what it then uses.
-  let snapshot: Snapshot;
-  try {
-    snapshot = given ?? (await takeSnapshot(dir));
-  } catch {
-    return { ...empty, ok: false, problem: `${SEAL_FILE}, ${CASE_FILE} or a recipient file missing or unreadable` };
-  }
-  const text = snapshot.sealText;
-  const lines = text.split('\n').filter((l) => l !== '');
-  const seals: SealLine[] = [];
-  let previous: string | undefined;
-  for (const [i, line] of lines.entries()) {
-    let s: SealLine;
-    try {
-      s = JSON.parse(line) as SealLine;
-    } catch {
-      return { ...empty, ok: false, problem: `line ${i + 1}: not JSON` };
-    }
-    const { sha256, ...rest } = s;
-    if (sha(JSON.stringify(rest)) !== sha256 || s.seq !== i + 1 || s.schema !== 'print-to-pdf/case-seal') return { ...empty, ok: false, problem: `line ${i + 1}: changed or out of order` };
-    if (s.prev !== (previous === undefined ? null : sha(previous))) return { ...empty, ok: false, problem: `line ${i + 1}: link broken` };
-    if (seals.length > 0 && s.caseId !== (seals[0] as SealLine).caseId) return { ...empty, ok: false, problem: `line ${i + 1}: another case` };
-    seals.push(s);
-    previous = line;
-  }
-  // The roots must follow from the public leaves of the event lines. Seals
-  // written before leaves were added (version 0.18) carry none; for them
-  // the roots are checked when the case is opened.
-  let members: Array<{ captureId: string; manifestSha256: string; folder: string }> = [];
-  const withLeaves = seals.some((x) => x.change !== undefined) || seals.every((x) => x.members === 0);
-  for (const s of withLeaves ? seals.filter((x) => x.action === 'event') : []) {
-    if (s.change === 'added' && s.captureId !== undefined && s.manifestSha256 !== undefined) members.push({ captureId: s.captureId, manifestSha256: s.manifestSha256, folder: 'x' });
-    if (s.change === 'removed') members = members.filter((m) => m.captureId !== s.captureId);
-    if (s.members !== members.length || s.root !== (await caseRoot(members))) return { ...empty, ok: false, problem: `line ${s.seq}: member count or root does not follow from the seal` };
-  }
-  // The last line with a file list is the current state: the last
-  // "locked" line, or a final "destroyed" line after which nothing may
-  // follow and whose destroyed key files must be gone.
-  const locked = [...seals].reverse().find((s) => s.action === 'locked' || s.action === 'destroyed');
-  if (locked?.files === undefined) return { ...empty, ok: false, problem: 'no "locked" line' };
-  // A destruction must be the last line; it must name every key file the
-  // case had (and only key files), and afterwards no key folder and no
-  // plain working folder may exist. Leftovers mean the destruction did not
-  // finish (or keys came back, for example from a backup): reported, never
-  // passed as a clean destruction.
-  const destroyedLine = seals.find((s) => s.action === 'destroyed');
-  let unfinished: string | undefined;
-  if (destroyedLine !== undefined) {
-    if (destroyedLine !== seals[seals.length - 1]) return { ...empty, ok: false, problem: `line ${destroyedLine.seq}: lines follow the destruction` };
-    const named = new Set(destroyedLine.destroyed ?? []);
-    for (const name of named) {
-      if (!isKeyFile(name) || /(^|\/)\.\.(\/|$)/u.test(name)) return { ...empty, ok: false, problem: `bad file name ${name}` };
-    }
-    const before = [...seals].reverse().find((s) => s.action === 'locked');
-    for (const name of Object.keys(before?.files ?? {})) {
-      if (isKeyFile(name) && !named.has(name)) return { ...empty, ok: false, problem: `${name}: key file not listed as destroyed` };
-    }
-    for (const name of Object.keys(destroyedLine.files ?? {})) {
-      if (isKeyFile(name)) return { ...empty, ok: false, problem: `${name}: key file listed as kept` };
-    }
-    const left = await leftovers(dir);
-    if (left.length > 0) unfinished = left.join(', ');
-  }
-  for (const [name, hash] of Object.entries(locked.files)) {
-    if (/(^|\/)\.\.(\/|$)/u.test(name) || name.startsWith('/')) return { ...empty, ok: false, problem: `bad file name ${name}` };
-    const data = await readFile(join(dir, name)).catch(() => undefined);
-    if (data === undefined || sha(data) !== hash) return { ...empty, ok: false, problem: `${name}: missing or changed` };
-  }
-  let valid = 0;
-  let invalid = 0;
-  let last: Date | undefined;
-  const events = seals.filter((s) => s.action === 'event');
-  for (const [i, s] of events.entries()) {
-    const tsr = await readFile(join(dir, SEAL_STAMPS, `${i + 1}.tsr`)).catch(() => undefined);
-    if (tsr === undefined || s.eventSha256 === undefined) continue;
-    try {
-      const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
-      const { token } = await verifyTimeStamp(new Uint8Array(tsr), Buffer.from(s.eventSha256, 'hex'), undefined, anchors);
-      if (last !== undefined && token.genTime.getTime() < last.getTime() - 1000) invalid += 1;
-      else {
-        valid += 1;
-        last = token.genTime;
-      }
-    } catch {
-      invalid += 1;
-    }
-  }
-  // A stamp file for a seal line that does not exist means lines were cut
-  // off the end (for example to hide a destruction).
-  // The same holds for event stamps beyond the last event; other names do
-  // not belong there at all.
-  // Only names of time-stamps count; system files such as ".DS_Store" or
-  // "._1.tsr" on sticks are ignored. A stamp over a seal line exists only
-  // for a destruction line.
-  for (const name of await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[])) {
-    if (!STAMP_NAME.test(name)) continue;
-    const sealStamp = /^seal-(\d+)\.tsr$/u.exec(name);
-    const eventStamp = /^(\d+)\.tsr$/u.exec(name);
-    if (sealStamp !== null ? Number(sealStamp[1]) > lines.length || seals[Number(sealStamp[1]) - 1]?.action !== 'destroyed' : Number(eventStamp?.[1]) > events.length) {
-      return { ...empty, ok: false, problem: `${SEAL_STAMPS}/${name}: time-stamp for a missing seal line` };
-    }
-  }
-  // Encrypted files the seal does not list are reported and never opened.
-  const unlisted: string[] = [];
-  for (const folder of [ITEMS, LOG_DIR, KEYS]) {
-    for (const n of await readdir(join(dir, folder)).catch(() => [] as string[])) if (!n.startsWith('.') && locked.files[`${folder}/${n}`] === undefined) unlisted.push(`${folder}/${n}`);
-  }
-  // A destruction line may carry its own time-stamp over the exact line.
-  let destroyedStampedAt: Date | undefined;
-  if (destroyedLine !== undefined) {
-    const tsr = await readFile(join(dir, SEAL_STAMPS, `seal-${destroyedLine.seq}.tsr`)).catch(() => undefined);
-    if (tsr !== undefined) {
-      try {
-        const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
-        destroyedStampedAt = (await verifyTimeStamp(new Uint8Array(tsr), Buffer.from(sha(lines[destroyedLine.seq - 1] as string), 'hex'), undefined, anchors)).token.genTime;
-      } catch {
-        invalid += 1;
-      }
-    }
-  }
-  // The newest signature must cover this state (and match the expected
-  // fingerprint, when one is given).
-  const signature = await checkSignatures(dir, locked.caseId, snapshot, lines, fingerprint);
-  const structural = invalid === 0 && unfinished === undefined;
-  const problem = unfinished !== undefined ? `destruction unfinished; still present: ${unfinished}` : signature.problem === undefined ? undefined : `signature: ${signature.problem}${signature.detail === undefined ? '' : ` (${signature.detail})`}`;
-  return {
-    ok: structural && signature.problem === undefined,
-    structuralOk: structural,
-    ...(problem === undefined ? {} : { problem }),
-    signature,
-    caseId: locked.caseId,
-    events: events.length,
-    members: locked.members,
-    root: locked.root,
-    stamps: { valid, invalid, ...(last === undefined ? {} : { last }) },
-    ...(destroyedLine === undefined ? {} : { destroyed: { at: destroyedLine.at, ...(destroyedStampedAt === undefined ? {} : { stampedAt: destroyedStampedAt }), ...(unfinished === undefined ? {} : { unfinished: true as const }) } }),
-    ...(unlisted.length === 0 || destroyedLine !== undefined ? {} : { unlisted }),
-  };
-}
-
-/** Runs the age program to decrypt with a plugin identity file. */
-async function ageProgram(data: Uint8Array, identityFile: string): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const child = execFile('age', ['--decrypt', '-i', identityFile], { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024 * 1024, timeout: 300_000 }, (error, stdout) => {
-      if (error) reject(new CryptError('age-program', (error as Error).message.slice(0, 200)));
-      else resolve(new Uint8Array(stdout));
-    });
-    child.stdin?.end(Buffer.from(data));
-  });
-}
-
-/**
- * What: Rebuilds the shared identity from k plain shares.
- * Why: Variant A (emergency, unsealing, deletion) and variant B (always).
- * Security/quality: Every share must belong to this case and the same
- *   shared key, with distinct indexes; the result must match the recorded
- *   recipient hash, so a wrong or forged share is found before any use.
- */
-async function sharedIdentity(caseId: string, shares: readonly string[], recorded: readonly string[]): Promise<string> {
-  const parsed = shares.map((t) => JSON.parse(t) as Share);
-  const first = parsed[0];
-  if (first === undefined) throw new CryptError('bad-share', 'none');
-  for (const s of parsed) {
-    if (s.schema !== 'print-to-pdf/case-key-share' || s.caseId !== caseId || s.sharedRecipientSha256 !== first.sharedRecipientSha256 || s.k !== first.k) throw new CryptError('bad-share', `${s.index}`);
-  }
-  if (new Set(parsed.map((s) => s.index)).size !== parsed.length || parsed.length < first.k) throw new CryptError('bad-share', `${parsed.length}/${first.k}`);
-  const identity = new TextDecoder().decode(await combine(parsed.slice(0, first.k).map((s) => new Uint8Array(Buffer.from(s.share, 'base64')))));
-  if (!identity.startsWith('AGE-SECRET-KEY-PQ-1')) throw new CryptError('bad-share', 'combine');
-  const recipient = await identityToRecipient(identity);
-  if (sha(recipient) !== first.sharedRecipientSha256 || !recorded.includes(sha(recipient))) throw new CryptError('bad-share', 'recipient');
-  return identity;
-}
-
-/**
- * What: Rebuilds the symmetric case key from k plain shares (format 2).
- * Why: Variants A and B open with shares of the case key.
- * Security/quality: Shares must belong to this case and the same key, with
- *   distinct indexes; the result must have the recorded hash.
- */
-async function caseKeyFromShares(caseId: string, shares: readonly string[], expectedK?: number): Promise<string> {
-  let parsed: CaseKeyShare[];
-  try {
-    parsed = shares.map((t) => JSON.parse(t) as CaseKeyShare);
-  } catch {
-    throw new CryptError('bad-share', 'not a key share');
-  }
-  const first = parsed[0];
-  if (first === undefined) throw new CryptError('bad-share', 'none');
-  const k = expectedK ?? first.k;
-  for (const x of parsed) if (x.schema !== 'print-to-pdf/case-key-share' || x.schemaVersion !== 2 || x.caseId !== caseId || x.caseKeySha256 !== first.caseKeySha256 || x.k !== k) throw new CryptError('bad-share', `${x.index}`);
-  // The same share given twice (under any index) counts once: the Shamir
-  // x-coordinate is the last byte of the share itself.
-  const byX = new Map<number, Uint8Array>();
-  for (const x of parsed) {
-    const bytes = new Uint8Array(Buffer.from(x.share, 'base64'));
-    if (bytes.length < 2) throw new CryptError('bad-share', `${x.index}`);
-    byX.set(bytes[bytes.length - 1] as number, bytes);
-  }
-  const distinct = [...byX.values()];
-  if (distinct.length < k) throw new CryptError('bad-share', `${distinct.length}/${k}`);
-  // A damaged share among the first k must not block opening when more
-  // shares were given: every k-subset is tried (bounded), and only a result
-  // with the recorded hash counts.
-  const subsets = (from: number, size: number): number[][] => (size === 0 ? [[]] : from >= distinct.length ? [] : [...subsets(from + 1, size - 1).map((s) => [from, ...s]), ...subsets(from + 1, size)]);
-  for (const pick of subsets(0, k).slice(0, 1000)) {
-    try {
-      const key = new TextDecoder().decode(await combine(pick.map((i) => distinct[i] as Uint8Array)));
-      if (key.startsWith('ptp-ck1-') && sha(key) === first.caseKeySha256) return key;
-    } catch {
-      // try the next subset
-    }
-  }
-  throw new CryptError('bad-share', 'combine');
-}
-
-/**
- * What: Works out every key the user holds for a format 2 case: the case
- *   key (given, from the passphrase or from shares), the case's own
- *   recipient that the case key unlocks, and personal keys.
- * Why: Opening and resealing need the same keys.
- * Security/quality: A wrong passphrase or case key is reported as such;
- *   keys stay in memory only.
- */
-async function openingKeys(dir: string, caseId: string, keys: CaseKeys, external?: (data: Uint8Array) => Promise<Uint8Array>, env: NodeJS.ProcessEnv = process.env): Promise<OpeningKeys> {
-  return (await openingKeysWithOwn(dir, caseId, keys, external, env)).opening;
-}
-
-/**
- * What: Reads the key shares sealed to holders that the given personal keys
- *   open (shares/<i>.age with their envelopes).
- * Why: Holders of sealed shares pass their own key file; without this only
- *   plain share files could be used.
- * Security/quality: Only envelopes of the shares folder are tried; a share
- *   that a key does not open is skipped silently.
- */
-async function holderShares(dir: string, personal: OpeningKeys, env: NodeJS.ProcessEnv): Promise<string[]> {
-  if ((personal.pqIdentities ?? []).length === 0 && (personal.mceSecretKeys ?? []).length === 0 && personal.pqExternal === undefined) return [];
-  const found: string[] = [];
-  for (const n of (await readdir(join(dir, SHARES)).catch(() => [] as string[])).filter((x) => /^\d+\.age$/u.test(x))) {
-    const name = `${SHARES}/${n}`;
-    const envelope = await readFile(join(dir, envelopeName(name)), 'utf8').then((t) => JSON.parse(t) as Envelope, () => undefined);
-    if (envelope?.file !== name) continue;
-    const fileKey = await fileKeyOf(envelope, personal, env).catch((error: unknown) => {
-      if (error instanceof KeyError && error.reason === 'no-mceliece') throw error;
-      return undefined;
-    });
-    if (fileKey === undefined) continue;
-    found.push(new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, name))), fileKey)));
-  }
-  return found;
-}
-
-/**
- * What: Reads the content of the case's own key: the secret, and (since
- *   signatures exist) the signing public key the case was made with.
- * Why: Older cases hold the bare secret; newer ones a small record.
- * Security/quality: The content was opened with the case key, so the
- *   signing public key in it is authentic.
- */
-function ownKeyOf(text: string): { secret: string; signingPublicKey?: string } {
-  // Older cases hold the key itself (age text or a key file, which is JSON
-  // of another kind); newer ones a record of this schema.
-  let r: { schema?: string; secret?: string; signingPublicKey?: string } | undefined;
-  try {
-    r = JSON.parse(text) as typeof r;
-  } catch {
-    r = undefined;
-  }
-  if (r?.schema !== OWN_KEY_SCHEMA) return { secret: text };
-  if (typeof r.secret !== 'string') throw new CryptError('wrong-key', 'case key');
-  return { secret: r.secret, ...(typeof r.signingPublicKey === 'string' ? { signingPublicKey: r.signingPublicKey } : {}) };
-}
-
-/** Like openingKeys, but also returns the case's own keys on their own. */
-async function openingKeysWithOwn(dir: string, caseId: string, keys: CaseKeys, external?: (data: Uint8Array) => Promise<Uint8Array>, env: NodeJS.ProcessEnv = process.env): Promise<{ opening: OpeningKeys; own: OpeningKeys; ownSigningPublicKey?: string }> {
-  let caseKey: string | undefined = keys.caseKeys?.[0];
-  if (keys.passphrase !== undefined) {
-    try {
-      caseKey = new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, CASEKEY_PASS))), keys.passphrase));
-    } catch {
-      throw new CryptError('wrong-key', 'passphrase');
-    }
-  }
-  const personal: OpeningKeys = joinKeys({ pqIdentities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] }, external === undefined ? {} : { pqExternal: external });
-  const info = await readFile(join(dir, CASE_FILE), 'utf8').then((t) => JSON.parse(t) as { encrypted?: { shares?: { k?: number } } }, () => undefined);
-  const k = info?.encrypted?.shares?.k;
-  const sealed = k === undefined ? [] : await holderShares(dir, personal, env);
-  const allShares = [...(keys.shares ?? []), ...sealed];
-  if ((keys.shares ?? []).length > 0 || (k !== undefined && sealed.length >= k)) caseKey = await caseKeyFromShares(caseId, allShares, k);
-  let own: OpeningKeys = {};
-  let ownSigningPublicKey: string | undefined;
-  if (caseKey !== undefined) {
-    const wrapped = await readFile(join(dir, CASE_RECIPIENT)).catch(() => undefined);
-    if (wrapped !== undefined) {
-      try {
-        const record = ownKeyOf(new TextDecoder().decode(await openWithKey(new Uint8Array(wrapped), caseKey)));
-        own = parseSecret(record.secret);
-        ownSigningPublicKey = record.signingPublicKey;
-      } catch {
-        throw new CryptError('wrong-key', 'case key');
-      }
-    }
-  }
-  return { opening: joinKeys(own, caseKey === undefined ? {} : { caseKey }, personal), own, ...(ownSigningPublicKey === undefined ? {} : { ownSigningPublicKey }) };
-}
-
-/**
- * What: Opens the case's signing key and makes sure it can be trusted:
- *   it is the key case.json names, it was made for the recipients and the
- *   case.json found now, and it is anchored outside the folder.
- * Why: A key holder must never sign a state an attacker prepared: a
- *   swapped signing key, a planted one, or a changed recipient list that
- *   someone made look signed by deleting the signatures.
- * Security/quality:
- *   - Anchored means: opened through the case key (no attacker without
- *     the case key can wrap a key that way), or matching the fingerprint
- *     the user gave or this device pinned. Opened only through a public
- *     recipient and with no fingerprint, it is not trusted.
- *   - The encrypted record names the recipient files and case.json it was
- *     made for; any difference is refused.
- *   - The secret stays in memory only.
- */
-async function trustedSigning(dir: string, caseId: string, snapshot: Snapshot, opening: OpeningKeys, expected: string | undefined, env: NodeJS.ProcessEnv): Promise<SigningSecret> {
-  const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { encrypted?: { signing?: SigningInfo } };
-  const signing = info.encrypted?.signing;
-  if (signing === undefined) throw new CryptError('not-anchored', 'no signing key');
-  const envelope = await readFile(join(dir, envelopeName(SIGNING_AGE)), 'utf8').then((t) => JSON.parse(t) as Envelope, () => undefined);
-  if (envelope?.file !== SIGNING_AGE) throw new CryptError('not-anchored', 'no signing key');
-  let fileKey: string | undefined;
-  let byCaseKey = false;
-  if (envelope.caseKey !== undefined && opening.caseKey !== undefined) {
-    fileKey = await openWithKey(new Uint8Array(Buffer.from(envelope.caseKey, 'base64')), opening.caseKey).then((k) => new TextDecoder().decode(k), () => undefined);
-    byCaseKey = fileKey !== undefined;
-  }
-  // In a case with a case key every real signing key is wrapped to it; one
-  // that the case key does not open was put there by someone else.
-  if (opening.caseKey !== undefined && !byCaseKey) throw new CryptError('signing-key-swapped', SIGNING_AGE);
-  fileKey ??= await fileKeyOf(envelope, opening, env).catch(() => undefined);
-  if (fileKey === undefined) throw new CryptError('not-anchored', 'the keys given do not open the signing key');
-  let record: SigningSecret;
-  try {
-    record = JSON.parse(new TextDecoder().decode(await openWithKey(new Uint8Array(await readFile(join(dir, SIGNING_AGE))), fileKey))) as SigningSecret;
-  } catch {
-    throw new CryptError('signing-key-swapped', 'unreadable');
-  }
-  if (record.schema !== 'print-to-pdf/case-signing-key' || record.caseId !== caseId || publicKeyOfSecret(record.secretKey) !== record.publicKey || record.publicKey !== signing.publicKey) throw new CryptError('signing-key-swapped', SIGNING_AGE);
-  const byFingerprint = expected !== undefined && normaliseFingerprint(expected) === fingerprintOf(caseId, signing);
-  if (expected !== undefined && !byFingerprint) throw new CryptError('signature', 'fingerprint-mismatch');
-  if (!byCaseKey && !byFingerprint) throw new CryptError('not-anchored', 'pass --case-fingerprint');
-  if (JSON.stringify(recipientHashes(snapshot)) !== JSON.stringify(record.recipients)) throw new CryptError('state-changed', 'recipients');
-  if (sha(snapshot.caseJson) !== record.caseJsonSha256) throw new CryptError('state-changed', CASE_FILE);
-  return record;
-}
-
 /**
  * What: Opens the whole case into a private temporary folder, checks it
  *   fully and removes it again.
@@ -794,6 +251,7 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
   // With an expected fingerprint a signature problem stops the opening (it
   // may be another case); without one the key holder still gets their
   // evidence, with a warning, as the full case check below decides.
+  await finishInterrupted(dir);
   // One snapshot: the files opened below are checked against its seal.
   const snapshot = await takeSnapshot(dir).catch(() => {
     throw new CryptError('broken', 'case.json, the seal or a recipient file is missing or unreadable');
@@ -808,7 +266,7 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
   const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { caseId: string; encrypted?: { recipients: Array<{ sha256: string }>; signing?: SigningInfo; format?: string } };
   if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
   if (seal.destroyed !== undefined && info.encrypted.format !== FORMAT_V2) throw new CryptError('destroyed', seal.destroyed.at);
-  const sealLinesNow = snapshot.sealText.split('\n').filter((l) => l !== '');
+  const sealLinesNow = linesOf(snapshot.sealText);
   const listedHashes = [...sealLinesNow.map((l) => JSON.parse(l) as SealLine)].reverse().find((s) => s.action === 'locked')?.files ?? {};
   // Every file is read once and must have the hash the seal lists, so what
   // is opened is exactly what was checked (and what a key holder signs).
@@ -837,19 +295,17 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
     // case really never had a signing key (checked below through the case's
     // own key, when that key still exists).
     if (seal.destroyed !== undefined && seal.signature?.state === 'valid') throw new CryptError('destroyed', seal.destroyed.at);
-    const resolved = await openingKeysWithOwn(dir, info.caseId, keys, external).catch((error: unknown) => {
+    const { opening, downgrade } = await resolveKeys(dir, info, keys, external).catch((error: unknown) => {
       if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
       throw error;
     });
-    const { opening, ownSigningPublicKey } = resolved;
     if (opening.caseKey === undefined && (opening.pqIdentities ?? []).length === 0 && (opening.mceSecretKeys ?? []).length === 0 && external === undefined) throw new CryptError('no-key', dir);
-    // The case's own key (wrapped with the case key) names the signing key
-    // the case was made with; if case.json names none or another, the
-    // public part was changed: a destruction line then does not count.
-    if (ownSigningPublicKey !== undefined && info.encrypted.signing?.publicKey !== ownSigningPublicKey) {
-      const problem = info.encrypted.signing === undefined ? 'no-signing' : 'signing-key-swapped';
-      signatureProblem = problem;
-      if (options.fingerprint !== undefined || seal.destroyed !== undefined) throw new CryptError('signature', problem);
+    // A downgraded public part (see resolveKeys): with a fingerprint or a
+    // destruction line it stops the opening; otherwise the key holder still
+    // gets their evidence, with a warning.
+    if (downgrade !== undefined) {
+      signatureProblem = downgrade;
+      if (options.fingerprint !== undefined || seal.destroyed !== undefined) throw new CryptError('signature', downgrade);
     }
     if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
     openFile = async (name) => {
@@ -990,21 +446,12 @@ async function appendUnlocked(
   // used below, and the case must continue what this device saw before.
   // One snapshot of the public part: it is checked, and the recipients
   // used below come from exactly these bytes.
-  const snapshot = await takeSnapshot(dir).catch(() => {
-    throw new CryptError('broken', 'case.json, the seal or a recipient file is missing or unreadable');
-  });
-  const seal = await checkSeal(dir, options.lists, options.fingerprint, snapshot);
-  if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
-  if (seal.signature?.problem !== undefined) throw new CryptError('signature', seal.signature.problem);
+  const { snapshot, seal, info, lines: snapLines } = await inspectCase(dir, { signature: 'must-hold', format2: true, ...(options.lists === undefined ? {} : { lists: options.lists }), ...(options.fingerprint === undefined ? {} : { fingerprint: options.fingerprint }) });
   if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
-  const snapLines = snapshot.sealText.split('\n').filter((l) => l !== '');
   if (options.pin !== undefined && !continuesPin(options.pin, snapLines)) throw new CryptError('signature', 'rolled-back');
-  const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { caseId: string; encrypted?: { format?: string; recipients: Array<{ id?: string }> } };
-  if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
-  if (info.encrypted.format !== FORMAT_V2) throw new CryptError('broken', 'this encrypted case was made by an older version; open it and encrypt it again to add captures');
   // The public recipients kept in the case are all that is needed.
   const recipients: PublicRecipient[] = [];
-  for (const r of info.encrypted.recipients) {
+  for (const r of info.encrypted?.recipients ?? []) {
     const bytes = snapshot.recipients.get(`${RECIPIENTS}/${r.id ?? ''}.pub`);
     if (bytes === undefined) throw new CryptError('broken', `${RECIPIENTS}/${r.id ?? ''}.pub`);
     const parsed = parseRecipient(new TextDecoder().decode(bytes));
@@ -1093,14 +540,6 @@ async function appendUnlocked(
   return { event, ...(stampedAt === undefined ? {} : { stampedAt }), ...(stampFailed ? { stampFailed: true as const } : {}), ...(fp === undefined ? {} : { pin: pinAt(fp, out, options.pin?.verified ?? false) }) };
 }
 
-/** A capture added without a key that a key holder confirms. */
-export interface ConfirmedCapture {
-  readonly captureId: string;
-  readonly at: string;
-  /** Whether a time-stamp file for its event is there. */
-  readonly stamped: boolean;
-}
-
 /**
  * What: Lists the captures added without a key after a given seal line,
  *   with whether each has a time-stamp.
@@ -1122,28 +561,6 @@ async function confirmedCaptures(dir: string, seals: readonly SealLine[], after:
 }
 
 /**
- * What: Replaces the seal with new lines if it still holds the old ones.
- * Why: Two runs on the same case (a capture and a reseal, say) must not
- *   overwrite each other's lines.
- * Security/quality: New file plus rename (never half a seal); the old
- *   content is compared right before the rename and checked after it; a
- *   change in between is reported, never silently lost. The small window
- *   left between compare and rename is caught by the check afterwards.
- */
-async function replaceSeal(dir: string, before: readonly string[], after: readonly string[]): Promise<void> {
-  const text = `${after.join('\n')}\n`;
-  const tmp = join(dir, `${SEAL_FILE}.${randomUUID()}.tmp`);
-  await writeFile(tmp, text, { flag: 'wx', mode: 0o644 });
-  const now = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '');
-  if (now.length !== before.length || now.some((l, i) => l !== before[i])) {
-    await rm(tmp, { force: true });
-    throw new CryptError('broken', 'the case changed meanwhile; please try again');
-  }
-  await rename(tmp, join(dir, SEAL_FILE));
-  if ((await readFile(join(dir, SEAL_FILE), 'utf8')) !== text) throw new CryptError('broken', 'the case changed meanwhile; please check it');
-}
-
-/**
  * What: Gives every file that lacks one an envelope for the symmetric case
  *   key, so the case key alone opens the whole case without any public-key
  *   method; the data files stay as they are.
@@ -1159,29 +576,19 @@ async function replaceSeal(dir: string, before: readonly string[], after: readon
  *   only; personal recipients stay.
  */
 async function resealUnlocked(dir: string, keys: CaseKeys, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env, fingerprint?: string): Promise<{ resealed: number; confirmed: readonly ConfirmedCapture[] }> {
-  const snapshot = await takeSnapshot(dir).catch(() => {
-    throw new CryptError('broken', 'case.json, the seal or a recipient file is missing or unreadable');
-  });
-  const seal = await checkSeal(dir, lists, fingerprint, snapshot);
-  if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
-  if (seal.structuralOk !== true) throw new CryptError('broken', seal.problem ?? 'seal');
   // Never on a case whose signature does not hold: that would bless
   // whatever someone changed.
+  const { snapshot, seal, info, lines, seals } = await inspectCase(dir, { signature: 'must-hold', format2: true, ...(lists === undefined ? {} : { lists }), ...(fingerprint === undefined ? {} : { fingerprint }) });
   const sig = seal.signature;
-  if (sig?.problem !== undefined) throw new CryptError('signature', sig.problem);
-  const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { caseId: string; encrypted?: { format?: string; signing?: SigningInfo } };
-  if (info.encrypted?.format !== FORMAT_V2) throw new CryptError('old-format', dir);
-  const { opening, own, ownSigningPublicKey } = await openingKeysWithOwn(dir, info.caseId, keys, undefined, env);
+  const { opening, own, downgrade } = await resolveKeys(dir, info, keys, undefined, env);
   if (opening.caseKey === undefined) throw new CryptError('no-key', 'reseal needs the case key (passphrase or shares)');
-  if (ownSigningPublicKey !== undefined && info.encrypted.signing?.publicKey !== ownSigningPublicKey) throw new CryptError('signature', info.encrypted.signing === undefined ? 'no-signing' : 'signing-key-swapped');
+  if (downgrade !== undefined) throw downgradeError(downgrade);
   // A signed case is resealed only with a trusted signing key, and only
   // after captures added without a key were opened and checked.
   const record = sig?.state === 'none' ? undefined : await trustedSigning(dir, info.caseId, snapshot, opening, fingerprint, env);
   if (record !== undefined && (sig?.unsignedCaptures ?? 0) > 0) await verifyByOpening(dir, keys, snapshot, lists);
   const isOwn = async (envelope: Envelope, stanza: Envelope['recipients'][number]): Promise<boolean> =>
     (await fileKeyOf({ schema: envelope.schema, schemaVersion: envelope.schemaVersion, file: envelope.file, recipients: [stanza] }, own, env).catch(() => undefined)) !== undefined;
-  const lines = snapshot.sealText.split('\n').filter((l) => l !== '');
-  const seals = lines.map((l) => JSON.parse(l) as SealLine);
   const lastLocked = [...seals].reverse().find((x) => x.action === 'locked');
   const files: Record<string, string> = { ...(lastLocked?.files ?? {}) };
   // All new envelopes are made in memory first; files change only once the
@@ -1216,13 +623,12 @@ async function resealUnlocked(dir: string, keys: CaseKeys, lists?: TrustedLists,
     }
     // The seal is compared before the first rename, so a changed case
     // stops the step while all files are still as they were.
-    const nowSeal = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '');
+    const nowSeal = linesOf(await readFile(join(dir, SEAL_FILE), 'utf8'));
     if (nowSeal.length !== lines.length || nowSeal.some((l, i) => l !== lines[i])) {
       for (const [tmp] of temps) await rm(tmp, { force: true });
       throw new CryptError('broken', 'the case changed meanwhile; please try again');
     }
-    for (const [tmp, final] of temps) await rename(tmp, final);
-    await replaceSeal(dir, lines, after);
+    await commitStaged(dir, lines, after, temps.map(([tmp, final], i) => ({ from: relative(dir, tmp).split(sep).join('/'), to: relative(dir, final).split(sep).join('/'), sha256: sha((updates[i] as [string, Uint8Array])[1]) })));
   };
   if (record === undefined) await write();
   else await signedStep(dir, statementOf(info.caseId, snapshot, after, body.at), record.secretKey, write);
@@ -1246,17 +652,15 @@ export async function rekeyCase(dir: string, target: string, keys: CaseKeys, nex
   // The same rule as for signing: a new case (with a fresh signature) is
   // made only from a case whose signature holds and whose captures added
   // without a key were confirmed; otherwise forged lines would be blessed.
-  const snapshot = await takeSnapshot(dir).catch(() => {
-    throw new CryptError('broken', 'case.json, the seal or a recipient file is missing or unreadable');
-  });
-  const seal = await checkSeal(dir, lists, fingerprint, snapshot);
-  if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
-  if (seal.signature?.problem !== undefined) throw new CryptError('signature', seal.signature.problem);
+  await finishInterrupted(dir);
+  const { snapshot, seal, info } = await inspectCase(dir, { signature: 'must-hold', ...(lists === undefined ? {} : { lists }), ...(fingerprint === undefined ? {} : { fingerprint }) });
   if ((seal.signature?.unsignedCaptures ?? 0) > 0) throw new CryptError('signature', 'unconfirmed');
-  const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { caseId: string; encrypted?: { format?: string } };
-  if (seal.signature?.state === 'valid') {
-    const { opening } = await openingKeysWithOwn(dir, info.caseId, keys, undefined, env);
-    await trustedSigning(dir, info.caseId, snapshot, opening, fingerprint, env);
+  // Format 1 never had a signing key; one there was put by someone else.
+  if (info.encrypted?.format !== FORMAT_V2 && info.encrypted?.signing !== undefined) throw new CryptError('signing-key-swapped', CASE_FILE);
+  if (info.encrypted?.format === FORMAT_V2) {
+    const { opening, downgrade } = await resolveKeys(dir, info, keys, undefined, env);
+    if (downgrade !== undefined) throw downgradeError(downgrade);
+    if (seal.signature?.state === 'valid') await trustedSigning(dir, info.caseId, snapshot, opening, fingerprint, env);
   }
   const staging = await mkdtemp(join(tmpdir(), 'ptp-rekey-'));
   const forget = removeOnSignal(staging);
@@ -1270,32 +674,6 @@ export async function rekeyCase(dir: string, target: string, keys: CaseKeys, nex
     await rm(staging, { recursive: true, force: true });
     forget();
   }
-}
-
-/** Key folders: everything that can turn ciphertext back into data. */
-const KEY_FOLDERS = [KEYS, 'casekey', SHARES] as const;
-
-/**
- * What: Tells whether a seal file name lies in a key folder.
- * Why: The destruction line must list all of these and keep none.
- * Security/quality: Plain prefix test on names already checked for "..".
- */
-function isKeyFile(name: string): boolean {
-  return KEY_FOLDERS.some((f) => name.startsWith(`${f}/`));
-}
-
-/**
- * What: Lists what must not exist in a destroyed case: key folders and
- *   plain working folders (".work-*").
- * Why: Both would let someone read data that the seal says is destroyed.
- * Security/quality: Read-only; used by the seal check and to resume an
- *   unfinished destruction.
- */
-async function leftovers(dir: string): Promise<string[]> {
-  const left: string[] = [];
-  for (const f of KEY_FOLDERS) if (await stat(join(dir, f)).then(() => true, () => false)) left.push(`${f}/`);
-  for (const n of await readdir(dir).catch(() => [] as string[])) if (n.startsWith('.work-')) left.push(`${n}/`);
-  return left;
 }
 
 /**
@@ -1351,14 +729,14 @@ async function destroyUnlocked(
   options: { readonly confirm: string; readonly note?: string; readonly stamp?: (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>; readonly lists?: TrustedLists; readonly fingerprint?: string; readonly forceUnsigned?: boolean },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ destroyed: number; seq: number; resumed?: true; stampedAt?: Date; stampFailed?: true; unsigned?: string }> {
-  const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { caseId: string; encrypted?: { format?: string; shares?: { k: number } } };
+  const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as CaseInfo;
   if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
   if (info.encrypted.format !== FORMAT_V2) throw new CryptError('old-format', dir);
   if (options.confirm !== info.caseId) throw new CryptError('not-confirmed', info.caseId);
   const snapshot = await takeSnapshot(dir).catch(() => undefined);
   const seal = await checkSeal(dir, options.lists, options.fingerprint, snapshot);
   const text = snapshot?.sealText ?? (await readFile(join(dir, SEAL_FILE), 'utf8'));
-  const lines = text.split('\n').filter((l) => l !== '');
+  const lines = linesOf(text);
   let seq = lines.length;
   let doomed: string[];
   let resumed = false;
@@ -1385,17 +763,20 @@ async function destroyUnlocked(
     // With shares: k of them (plain files or sealed to the holders who pass
     // their own key files); the case key must come from them, and only the
     // case key is used to prove it, never a personal key alone.
+    // Keys and the downgrade check use the same case.json bytes as the seal
+    // check above (the snapshot), never a separate read.
+    const snapInfo = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as CaseInfo;
     let opening: OpeningKeys;
-    let ownSigningPublicKey: string | undefined;
+    let downgrade: 'no-signing' | 'signing-key-swapped' | undefined;
     if (info.encrypted.shares !== undefined) {
-      const fromShares = await openingKeysWithOwn(dir, info.caseId, { shares: keys.shares ?? [], identities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] }, undefined, env);
+      const fromShares = await resolveKeys(dir, snapInfo, { shares: keys.shares ?? [], identities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] }, undefined, env);
       if (fromShares.opening.caseKey === undefined) throw new CryptError('needs-shares', String(info.encrypted.shares.k));
       opening = { caseKey: fromShares.opening.caseKey };
-      ownSigningPublicKey = fromShares.ownSigningPublicKey;
+      downgrade = fromShares.downgrade;
     } else {
-      const resolved = await openingKeysWithOwn(dir, info.caseId, keys, undefined, env);
+      const resolved = await resolveKeys(dir, snapInfo, keys, undefined, env);
       opening = resolved.opening;
-      ownSigningPublicKey = resolved.ownSigningPublicKey;
+      downgrade = resolved.downgrade;
     }
     const envelope = JSON.parse(await readFile(join(dir, envelopeName(LOG_AGE)), 'utf8')) as Envelope;
     const fileKey = await fileKeyOf(envelope, opening, env).catch((error: unknown) => {
@@ -1409,11 +790,9 @@ async function destroyUnlocked(
     // (--force-unsigned); such a destruction cannot be told apart from a
     // forged one later, and the tool says so. A key that is merely not
     // anchored (no fingerprint given) is never a reason to go unsigned.
-    const caseJsonSigning = (JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { encrypted?: { signing?: SigningInfo } }).encrypted?.signing;
-    const downgraded = ownSigningPublicKey !== undefined && caseJsonSigning?.publicKey !== ownSigningPublicKey;
     let signingSecret: string | undefined;
-    if (seal.signature?.state !== 'none' || downgraded) {
-      let why: string | undefined = downgraded ? (caseJsonSigning === undefined ? 'no-signing' : 'signing-key-swapped') : seal.signature?.problem;
+    if (seal.signature?.state !== 'none' || downgrade !== undefined) {
+      let why: string | undefined = downgrade ?? seal.signature?.problem;
       if (why === undefined) {
         try {
           signingSecret = (await trustedSigning(dir, info.caseId, snapshot, opening, options.fingerprint, env)).secretKey;
@@ -1492,69 +871,6 @@ async function destroyUnlocked(
   return { destroyed: doomed.length, seq, ...(resumed ? { resumed: true as const } : {}), ...(stampGot === undefined ? {} : { stampedAt: stampGot.genTime }), ...(stampFailed ? { stampFailed: true as const } : {}), ...(unsigned === undefined ? {} : { unsigned }) };
 }
 
-/**
- * What: A random value for every line a key holder writes.
- * Why: A signature written before its line (by design) must never fit a
- *   line someone else rebuilds later from public data.
- * Security/quality: 128 bits from the system's random source.
- */
-const nonce = (): string => randomBytes(16).toString('hex');
-
-/**
- * What: Writes a signature, runs the step it belongs to, and removes the
- *   signature again if the step fails.
- * Why: A signature for a line that never got into the seal must not stay.
- * Security/quality: Removes only the file it wrote itself.
- */
-async function signedStep<T>(dir: string, statement: Parameters<typeof signState>[1], secretKey: string, step: () => Promise<T>): Promise<T> {
-  await signState(dir, statement, secretKey);
-  try {
-    return await step();
-  } catch (error) {
-    await rm(join(dir, SIGNATURES, `${statement.seq}.json`), { force: true });
-    throw error;
-  }
-}
-
-/** Name of the lock file of an encrypted case. */
-const LOCK_FILE = '.lock';
-/** A lock older than this is left over from a run that ended abruptly. */
-const STALE_LOCK_MS = 15 * 60 * 1000;
-
-/**
- * What: Runs one change of an encrypted case while holding its lock file.
- * Why: Adding a capture, resealing and destroying each rewrite envelopes
- *   and the seal in several steps; two of them at once (for example a
- *   capture device and a reseal on a shared drive) would overwrite each
- *   other's work.
- * Security/quality: The lock is created exclusively (it fails if it
- *   exists) and always removed afterwards. A lock older than 15 minutes is
- *   taken over, so a crash never blocks the case for good. The seal is
- *   still compared before it is replaced, as a second guard.
- */
-async function withCaseLock<T>(dir: string, work: () => Promise<T>): Promise<T> {
-  const lock = join(dir, LOCK_FILE);
-  const body = `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`;
-  try {
-    await writeFile(lock, body, { flag: 'wx', mode: 0o644 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    // Never followed: a link or folder in its place is refused; a stale
-    // lock is removed and created anew, exclusively.
-    const info = await lstat(lock).catch(() => undefined);
-    if (info !== undefined && !info.isFile()) throw new CryptError('broken', `${LOCK_FILE} is not a plain file`);
-    const age = info === undefined ? STALE_LOCK_MS : Date.now() - info.mtimeMs;
-    if (age < STALE_LOCK_MS) throw new CryptError('broken', 'another run is changing this case right now; please try again in a moment');
-    await rm(lock, { force: true });
-    await writeFile(lock, body, { flag: 'wx', mode: 0o644 });
-  }
-  try {
-    return await work();
-  } finally {
-    await rm(lock, { force: true });
-  }
-}
-
 /** Adds one capture without a key (see appendUnlocked), under the case lock. */
 export async function appendToEncryptedCase(...args: Parameters<typeof appendUnlocked>): ReturnType<typeof appendUnlocked> {
   return withCaseLock(args[0], () => appendUnlocked(...args));
@@ -1598,20 +914,14 @@ async function signUnlocked(
   fingerprint?: string,
   addSigningKey = false,
 ): Promise<{ fingerprint: string; seq: number; newKey: boolean; confirmed: readonly ConfirmedCapture[]; recipients: readonly string[] }> {
-  const snapshot = await takeSnapshot(dir).catch(() => {
-    throw new CryptError('broken', 'case.json, the seal or a recipient file is missing or unreadable');
-  });
-  const seal = await checkSeal(dir, lists, fingerprint, snapshot);
-  if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
-  if (seal.structuralOk !== true) throw new CryptError('broken', seal.problem ?? 'seal');
+  // The signature rule is applied below: a case without a signing key may
+  // get one (upgrade); any other problem stops the step.
+  const { snapshot, seal, info, lines, seals } = await inspectCase(dir, { signature: 'may-fail', format2: true, ...(lists === undefined ? {} : { lists }), ...(fingerprint === undefined ? {} : { fingerprint }) });
   const sig = seal.signature;
-  const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { caseId: string; encrypted?: { format?: string; signing?: SigningInfo } };
-  if (info.encrypted?.format !== FORMAT_V2) throw new CryptError('old-format', dir);
-  const opening = await openingKeys(dir, info.caseId, keys, undefined, env);
+  const { opening, downgrade } = await resolveKeys(dir, info, keys, undefined, env);
+  if (downgrade !== undefined) throw downgradeError(downgrade);
   const logEnvelope = JSON.parse(await readFile(join(dir, envelopeName(LOG_AGE)), 'utf8')) as Envelope;
   if ((await fileKeyOf(logEnvelope, opening, env).catch(() => undefined)) === undefined) throw new CryptError('wrong-key', dir);
-  const lines = snapshot.sealText.split('\n').filter((l) => l !== '');
-  const seals = lines.map((l) => JSON.parse(l) as SealLine);
   const last = seals[seals.length - 1] as SealLine;
   const lastFiles = [...seals].reverse().find((x) => x.action === 'locked')?.files ?? {};
   const now = new Date();
@@ -1622,7 +932,7 @@ async function signUnlocked(
     // "repaired", as that would bless what someone else changed.
     if (sig?.problem !== undefined) throw new CryptError('signature', sig.problem);
     const record = await trustedSigning(dir, info.caseId, snapshot, opening, fingerprint, env);
-    const fp = fingerprintOf(info.caseId, info.encrypted.signing as SigningInfo);
+    const fp = fingerprintOf(info.caseId, info.encrypted?.signing as SigningInfo);
     const tail = await confirmedCaptures(dir, seals, sig?.seq ?? lines.length);
     if (tail.length === 0) return { fingerprint: fp, seq: lines.length, newKey: false, confirmed: [], recipients: recipientNames };
     await verifyByOpening(dir, keys, snapshot, lists);
@@ -1659,10 +969,12 @@ async function signUnlocked(
   const ownText = await lockWithKey(new TextEncoder().encode(JSON.stringify({ schema: OWN_KEY_SCHEMA, secret: ownRecord.secret, signingPublicKey: made.publicKey })), opening.caseKey, true);
   await mkdir(join(dir, 'casekey'), { recursive: true });
   const staged: Array<[string, string]> = [];
+  const stagedSha: string[] = [];
   for (const [name, data] of [[SIGNING_AGE, cipher], [envelopeName(SIGNING_AGE), envelopeText], [CASE_RECIPIENT, ownText], [CASE_FILE, caseJson]] as const) {
     const tmp = join(dir, `${name}.${randomUUID()}.tmp`);
     await writeFile(tmp, data, { flag: 'wx', mode: 0o644 });
     staged.push([tmp, join(dir, name)]);
+    stagedSha.push(sha(data));
   }
   const files = { ...lastFiles, [SIGNING_AGE]: sha(cipher), [envelopeName(SIGNING_AGE)]: sha(envelopeText), [CASE_RECIPIENT]: sha(ownText) };
   const body = { schema: 'print-to-pdf/case-seal' as const, schemaVersion: 1 as const, seq: lines.length + 1, caseId: info.caseId, at, action: 'locked' as const, reason: 'signing-key' as const, nonce: nonce(), members: last.members, root: last.root, files, prev: sha(lines[lines.length - 1] as string) };
@@ -1670,13 +982,12 @@ async function signUnlocked(
   await signedStep(dir, statementOf(info.caseId, { ...snapshot, caseJson }, after, at), made.secretKey, async () => {
     // Compared before the first rename, so a changed case stops the step
     // while every file is still as it was.
-    const nowSeal = (await readFile(join(dir, SEAL_FILE), 'utf8')).split('\n').filter((l) => l !== '');
+    const nowSeal = linesOf(await readFile(join(dir, SEAL_FILE), 'utf8'));
     if (nowSeal.length !== lines.length || nowSeal.some((l, i) => l !== lines[i])) {
       for (const [tmp] of staged) await rm(tmp, { force: true });
       throw new CryptError('broken', 'the case changed meanwhile; please try again');
     }
-    for (const [tmp, final] of staged) await rename(tmp, final);
-    await replaceSeal(dir, lines, after);
+    await commitStaged(dir, lines, after, staged.map(([tmp, final], i) => ({ from: relative(dir, tmp).split(sep).join('/'), to: relative(dir, final).split(sep).join('/'), sha256: stagedSha[i] as string })));
   });
   return { fingerprint: fingerprintOf(info.caseId, signing), seq: after.length, newKey: true, confirmed: [], recipients: recipientNames };
 }

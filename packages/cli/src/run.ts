@@ -29,7 +29,7 @@ import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qual
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, readCase, recordCaptured, removeOrNote } from './case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, hasEncryptedFiles, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { removeOnSignal } from './cleanup.ts';
 import { continuesPin, normaliseFingerprint, pinAt, pinFile, readPin, writePin, type Pin } from './casesign.ts';
@@ -402,6 +402,10 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       if (c.sub === 'check' && (await isEncryptedCase(c.target))) {
         // The fingerprint comes from the user or from this device's pin;
         // the pin also says which case this folder held and the last state.
+        // A key holder's step that was cut short is finished first (only if
+        // its signature covers it); the check then sees the case whole.
+        const finished = await finishInterrupted(c.target);
+        if (finished !== 'none') io.err(m.pendingFinished(finished));
         const k = await known(c.target, false);
         const r = await checkSeal(c.target, lists, k.expected);
         const sig = r.signature;
@@ -802,6 +806,8 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
         if (caseGiven !== undefined && casePin !== undefined && caseGiven !== casePin.fingerprint) throw new CryptError('broken', m.fingerprintConflict);
         caseExpected = caseGiven ?? casePin?.fingerprint;
+        const finished = await finishInterrupted(options.caseDir);
+        if (finished !== 'none') io.err(m.pendingFinished(finished));
         const seal = await checkSeal(options.caseDir, options.trustedList ? indexLists : undefined, caseExpected);
         if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
         if (seal.signature?.problem !== undefined) throw new CryptError('signature', seal.signature.problem);
