@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/raimurokko/print-to-pdf/schema/device-signature-v1.schema.json",
   "title": "print-to-pdf device signature of one line, version 1",
-  "description": "Signature a device puts next to a line it wrote (from 0.26): <seq>.dsig in <id>_custody/ for a chain of custody, in case-log-signatures/ for a case log. The signed text is \"print-to-pdf/device-signature\\n\" deviceId \"\\n\" lineSha256 (UTF-8), where lineSha256 is the SHA-256 of the exact line as written. A signature proves the device, not the person at it.",
+  "description": "Signature a device puts next to a line it wrote (from 0.25): <seq>.dsig in <id>_custody/ for a chain of custody, in case-log-signatures/ for a case log. The signed text is \"print-to-pdf/device-signature\\n\" deviceId \"\\n\" lineSha256 (UTF-8), where lineSha256 is the SHA-256 of the exact line as written. A signature proves the device, not the person at it.",
   "type": "object",
   "required": [
     "schema",

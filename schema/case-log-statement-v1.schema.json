@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-log-statement-v1.schema.json",
   "title": "print-to-pdf signed statement of an unencrypted case, version 1",
-  "description": "signatures/<seq>.json of an unencrypted case with a signing key (from 0.26). \"signed\" is the exact JSON text of \"statement\"; \"signature\" is the Base64 SLH-DSA-SHA2-128s signature over its UTF-8 bytes with the key in case.json (signing). A statement confirms the case log up to line seq and the exact case.json. Key-holder lines (device register) need a statement made for exactly their line with purpose keyholder-line. Statement files that do not verify or fit no line (left over from a stopped run) are ignored.",
+  "description": "signatures/<seq>.json of an unencrypted case with a signing key (from 0.25). \"signed\" is the exact JSON text of \"statement\"; \"signature\" is the Base64 SLH-DSA-SHA2-128s signature over its UTF-8 bytes with the key in case.json (signing). A statement confirms the case log up to line seq and the exact case.json. Key-holder lines (device register) need a statement made for exactly their line with purpose keyholder-line. Statement files that do not verify or fit no line (left over from a stopped run) are ignored.",
   "type": "object",
   "required": [
     "statement",

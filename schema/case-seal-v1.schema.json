@@ -92,7 +92,7 @@
         "signing-key",
         "event"
       ],
-      "description": "For later 'locked' lines: why files changed ('appended': a capture added without a key; 'resealed'; 'signing-key': a case from before signatures got its signing key; 'confirmed': a key holder opened, checked and signed the captures added without a key; 'event' (from 0.26): a key holder added events such as hand-over, receipt, roles, device register, opening or rekeying, signed before the line)."
+      "description": "For later 'locked' lines: why files changed ('appended': a capture added without a key; 'resealed'; 'signing-key': a case from before signatures got its signing key; 'confirmed': a key holder opened, checked and signed the captures added without a key; 'event' (from 0.25): a key holder added events such as hand-over, receipt, roles, device register, opening or rekeying, signed before the line)."
     },
     "destroyed": {
       "type": "array",
