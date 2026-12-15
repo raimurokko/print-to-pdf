@@ -148,6 +148,8 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
         ...(e.folder === undefined ? {} : { folder: e.folder }),
         ...(e.actor === undefined ? {} : { actor: e.actor }),
         ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }),
+        ...(e.target === undefined ? {} : { target: e.target }),
+        ...(e.location === undefined ? {} : { location: e.location }),
         ...(e.note === undefined ? {} : { note: e.note }),
         members: e.members,
         stamped: await stat(join(dir, CASE_STAMP_FOLDER, `${e.seq}.tsr`)).then(() => true, () => false),

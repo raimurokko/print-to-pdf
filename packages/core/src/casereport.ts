@@ -55,6 +55,10 @@ export interface CaseReportEvent {
   readonly actor?: string;
   /** Role the actor named for this step (see PERFORMER_ROLES in custody.ts). */
   readonly performerRole?: string;
+  /** Recipient of a hand-over or role change, as the log names it. */
+  readonly target?: string;
+  /** Place of a hand-over or receipt, only if someone entered it. */
+  readonly location?: string;
   readonly note?: string;
   readonly members: number;
   readonly stamped: boolean;
@@ -145,7 +149,13 @@ const T = {
     stamped: 'Zeitstempel',
     yes: 'ja',
     no: 'nein',
-    actions: { opened: 'angelegt', added: 'aufgenommen', removed: 'ausgetragen', note: 'Notiz' } as Record<string, string>,
+    actions: {
+      opened: 'angelegt', added: 'aufgenommen', removed: 'ausgetragen', note: 'Notiz', custody: 'Verwahrkette fortgesetzt',
+      'handed-over': 'übergeben', received: 'empfangen', exported: 'exportiert', 'opened-read': 'geöffnet', rekeyed: 'neu verschlüsselt',
+      'shares-created': 'Schlüsselteile erstellt', 'shares-combined': 'Schlüsselteile zusammengesetzt', 'role-assigned': 'Rolle zugewiesen', 'role-revoked': 'Rolle entzogen',
+    } as Record<string, string>,
+    to: 'an',
+    place: 'Ort',
     role: 'Rolle',
     roles: { investigator: 'erfasst', examiner: 'prüft oder wertet aus', custodian: 'verwahrt', recipient: 'empfängt' } as Record<string, string>,
     skipped: 'Nicht lesbare Belege',
@@ -217,7 +227,13 @@ const T = {
     stamped: 'Time-stamp',
     yes: 'yes',
     no: 'no',
-    actions: { opened: 'opened', added: 'added', removed: 'removed', note: 'note' } as Record<string, string>,
+    actions: {
+      opened: 'opened', added: 'added', removed: 'removed', note: 'note', custody: 'chain of custody continued',
+      'handed-over': 'handed over', received: 'received', exported: 'exported', 'opened-read': 'opened to read', rekeyed: 're-encrypted',
+      'shares-created': 'key shares made', 'shares-combined': 'key shares combined', 'role-assigned': 'role assigned', 'role-revoked': 'role taken away',
+    } as Record<string, string>,
+    to: 'to',
+    place: 'place',
     role: 'role',
     roles: { investigator: 'collects', examiner: 'checks or analyses', custodian: 'keeps', recipient: 'receives' } as Record<string, string>,
     skipped: 'Captures that could not be read',
@@ -312,12 +328,16 @@ export function caseReportHtml(input: CaseReportInput): string {
     const parts = [e.actor ?? '', role].filter((x) => x !== '').map(h);
     return parts.length === 0 ? '' : `(${parts.join('; ')})`;
   };
+  // What: one table row per case-log event, with recipient and place for
+  // hand-overs. Why: a report reader must see who received the case and
+  // where, without opening the log. Security/quality: every value is
+  // escaped; the place appears only because someone entered it on purpose.
   const events = input.events.map((e) =>
     row([
       String(e.seq),
       h(e.at),
       h(t.actions[e.action] ?? e.action),
-      [e.folder === undefined ? '' : h(e.folder), who(e), e.note === undefined ? '' : `<span class="i">${h(e.note)}</span>`].filter((x) => x !== '').join(' '),
+      [e.folder === undefined ? '' : h(e.folder), who(e), e.target === undefined ? '' : h(`${t.to}: ${e.target}`), e.location === undefined ? '' : h(`${t.place}: ${e.location}`), e.note === undefined ? '' : `<span class="i">${h(e.note)}</span>`].filter((x) => x !== '').join(' '),
       String(e.members),
       e.stamped ? h(t.yes) : h(t.no),
     ]),
