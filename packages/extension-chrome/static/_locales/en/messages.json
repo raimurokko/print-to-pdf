@@ -195,5 +195,31 @@
   },
   "noteAddressRedacted": {
     "message": "The page address contained your IP address. It was blacked out in the capture (REDACTED-IP)."
+  },
+  "optionsPseudonymLabel": {
+    "message": "Pseudonym of the person capturing"
+  },
+  "optionsPseudonymHint": {
+    "message": "For example initials or a team code. Please no real name: the pseudonym is in every capture and is passed on with it. Leave it empty if it should not be named."
+  },
+  "optionsPersonaLabel": {
+    "message": "Virtual identity used"
+  },
+  "optionsPersonaHint": {
+    "message": "A description of the account or profile you visit the pages with, e.g. “research account without real name”. It is in the capture. Leave it empty if you use none."
+  },
+  "optionsSavedCollector": {
+    "message": "Pseudonym: $PSEUDONYM$, virtual identity: $PERSONA$.",
+    "placeholders": {
+      "pseudonym": {
+        "content": "$1"
+      },
+      "persona": {
+        "content": "$2"
+      }
+    }
+  },
+  "optionsSavedNoCollector": {
+    "message": "No pseudonym and no virtual identity set."
   }
 }

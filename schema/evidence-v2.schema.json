@@ -57,7 +57,7 @@
     },
     "page": {
       "type": "object",
-      "description": "Facts the page states about itself (untrusted)",
+      "description": "Facts the page or platform states about itself (\"as per platform\"; untrusted): never the tool's or a third party's assessment",
       "additionalProperties": false,
       "properties": {
         "published": { "$ref": "#/$defs/dated" },
@@ -142,7 +142,12 @@
           }
         },
         "contentTrust": { "const": "untrusted-external" },
-        "rights": { "type": "string" }
+        "rights": { "type": "string" },
+        "machineTags": {
+          "type": "array",
+          "description": "The same TLP label and rating as MISP taxonomy machine tags, for import into MISP or OpenCTI without a mapping table: tlp:<label>, admiralty-scale:source-reliability=\"<a-f>\", admiralty-scale:information-credibility=\"<1-6>\"",
+          "items": { "type": "string", "pattern": "^(tlp:(clear|green|amber|amber\\+strict|red)|admiralty-scale:source-reliability=\"[a-f]\"|admiralty-scale:information-credibility=\"[1-6]\")$" }
+        }
       }
     },
     "adBlocking": { "type": "object", "description": "How adverts were filtered: off, browser, unavailable or filter-lists" },
@@ -295,7 +300,7 @@
         "required": ["effect"],
         "additionalProperties": false,
         "properties": {
-          "effect": { "enum": ["print-style", "no-backgrounds", "header-footer-added", "pdfa-metadata-added", "ad-requests-blocked", "ad-boxes-hidden", "scrolled-for-lazy-content", "address-redacted", "network-values-redacted", "user-view", "reloaded-for-archive"] },
+          "effect": { "enum": ["print-style", "no-backgrounds", "header-footer-added", "pdfa-metadata-added", "ad-requests-blocked", "ad-boxes-hidden", "scrolled-for-lazy-content", "address-redacted", "network-values-redacted", "user-view", "reloaded-for-archive", "no-original-kept", "credentials-removed"] },
           "detail": { "type": "string" }
         }
       }
@@ -321,6 +326,54 @@
       }
     },
     "tags": { "type": "array", "description": "Free tags of the user or team, at most 20, each up to 64 characters", "items": { "type": "string" } },
+    "original": {
+      "description": "Written by every capture of this tool version and later; older records lack it. Whether the server's original responses are kept. kept true: the web archive (role wacz) holds them; sameLoad says whether PDF, MHTML and screenshot come from the same page load as the archive (false when the page was loaded again for the archive). kept false: only renderings exist.",
+      "oneOf": [
+        { "type": "object", "required": ["kept", "role", "sameLoad"], "additionalProperties": false, "properties": { "kept": { "const": true }, "role": { "const": "wacz" }, "sameLoad": { "type": "boolean" } } },
+        { "type": "object", "required": ["kept", "reason"], "additionalProperties": false, "properties": { "kept": { "const": false }, "reason": { "type": "string" } } }
+      ]
+    },
+    "article": {
+      "type": "object",
+      "description": "Sections of the article Markdown. Each block of the text carries its identifier as an HTML comment (<!-- s-1a2b3c4d -->) on the line before it; the identifier is the start of the SHA-256 of the block text (NFC, whitespace folded), so it stays the same while the passage is unchanged. Cite passages by identifier.",
+      "required": ["sections"],
+      "additionalProperties": false,
+      "properties": {
+        "sections": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "required": ["id", "kind", "sha256"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "pattern": "^s-[0-9a-f]{8}(-[1-9][0-9]{0,4})?$" },
+              "kind": { "enum": ["heading", "paragraph", "list", "quote", "table", "code", "image", "other"] },
+              "level": { "type": "integer", "minimum": 1, "maximum": 6 },
+              "sha256": { "$ref": "#/$defs/sha256" }
+            }
+          }
+        }
+      }
+    },
+    "assessments": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Assessments by third parties (C2PA check, AI detector, fact check), kept apart from what the page states (page) and from the user's own marking",
+      "items": {
+        "type": "object",
+        "required": ["kind", "tool", "subject", "result", "at", "by"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "enum": ["c2pa", "ai-detector", "fact-check", "other"] },
+          "tool": { "type": "string" },
+          "subject": { "enum": ["evidence-pdf", "evidence-pdfa3", "evidence-json", "article-markdown", "mhtml", "screenshot", "wacz", "capture-log", "capture-report"] },
+          "result": { "type": "string" },
+          "at": { "type": "string" },
+          "by": { "enum": ["tool", "human"] }
+        }
+      }
+    },
     "tool": {
       "type": "object",
       "required": ["name", "version", "source"],

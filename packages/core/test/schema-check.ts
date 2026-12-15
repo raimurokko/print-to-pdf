@@ -1,7 +1,8 @@
 /**
  * What: A small JSON Schema checker for the keywords our schemas use
  *   (type, required, properties, additionalProperties, enum, const,
- *   pattern, items, minimum, $ref within the file, allOf, if/then).
+ *   pattern, items, minimum, maximum, maxItems, $ref within the file, allOf,
+ *   oneOf, if/then).
  * Why: The published schemas must match what the code writes. A full
  *   validator would be a new dependency for tests only; these keywords are
  *   enough, and an unknown keyword makes the check fail loudly instead of
@@ -12,7 +13,7 @@ type Schema = Record<string, unknown>;
 
 const KNOWN = new Set([
   '$schema', '$id', '$defs', '$ref', 'title', 'description', 'type', 'required', 'properties', 'additionalProperties',
-  'enum', 'const', 'pattern', 'items', 'minimum', 'allOf', 'if', 'then',
+  'enum', 'const', 'pattern', 'items', 'minimum', 'maximum', 'maxItems', 'allOf', 'oneOf', 'if', 'then',
 ]);
 
 /** Type name of a JSON value as JSON Schema sees it. */
@@ -48,6 +49,8 @@ export function checkSchema(value: unknown, schema: Schema, root: Schema = schem
   if (Array.isArray(schema['enum']) && !schema['enum'].some((e) => JSON.stringify(e) === JSON.stringify(value))) problems.push(`${path}: ${JSON.stringify(value)} not in enum`);
   if (typeof schema['pattern'] === 'string' && typeof value === 'string' && !new RegExp(schema['pattern'], 'u').test(value)) problems.push(`${path}: does not match ${schema['pattern']}`);
   if (typeof schema['minimum'] === 'number' && typeof value === 'number' && value < schema['minimum']) problems.push(`${path}: below minimum`);
+  if (typeof schema['maximum'] === 'number' && typeof value === 'number' && value > schema['maximum']) problems.push(`${path}: above maximum`);
+  if (typeof schema['maxItems'] === 'number' && Array.isArray(value) && value.length > schema['maxItems']) problems.push(`${path}: more than ${schema['maxItems']} items`);
   if (typeOf(value) === 'object') {
     const obj = value as Record<string, unknown>;
     for (const name of (schema['required'] as string[] | undefined) ?? []) if (!(name in obj)) problems.push(`${path}: missing ${name}`);
@@ -61,6 +64,11 @@ export function checkSchema(value: unknown, schema: Schema, root: Schema = schem
     value.forEach((item, i) => problems.push(...checkSchema(item, schema['items'] as Schema, root, `${path}[${i}]`)));
   }
   for (const part of (schema['allOf'] as Schema[] | undefined) ?? []) problems.push(...checkSchema(value, part, root, path));
+  // oneOf: exactly one branch must fit, as JSON Schema requires.
+  if (Array.isArray(schema['oneOf'])) {
+    const fitting = (schema['oneOf'] as Schema[]).filter((part) => checkSchema(value, part, root, path).length === 0).length;
+    if (fitting !== 1) problems.push(`${path}: fits ${fitting} oneOf branches, expected exactly 1`);
+  }
   if (typeof schema['if'] === 'object' && checkSchema(value, schema['if'] as Schema, root, path).length === 0 && typeof schema['then'] === 'object') {
     problems.push(...checkSchema(value, schema['then'] as Schema, root, path));
   }

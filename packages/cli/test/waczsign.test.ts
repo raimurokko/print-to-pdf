@@ -10,15 +10,15 @@
  *   created with mode 0600 and never overwritten.
  */
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, buildWacz, buildZip, evidenceForCapture, extraTimestampName, type Capture, type Exchange } from '@print-to-pdf/core';
-import { checkFolder } from '../src/check.ts';
+import { checkFolder, compareStampSummary } from '../src/check.ts';
 import { checkWaczSignature, loadWaczKey, publicKeyOf, waczSigner, writeNewWaczKey } from '../src/waczsign.ts';
-import { saveBundle } from '../src/writer.ts';
+import { packBundle, saveBundle } from '../src/writer.ts';
 import { openZip } from '../src/zip.ts';
 
 const date = new Date('2026-12-13T10:00:00Z');
@@ -122,9 +122,17 @@ describe('extra time-stamps', () => {
       pdfa: { target: '2u', validated: false },
       tlp: 'TLP:CLEAR',
       makeRecord: (id, files) => evidenceForCapture(capture, { id, files, source: 'cli' }),
-      stampManifest: () => Promise.resolve({ response: foreign, genTime: date, extra: [{ response: foreign, genTime: date, authority: 'B' }, { response: foreign, genTime: date, authority: 'C' }] }),
+      stampManifest: () => Promise.resolve({ response: foreign, genTime: date, authority: 'A <b>', qualified: 'qualified', extra: [{ response: foreign, genTime: date, authority: 'B' }, { response: foreign, genTime: date, authority: 'C' }] }),
+      locale: 'de',
     });
-    for (const name of ['manifest.tsr', 'manifest.2.tsr', 'manifest.3.tsr']) assert.ok((await stat(join(saved.folder, name))).isFile(), name);
+    for (const name of ['manifest.tsr', 'manifest.2.tsr', 'manifest.3.tsr', 'timestamp-report.md']) assert.ok((await stat(join(saved.folder, name))).isFile(), name);
+    // The summary names every authority and the hash of the hash list.
+    const summary = await readFile(join(saved.folder, 'timestamp-report.md'), 'utf8');
+    const manifestHash = createHash('sha256').update(await readFile(join(saved.folder, 'manifest.json'))).digest('hex');
+    assert.ok(summary.includes(`\`${manifestHash}\``));
+    assert.match(summary, /\| `manifest\.tsr` \| A \\<b\\> \| 2026-12-.* \| qualified \|/u);
+    assert.match(summary, /\| `manifest\.3\.tsr` \| C \| .* \| nicht geprüft \|/u);
+    assert.match(summary, /^# Zeitstempel dieser Erfassung/u);
     const result = await checkFolder(saved.folder);
     assert.deepEqual(result.unlisted, []);
     assert.deepEqual(
@@ -132,5 +140,35 @@ describe('extra time-stamps', () => {
       ['manifest.2.tsr:invalid', 'manifest.3.tsr:invalid'],
     );
     assert.equal(result.ok, false);
+    assert.deepEqual(result.changed, []);
+    // The stamps here are foreign (invalid), so even an unchanged summary
+    // cannot be confirmed; an edited one is reported the same way.
+    assert.equal(result.timestampReport?.status, 'inconsistent');
+    await writeFile(join(saved.folder, 'timestamp-report.md'), summary.replace(manifestHash, '0'.repeat(64)));
+    assert.deepEqual((await checkFolder(saved.folder)).timestampReport, { status: 'inconsistent', problem: 'hash' });
+    // Packing takes the extra stamps and the summary along and leaves no folder.
+    await writeFile(join(saved.folder, 'timestamp-report.md'), summary);
+    const zipPath = await packBundle(saved);
+    assert.deepEqual((await readdir(out)).filter((n) => !n.endsWith('.jsonl') && !n.endsWith('_custody.jsonl')).sort(), [basename(zipPath)]);
+  });
+});
+
+describe('time-stamp summary against verified stamps', () => {
+  const hash = 'a'.repeat(64);
+  const genTime = new Date('2026-12-13T10:00:00.400Z');
+  const main = { status: 'valid' as const, genTime, qualified: 'verified-by-trusted-list' as const };
+  const text = (rows: string[]) => `# T\n\n**H:** \`${hash}\`\n\n| F | A | T | Q |\n|---|---|---|---|\n${rows.join('\n')}\n`;
+  const row = (file: string, time: string, q = 'verified-by-trusted-list') => `| \`${file}\` | Sectigo | ${time} | ${q} |`;
+
+  it('accepts a summary that matches, and refuses invented stamps, times or qualifications', () => {
+    assert.deepEqual(compareStampSummary(text([row('manifest.tsr', '2026-12-13T11:00:00+01:00')]), hash, main, []), { status: 'consistent' });
+    assert.equal(compareStampSummary(text([row('manifest.tsr', '2026-12-13T11:00:00+01:00')]), hash, { status: 'none' }, []).problem, 'no-stamp');
+    assert.equal(compareStampSummary(text([row('manifest.tsr', '2026-12-13T11:05:00+01:00')]), hash, main, []).problem, 'time manifest.tsr');
+    assert.equal(compareStampSummary(text([row('manifest.tsr', '2026-12-13T11:00:00+01:00', 'stated-by-user')]), hash, main, []).problem, 'qualified');
+    assert.equal(compareStampSummary(text([row('manifest.tsr', '2026-12-13T11:00:00+01:00'), row('manifest.2.tsr', '2026-12-13T11:00:00+01:00')]), hash, main, []).problem, 'rows');
+    assert.deepEqual(
+      compareStampSummary(text([row('manifest.tsr', '2026-12-13T11:00:00+01:00'), row('manifest.2.tsr', '2026-12-13T10:00:01Z', 'x')]), hash, main, [{ file: 'manifest.2.tsr', status: 'valid', genTime: new Date('2026-12-13T10:00:01Z') }]),
+      { status: 'consistent' },
+    );
   });
 });

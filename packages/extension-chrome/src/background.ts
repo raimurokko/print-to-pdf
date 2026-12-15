@@ -14,7 +14,7 @@ import {
   MANIFEST_NAME, mediaTypeOf, TIMESTAMP_NAME, pdfa3Copy, sha1Hex, sha256Hex, type BundleFile, type Capture, type CdpSend, type EvidenceFile, type FileRole, type PdfAStatus, type PdfAttachment,
 } from '@print-to-pdf/core';
 import { baseName, dataUrl, waitForDownload } from './downloads.ts';
-import { downloadPath, FULL_CAPTURE_KEY, loadFullCapture, loadSubfolder, loadTimestamp, loadTlp, TLP_KEY } from './settings.ts';
+import { downloadPath, FULL_CAPTURE_KEY, loadCollector, loadFullCapture, loadSubfolder, loadTimestamp, loadTlp, TLP_KEY } from './settings.ts';
 import { AUTHORITY_ORIGINS, stampManifest } from './timestamp.ts';
 
 /** Page-reading script, put in by the build (see build.ts). */
@@ -298,6 +298,8 @@ export async function captureTab(tabId: number, options: { readonly reloadForArc
       : { webArchive: { answers: exchanges.length, skippedAnswers: recorder.skipped, credentialsRemoved: true, redactedAddresses: recorder.redacted } }),
     source: 'extension',
     adBlocking: { mode: 'browser' },
+    // Pseudonym and persona from the options page, like --collector/--persona.
+    collector: await loadCollector(),
     tdm,
   });
   log.note('write-record', `${recordFiles.length} files listed`);

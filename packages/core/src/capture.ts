@@ -28,6 +28,7 @@ import { formatIsoWithOffset, localOffsetMinutes } from './time.ts';
 import { looksLikeBotCheck } from './botcheck.ts';
 import { redactClientAddress } from './clientaddress.ts';
 import { articleMarkdown, extractPage } from './extract.ts';
+import { addSectionIds, type ArticleSection } from './sections.ts';
 import { findIdentifiers } from './identifiers.ts';
 import { captureFullScreenshot, captureMhtml, MAX_SCREENSHOT_HEIGHT } from './archive.ts';
 
@@ -91,6 +92,8 @@ export interface Capture {
   readonly articleBody?: string;
   /** Blocks removed from the article Markdown by the noise rules. */
   readonly articleCleanedBlocks?: number;
+  /** Section identifiers of the article text (see sections.ts). */
+  readonly articleSections?: readonly ArticleSection[];
   /** TDMRep meta elements of the page, if set; summed up by the front end. */
   readonly tdmMeta?: TdmClaim;
   /** The page as MHTML, if asked for and made. */
@@ -177,6 +180,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
   let page: PageRecord | undefined;
   let articleBody: string | undefined;
   let articleCleanedBlocks: number | undefined;
+  let articleSections: readonly ArticleSection[] | undefined;
   let tdmMeta: TdmClaim | undefined;
   let visibleText = '';
   if (options.extractor !== undefined) {
@@ -189,8 +193,14 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
       ...(Object.keys(identifiers).length === 0 ? {} : { identifiers }),
       ...(extract.note === undefined ? {} : { note: extract.note }),
     };
-    articleBody = extract.markdown;
     articleCleanedBlocks = extract.cleanedBlocks;
+    // Every block gets a stable identifier so later summaries can point to
+    // the exact passage (see sections.ts).
+    if (extract.markdown !== undefined) {
+      const withIds = await addSectionIds(extract.markdown);
+      articleBody = withIds.markdown;
+      articleSections = Object.freeze(withIds.sections);
+    }
     tdmMeta = extract.tdmMeta;
     visibleText = extract.text;
   }
@@ -255,6 +265,7 @@ export async function capturePage(send: CdpSend, options: CaptureOptions): Promi
     ...(page === undefined ? {} : { page }),
     ...(articleBody === undefined ? {} : { articleBody }),
     ...(articleCleanedBlocks === undefined ? {} : { articleCleanedBlocks }),
+    ...(articleSections === undefined ? {} : { articleSections }),
     ...(tdmMeta === undefined ? {} : { tdmMeta }),
     ...(mhtml === undefined ? {} : { mhtml }),
     ...(screenshot === undefined ? {} : { screenshot }),
@@ -328,6 +339,9 @@ export function evidenceForCapture(
     offsetMinutes: capture.offsetMinutes,
     tlp: capture.tlp,
     ...(capture.page === undefined ? {} : { page: capture.page }),
+    // The section list belongs to the Markdown file; without that file it
+    // would point to nothing.
+    ...(capture.articleSections !== undefined && options.files.some((file) => file.role === 'article-markdown') ? { articleSections: capture.articleSections } : {}),
     ...options,
   });
 }

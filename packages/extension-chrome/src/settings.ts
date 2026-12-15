@@ -1,14 +1,15 @@
 /**
  * What: Reads and writes the extension's settings (the download subfolder,
  *   the TLP label printed on new captures, the opt-in for saving the screen
- *   view as MHTML, screenshot and web archive, and the time-stamp setting).
+ *   view as MHTML, screenshot and web archive, the time-stamp setting, and
+ *   the pseudonym and virtual identity of the person capturing).
  * Why: The options page and the service worker share one storage key and one
  *   cleaning rule.
  * Security/quality: Stored in chrome.storage.local only (never synced to an
  *   account). Every value is cleaned on read and on write, so a tampered or
  *   outdated value can never point outside the Downloads folder.
  */
-import { DEFAULT_TLP, parseTlp, sanitizeSubfolder, type TlpLabel } from '@print-to-pdf/core';
+import { cleanText, DEFAULT_TLP, parseTlp, sanitizeSubfolder, type Collector, type TlpLabel } from '@print-to-pdf/core';
 
 /** Storage key of the subfolder setting. */
 const SUBFOLDER_KEY = 'subfolder';
@@ -121,4 +122,45 @@ export async function loadTimestamp(origins: string[]): Promise<boolean> {
  */
 export async function saveTimestamp(enabled: boolean): Promise<void> {
   await chrome.storage.local.set({ [TIMESTAMP_KEY]: enabled });
+}
+
+/** Storage key of the pseudonym and persona of the person capturing. */
+export const COLLECTOR_KEY = 'collector';
+
+/**
+ * What: Cleans a pseudonym or persona as typed by the user.
+ * Why: Both go into every record and report that is passed on.
+ * Security/quality: Control and bidi characters removed, at most 100
+ *   characters, the same rule the record applies.
+ */
+function collectorText(value: unknown): string {
+  return typeof value === 'string' ? cleanText(value).slice(0, 100) : '';
+}
+
+/**
+ * What: Returns the stored pseudonym and persona, if any.
+ * Why: Put into every record, like --collector and --persona on the command
+ *   line, so captures from the browser name who made them as well.
+ * Security/quality: Only cleaned text comes back; a real name is the
+ *   user's choice, the options page asks for a pseudonym.
+ */
+export async function loadCollector(): Promise<Collector> {
+  const stored = await chrome.storage.local.get(COLLECTOR_KEY);
+  const value = stored[COLLECTOR_KEY] as { pseudonym?: unknown; persona?: unknown } | undefined;
+  const pseudonym = collectorText(value?.pseudonym);
+  const persona = collectorText(value?.persona);
+  return { ...(pseudonym === '' ? {} : { pseudonym }), ...(persona === '' ? {} : { persona }) };
+}
+
+/**
+ * What: Stores pseudonym and persona and returns what was stored.
+ * Why: Called by the options page.
+ * Security/quality: Stored in local storage only (never synced); empty
+ *   values remove the entry.
+ */
+export async function saveCollector(pseudonym: string, persona: string): Promise<Collector> {
+  const cleaned = { pseudonym: collectorText(pseudonym), persona: collectorText(persona) };
+  if (cleaned.pseudonym === '' && cleaned.persona === '') await chrome.storage.local.remove(COLLECTOR_KEY);
+  else await chrome.storage.local.set({ [COLLECTOR_KEY]: cleaned });
+  return loadCollector();
 }

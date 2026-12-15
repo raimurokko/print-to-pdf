@@ -13,7 +13,7 @@
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture, type CaseProof } from '@print-to-pdf/core';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, removeOrNote } from '../src/case.ts';
@@ -67,6 +67,23 @@ describe('case files', () => {
     const eventSchema = await schema('case-event-v1.schema.json');
     for (const line of (await readFile(join(dir, 'case-log.jsonl'), 'utf8')).split('\n').filter((l) => l !== '')) assert.deepEqual(checkSchema(JSON.parse(line), eventSchema), []);
     assert.deepEqual(checkSchema(JSON.parse(await readFile(join(dir, 'case.json'), 'utf8')), await schema('case-v1.schema.json')), []);
+  });
+
+  it('takes the private record into an unencrypted case only when asked for', async () => {
+    const loose = join(root, 'private');
+    const a = await capture(loose, 7);
+    const b = await capture(loose, 8);
+    for (const folder of [a, b]) await writeFile(`${folder}_private.json`, '{}\n', { mode: 0o600 });
+    const dir = join(root, 'case-private');
+    await initCase(dir);
+    const left = await addToCase(dir, a);
+    assert.equal(left.privateRecordLeft, true);
+    const taken = await addToCase(dir, b, { withPrivateRecord: true });
+    assert.equal(taken.privateRecordLeft, undefined);
+    const names = await readdir(dir);
+    assert.deepEqual(names.filter((n) => n.endsWith('_private.json')), [`${basename(b)}_private.json`]);
+    // The original private records stay next to the captures.
+    assert.equal((await readdir(loose)).filter((n) => n.endsWith('_private.json')).length, 2);
   });
 
   it('finds captures taken out or slipped in without an event, and changed ones', async () => {

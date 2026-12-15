@@ -10,8 +10,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
-  buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, evidenceToJson, localeFromTag, sha1Hex, sha256Hex, TOOL_NAME, TOOL_VERSION,
+  addSectionIds, buildEvidenceRecord, buildMarking, buildPdfDocumentInfo, EVIDENCE_SCHEMA, evidenceToJson, localeFromTag, machineTagsOf, sha1Hex, sha256Hex, TOOL_NAME, TOOL_VERSION,
 } from '../src/index.ts';
+import { checkSchema } from './schema-check.ts';
 
 const HASH = 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855';
 const base = {
@@ -76,6 +77,7 @@ describe('buildEvidenceRecord', () => {
       rating: { sourceReliability: 'F', informationCredibility: 6, assessedBy: 'tool' },
       contentTrust: 'untrusted-external',
       rights: 'Third-party content; rights remain with the publisher; for internal analysis only.',
+      machineTags: ['tlp:clear', 'admiralty-scale:source-reliability="f"', 'admiralty-scale:information-credibility="6"'],
     });
     assert.deepEqual(record.tool, { name: TOOL_NAME, version: TOOL_VERSION, source: 'cli' });
   });
@@ -170,5 +172,55 @@ describe('localeFromTag and version', () => {
     const pkg = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { name: string; version: string };
     assert.equal(TOOL_VERSION, pkg.version);
     assert.equal(TOOL_NAME, pkg.name);
+  });
+});
+
+describe('original, assessments, sections and machine tags', () => {
+  const schema = JSON.parse(readFileSync(new URL('../../../schema/evidence-v2.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+  const wacz = { role: 'wacz' as const, fileName: 'x.wacz', sha256: HASH, sizeBytes: 10 };
+
+  it('says when no original is kept, and fits the schema', () => {
+    const record = buildEvidenceRecord(base);
+    assert.deepEqual(record.original, { kept: false, reason: 'No web archive (WACZ) was saved.' });
+    assert.ok(record.captureEffects?.some((e) => e.effect === 'no-original-kept'));
+    assert.deepEqual(checkSchema(JSON.parse(evidenceToJson(record)), schema), []);
+  });
+
+  it('names the web archive as original, whether it is the same load, and removed sign-in data', () => {
+    const cli = buildEvidenceRecord({ ...base, files: [...base.files, wacz] });
+    assert.deepEqual(cli.original, { kept: true, role: 'wacz', sameLoad: true });
+    assert.ok(!cli.captureEffects?.some((e) => e.effect === 'no-original-kept'));
+    const ext = buildEvidenceRecord({ ...base, source: 'extension', files: [...base.files, wacz], reloadedForArchive: true, webArchive: { answers: 3, skippedAnswers: 0, credentialsRemoved: true, redactedAddresses: 0 } });
+    assert.deepEqual(ext.original, { kept: true, role: 'wacz', sameLoad: false });
+    assert.ok(ext.captureEffects?.some((e) => e.effect === 'credentials-removed'));
+    assert.deepEqual(checkSchema(JSON.parse(evidenceToJson(ext)), schema), []);
+  });
+
+  it('keeps third-party assessments apart and checks them', () => {
+    const at = '2026-12-15T10:00:00Z';
+    const record = buildEvidenceRecord({ ...base, assessments: [{ kind: 'c2pa', tool: ' c2patool 0.9\u0007 ', subject: 'screenshot', result: 'no manifest', at, by: 'tool' }] });
+    assert.deepEqual(record.assessments, [{ kind: 'c2pa', tool: 'c2patool 0.9', subject: 'screenshot', result: 'no manifest', at, by: 'tool' }]);
+    assert.deepEqual(checkSchema(JSON.parse(evidenceToJson(record)), schema), []);
+    const bad = (a: object) => () => buildEvidenceRecord({ ...base, assessments: [{ kind: 'c2pa', tool: 't', subject: 'screenshot', result: 'r', at, by: 'tool', ...a } as never] });
+    assert.throws(bad({ kind: 'rumour' }), /kind/u);
+    assert.throws(bad({ subject: 'private' }), /subject/u);
+    assert.throws(bad({ at: 'yesterday' }), /ISO 8601/u);
+    assert.throws(bad({ result: '  ' }), /tool and result/u);
+  });
+
+  it('lists article sections and refuses malformed ones', async () => {
+    const { sections } = await addSectionIds('## A\n\nText');
+    const record = buildEvidenceRecord({ ...base, articleSections: sections });
+    assert.deepEqual(record.article?.sections, sections);
+    assert.deepEqual(checkSchema(JSON.parse(evidenceToJson(record)), schema), []);
+    assert.throws(() => buildEvidenceRecord({ ...base, articleSections: [sections[0]!, sections[0]!] }), /section/u);
+    assert.throws(() => buildEvidenceRecord({ ...base, articleSections: [{ ...sections[0]!, id: 'x' }] }), /section/u);
+  });
+
+  it('writes TLP and rating as exact MISP machine tags', () => {
+    assert.deepEqual(machineTagsOf('TLP:AMBER+STRICT', { sourceReliability: 'B', informationCredibility: 2, assessedBy: 'human' }), [
+      'tlp:amber+strict', 'admiralty-scale:source-reliability="b"', 'admiralty-scale:information-credibility="2"',
+    ]);
+    assert.deepEqual(buildMarking({ tlp: 'TLP:RED' }).machineTags[0], 'tlp:red');
   });
 });

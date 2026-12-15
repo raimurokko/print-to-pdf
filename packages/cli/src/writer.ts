@@ -11,7 +11,7 @@
  *   written last: a folder without manifest is an interrupted capture and is
  *   reported as such when the index is rebuilt.
  */
-import { appendFile, mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { stampCustodyLine, type LineStamper } from './custody.ts';
@@ -20,8 +20,8 @@ import { captureFolders, openCapture, type CaptureSource } from './check.ts';
 import { buildZip, readZip } from './zip.ts';
 import {
   buildManifest, bundleFileName, CAPTURE_LOG_NAME, CAPTURE_REPORT_NAME, custodyFileName, nextCustodyLine, topicText, formatIsoWithOffset, localOffsetMinutes, bundleFolderName, evidenceToJson, INDEX_NAME, indexLine, MANIFEST_NAME,
-  extraTimestampName, mediaTypeOf, sha1Hex, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
-  type TlpLabel,
+  EXTRA_TIMESTAMP, extraTimestampName, mediaTypeOf, sha1Hex, sha256Hex, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME, timestampReport, LEGACY_TIMESTAMP_NAME, type BundleFile, type Capture, type EvidenceFile, type EvidenceRecord, type IndexEntry, type PdfAStatus,
+  type Locale, type TlpLabel,
 } from '@print-to-pdf/core';
 
 /** Most counters tried for one folder name before giving up. */
@@ -78,6 +78,8 @@ export interface BundleContent {
   readonly makePdfA3?: (recordJson: Uint8Array) => Promise<{ readonly bytes: Uint8Array; readonly pdfa: PdfAStatus }>;
   /** Gets a checked RFC 3161 answer for the finished manifest, if wanted. */
   readonly stampManifest?: (manifest: Uint8Array) => Promise<StampOutcome | undefined>;
+  /** Language of the readable time-stamp summary (timestamp-report.md). */
+  readonly locale?: Locale;
   /**
    * Builds the capture log once every file but the manifest exists; it is
    * listed in the manifest, so the time-stamp covers it.
@@ -101,6 +103,8 @@ export interface BundleContent {
 export interface StampOutcome {
   readonly response: Uint8Array;
   readonly genTime: Date;
+  /** Name of the authority that gave the main stamp. */
+  readonly authority?: string;
   /** JSON of the qualification check (manifest.tsr.json). */
   readonly check?: Uint8Array;
   /** Level from that check, for the index. */
@@ -198,6 +202,16 @@ export async function saveBundle(outDir: string, capture: Capture, content: Bund
   // Extra stamps are independent proofs over the same manifest bytes; they
   // need no listing, as each names the manifest's hash itself.
   for (const [i, more] of (stamp?.extra ?? []).entries()) await writeFile(join(path, extraTimestampName(i + 2)), more.response, { flag: 'wx', mode: 0o644 });
+  // A readable summary names the authorities and the stamped value (the
+  // "hash of the hash list"), which the earlier technical report cannot.
+  if (stamp !== undefined) {
+    const at = (d: Date) => formatIsoWithOffset(d, capture.offsetMinutes);
+    const entries = [
+      { file: TIMESTAMP_NAME, authority: stamp.authority ?? '?', genTime: at(stamp.genTime), ...(stamp.qualified === undefined ? {} : { qualified: stamp.qualified }) },
+      ...(stamp.extra ?? []).map((more, i) => ({ file: extraTimestampName(i + 2), authority: more.authority, genTime: at(more.genTime) })),
+    ];
+    await writeFile(join(path, TIMESTAMP_REPORT_NAME), timestampReport(await sha256Hex(manifestBytes), entries, content.locale ?? 'en'), { flag: 'wx', mode: 0o644 });
+  }
   // First link of the chain of custody: names the manifest (and its
   // time-stamp), so the chain is anchored in the time-stamped capture.
   let custodyPath: string | undefined;
@@ -350,8 +364,10 @@ export async function packBundle(saved: SavedBundle): Promise<string> {
   const names = [
     ...saved.files.map((file) => file.path),
     MANIFEST_NAME,
-    ...(saved.timestampedAt === undefined ? [] : [TIMESTAMP_NAME]),
-    ...(saved.timestampQualified === undefined ? [] : [TIMESTAMP_CHECK_NAME]),
+    // Every stamp file that exists goes along: main stamp, qualification
+    // check, extra stamps (--timestamp-all) and the stamp summary. Before,
+    // extra stamps stayed behind and kept the folder alive.
+    ...(await readdir(saved.folder)).filter((name) => name === TIMESTAMP_NAME || name === TIMESTAMP_CHECK_NAME || name === TIMESTAMP_REPORT_NAME || EXTRA_TIMESTAMP.test(name)).sort(),
   ];
   const contents = new Map<string, Uint8Array>();
   for (const name of names) contents.set(name, new Uint8Array(await readFile(join(saved.folder, name))));

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/raimurokko/print-to-pdf/schema/private-record-v1.schema.json",
+  "title": "print-to-pdf private record, version 1",
+  "description": "Private record of the person capturing (<id>_private.json next to the capture folder, never inside it). Its SHA-256 is in manifest.json (privateRecord) and time-stamped; the random salt makes the hash impossible to guess. Not for handing over: it holds computer, user and network facts.",
+  "type": "object",
+  "required": ["schema", "schemaVersion", "note", "id", "captureId", "createdAt", "tool", "salt", "collector", "computer", "outDir", "network", "timeZone"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "print-to-pdf/private-record" },
+    "schemaVersion": { "const": 1 },
+    "note": { "type": "string" },
+    "id": { "type": "string", "description": "Folder name of the capture" },
+    "captureId": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+    "createdAt": { "type": "string", "description": "ISO 8601 with offset" },
+    "tool": { "type": "string", "description": "Tool name and version" },
+    "salt": { "type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$", "description": "32 random bytes, base64" },
+    "collector": {
+      "type": "object",
+      "description": "Only what the user gave (--collector-name, --collector-ip); the public IP is never looked up",
+      "additionalProperties": false,
+      "properties": { "name": { "type": "string" }, "ipAddress": { "type": "string" } }
+    },
+    "computer": {
+      "type": "object",
+      "required": ["hostname", "user", "os"],
+      "additionalProperties": false,
+      "properties": { "hostname": { "type": "string" }, "user": { "type": "string" }, "os": { "type": "string" } }
+    },
+    "outDir": { "type": "string" },
+    "network": {
+      "type": "object",
+      "required": ["localAddresses", "dnsServers"],
+      "additionalProperties": false,
+      "properties": {
+        "localAddresses": { "type": "array", "items": { "type": "string" } },
+        "dnsServers": { "type": "array", "items": { "type": "string" } },
+        "proxy": { "type": "string", "description": "Proxy the capture went through (address and port), if any" }
+      }
+    },
+    "timeZone": { "type": "string" }
+  }
+}

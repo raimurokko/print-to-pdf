@@ -14,7 +14,7 @@ import { checkWaczSignature } from './waczsign.ts';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, EXTRA_TIMESTAMP, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME } from '@print-to-pdf/core';
+import { checkCustody, custodyFileName, custodyStampFolder, custodyStampName, EXTRA_TIMESTAMP, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, statedManifestHash, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME } from '@print-to-pdf/core';
 import { qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { ListCheck, TrustedLists } from './trustedlist.ts';
@@ -108,6 +108,11 @@ export interface FolderCheck {
   readonly privateRecord?: 'matches' | 'differs' | 'not-present';
   /** Extra time-stamps over the manifest (manifest.2.tsr …), each checked. */
   readonly extraTimestamps?: ReadonlyArray<{ readonly file: string; readonly status: 'valid' | 'invalid'; readonly genTime?: Date; readonly problem?: string }>;
+  /**
+   * The readable stamp summary (timestamp-report.md), if present: it is not
+   * covered by the stamp, so it is compared with what was verified.
+   */
+  readonly timestampReport?: { readonly status: 'consistent' | 'inconsistent'; readonly problem?: string };
   /** Signatures found in web archives (WACZ), each checked. */
   readonly waczSignatures?: ReadonlyArray<{ readonly file: string; readonly status: 'valid' | 'invalid'; readonly detail: string }>;
 }
@@ -222,7 +227,7 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
   const missing: string[] = [];
   const changed: string[] = [];
   const pdfa: Array<{ path: string; target: string; result: 'pass' | 'fail' | 'error' }> = [];
-  const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, TIMESTAMP_CHECK_NAME, ...source.names.filter((n) => EXTRA_TIMESTAMP.test(n))]);
+  const listed = new Set<string>([MANIFEST_NAME, TIMESTAMP_NAME, LEGACY_TIMESTAMP_NAME, TIMESTAMP_CHECK_NAME, TIMESTAMP_REPORT_NAME, ...source.names.filter((n) => EXTRA_TIMESTAMP.test(n))]);
   const waczSignatures: Array<{ file: string; status: 'valid' | 'invalid'; detail: string }> = [];
   for (const file of files) {
     const name = typeof file.path === 'string' ? file.path : '';
@@ -312,6 +317,14 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
     const bytes = await readFile(join(side, `${id}_private.json`)).catch(() => undefined);
     privateRecord = bytes === undefined ? 'not-present' : createHash('sha256').update(bytes).digest('hex') === commitment ? 'matches' : 'differs';
   }
+  // The stamp summary is written after the stamp and not covered by it.
+  // Whoever can write to the folder could put in a convincing one, so it is
+  // held against the verified stamps: same manifest hash, one row per stamp
+  // file, the same times, and the qualification found again if it was
+  // checked now. The authority name cannot be checked this way and is
+  // reported as stated only.
+  const summaryBytes = await source.read(TIMESTAMP_REPORT_NAME);
+  const timestampReport = summaryBytes === undefined ? undefined : compareStampSummary(new TextDecoder().decode(summaryBytes), createHash('sha256').update(manifestBytes).digest('hex'), timestamp, extraTimestamps);
   const ok =
     missing.length === 0 &&
     changed.length === 0 &&
@@ -319,6 +332,7 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
     pdfa.every((p) => p.result !== 'fail') &&
     custody?.status !== 'invalid' &&
     privateRecord !== 'differs' &&
+    timestampReport?.status !== 'inconsistent' &&
     extraTimestamps.every((t) => t.status === 'valid') &&
     waczSignatures.every((w) => w.status === 'valid');
   return {
@@ -334,6 +348,40 @@ export async function checkFolder(folder: string, validator?: Validator, lists?:
     ...(custody === undefined ? {} : { custody }),
     ...(privateRecord === undefined ? {} : { privateRecord }),
     ...(extraTimestamps.length === 0 ? {} : { extraTimestamps }),
+    ...(timestampReport === undefined ? {} : { timestampReport }),
     ...(waczSignatures.length === 0 ? {} : { waczSignatures }),
   };
+}
+
+/**
+ * What: Compares the readable stamp summary with the stamps verified now.
+ * Why: The summary is not covered by any stamp; a reader must not be misled
+ *   by an edited or invented one (e.g. a "qualified" stamp that does not
+ *   exist).
+ * Security/quality: Inconsistent if the stated manifest hash differs, if
+ *   there is no valid main stamp, if a row names a stamp file that is not
+ *   valid here or is missing for one that is, if a time differs from the
+ *   verified time, or if a qualification differs from the one found again.
+ */
+export function compareStampSummary(
+  text: string,
+  manifestSha256: string,
+  main: FolderCheck['timestamp'],
+  extra: ReadonlyArray<{ readonly file: string; readonly status: 'valid' | 'invalid'; readonly genTime?: Date }>,
+): { status: 'consistent' | 'inconsistent'; problem?: string } {
+  const bad = (problem: string) => ({ status: 'inconsistent' as const, problem });
+  if (statedManifestHash(text) !== manifestSha256) return bad('hash');
+  if (main.status !== 'valid' || main.genTime === undefined) return bad('no-stamp');
+  const verified = new Map<string, number>([[TIMESTAMP_NAME, main.genTime.getTime()]]);
+  for (const e of extra) if (e.status === 'valid' && e.genTime !== undefined) verified.set(e.file, e.genTime.getTime());
+  const rows = text.split('\n').filter((line) => line.startsWith('| `')).map((line) => line.slice(1, -1).split(' | ').map((c) => c.trim()));
+  if (rows.length !== verified.size) return bad('rows');
+  for (const [fileCell, , timeCell, qualifiedCell] of rows) {
+    const file = (fileCell ?? '').replace(/^`|`$/gu, '');
+    const at = verified.get(file);
+    // The summary states whole seconds, like every time this tool writes.
+    if (at === undefined || Date.parse(timeCell ?? '') !== Math.floor(at / 1000) * 1000) return bad(`time ${file}`);
+    if (file === TIMESTAMP_NAME && main.qualified !== undefined && qualifiedCell !== main.qualified) return bad('qualified');
+  }
+  return { status: 'consistent' };
 }

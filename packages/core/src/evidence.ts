@@ -15,11 +15,12 @@ import type { Identifiers } from './identifiers.ts';
 import type { NetworkEvidence } from './network.ts';
 import type { TdmEvidence } from './tdm.ts';
 import { uniqueTags, uniqueTopics, type Topic } from './classification.ts';
-import { mediaTypeOf, validateBundleFile, type FileRole } from './bundle.ts';
+import { FILE_ROLES, mediaTypeOf, validateBundleFile, type FileRole } from './bundle.ts';
 import { buildMarking, type Marking, type Rating, type TlpLabel } from './marking.ts';
 import { cleanText, parseWebUrl, redactUrl } from './text.ts';
 import { formatIsoWithOffset, formatPdfDate } from './time.ts';
 import { TOOL_NAME, TOOL_VERSION } from './version.ts';
+import { MAX_LISTED_SECTIONS, SECTION_ID, SECTION_KINDS, type ArticleSection } from './sections.ts';
 
 /** Identifier of the record format; changes only with a new schema version. */
 export const EVIDENCE_SCHEMA = 'print-to-pdf/evidence';
@@ -110,7 +111,9 @@ export interface CaptureEffect {
     | 'address-redacted'
     | 'network-values-redacted'
     | 'user-view'
-    | 'reloaded-for-archive';
+    | 'reloaded-for-archive'
+    | 'no-original-kept'
+    | 'credentials-removed';
   readonly detail?: string;
 }
 
@@ -120,6 +123,35 @@ export interface Collector {
   readonly pseudonym?: string;
   /** Description of a virtual identity used, e.g. "research account without real name". */
   readonly persona?: string;
+}
+
+/**
+ * Whether the original of the page (the server's own responses) is kept,
+ * and whether the renderings come from the same page load as that original.
+ */
+export type OriginalNote =
+  | { readonly kept: true; readonly role: 'wacz'; readonly sameLoad: boolean }
+  | { readonly kept: false; readonly reason: string };
+
+/** Kinds of assessment made by others (tools or people), never by the page itself. */
+export const ASSESSMENT_KINDS = ['c2pa', 'ai-detector', 'fact-check', 'other'] as const;
+
+/**
+ * An assessment of a file by a third party, e.g. a C2PA check or an AI
+ * detector. Kept apart from what the page states (`page`) and from the
+ * user's own marking, because it is neither.
+ */
+export interface Assessment {
+  readonly kind: (typeof ASSESSMENT_KINDS)[number];
+  /** Tool or service with its version, or "person". */
+  readonly tool: string;
+  /** Role of the file the assessment is about. */
+  readonly subject: FileRole;
+  /** Short result as reported, e.g. "valid manifest, signer: Example News". */
+  readonly result: string;
+  /** When the assessment was made (ISO 8601). */
+  readonly at: string;
+  readonly by: 'tool' | 'human';
 }
 
 /** PDF/A claim of a file and the validation result. */
@@ -183,6 +215,10 @@ export interface EvidenceInput {
   readonly captureEffects?: readonly CaptureEffect[];
   /** Pseudonym and persona of the person capturing, if given. */
   readonly collector?: Collector;
+  /** Section identifiers of the article Markdown (see sections.ts). */
+  readonly articleSections?: readonly ArticleSection[];
+  /** Assessments by third parties (C2PA, AI detectors …), if any. */
+  readonly assessments?: readonly Assessment[];
 }
 
 /** Facts about a recorded web archive (WACZ). */
@@ -256,6 +292,11 @@ export interface EvidenceRecord {
   readonly tags?: readonly string[];
   readonly captureEffects?: readonly CaptureEffect[];
   readonly collector?: Collector;
+  /** Whether the server's original responses are kept (see OriginalNote). */
+  readonly original: OriginalNote;
+  /** Sections of the article Markdown, so passages can be cited by identifier. */
+  readonly article?: { readonly sections: readonly ArticleSection[] };
+  readonly assessments?: readonly Assessment[];
 }
 
 /**
@@ -291,6 +332,68 @@ export function captureEffectsFor(facts: {
   if (facts.finalUrlRedacted === true) out.push({ effect: 'address-redacted', detail: "The user's IP address in the page address was replaced by REDACTED-IP." });
   if ((facts.networkRedactions ?? 0) > 0) out.push({ effect: 'network-values-redacted', detail: `${facts.networkRedactions} values in the network facts were blacked out (cookies, client addresses, private server addresses).` });
   return out;
+}
+
+/**
+ * What: States whether the original is kept and adds the matching effects.
+ * Why: Without a web archive only renderings exist; readers must see that
+ *   at once. A web archive of the user's own view has sign-in headers and
+ *   form data removed, so it is not a complete raw original either.
+ * Security/quality: Pure; derived only from the files and facts the record
+ *   itself lists, so it cannot contradict them.
+ */
+function originalOf(hasWacz: boolean, reloadedForArchive: boolean, credentialsRemoved: boolean): { original: OriginalNote; effects: CaptureEffect[] } {
+  const effects: CaptureEffect[] = [];
+  if (!hasWacz) {
+    effects.push({ effect: 'no-original-kept', detail: "No web archive (WACZ) was saved: the server's original responses are not kept, only renderings of the page." });
+    return { original: Object.freeze({ kept: false, reason: 'No web archive (WACZ) was saved.' }), effects };
+  }
+  if (credentialsRemoved) effects.push({ effect: 'credentials-removed', detail: 'Sign-in headers and form data were removed from the web archive; it is not a complete raw original.' });
+  return { original: Object.freeze({ kept: true, role: 'wacz', sameLoad: !reloadedForArchive }), effects };
+}
+
+/**
+ * What: Checks and copies third-party assessments.
+ * Why: They go into shared files and are read by other programs; each must
+ *   say what was assessed, by whom and when.
+ * Security/quality: Fixed kinds and roles only; free text is cleaned and
+ *   cut; the time must be an ISO 8601 date; at most 50 entries.
+ */
+function freezeAssessments(list: readonly Assessment[]): readonly Assessment[] {
+  if (list.length > 50) throw new TypeError('At most 50 assessments');
+  return Object.freeze(
+    list.map((item) => {
+      if (!(ASSESSMENT_KINDS as readonly string[]).includes(item.kind)) throw new TypeError('Unknown assessment kind');
+      if (!(FILE_ROLES as readonly string[]).includes(item.subject)) throw new TypeError('Unknown assessment subject');
+      if (item.by !== 'tool' && item.by !== 'human') throw new TypeError('Assessment "by" must be tool or human');
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/u.test(item.at) || Number.isNaN(Date.parse(item.at))) throw new TypeError('Assessment time must be ISO 8601');
+      const tool = cleanText(item.tool).slice(0, 100);
+      const result = cleanText(item.result).slice(0, 500);
+      if (tool === '' || result === '') throw new TypeError('Assessment needs tool and result');
+      return Object.freeze({ kind: item.kind, tool, subject: item.subject, result, at: item.at, by: item.by });
+    }),
+  );
+}
+
+/**
+ * What: Checks the section list of the article text.
+ * Why: Identifiers are cited later; a malformed list would make citations
+ *   point nowhere.
+ * Security/quality: Identifier form, checksum form and uniqueness are
+ *   checked.
+ */
+function freezeSections(list: readonly ArticleSection[]): readonly ArticleSection[] {
+  if (list.length > MAX_LISTED_SECTIONS) throw new TypeError('Too many article sections');
+  const ids = new Set<string>();
+  return Object.freeze(
+    list.map((section) => {
+      const levelOk = section.level === undefined ? section.kind !== 'heading' : section.kind === 'heading' && Number.isInteger(section.level) && section.level >= 1 && section.level <= 6;
+      if (!SECTION_ID.test(section.id) || !/^[0-9a-f]{64}$/u.test(section.sha256) || ids.has(section.id) || !(SECTION_KINDS as readonly string[]).includes(section.kind) || !levelOk) throw new TypeError('Malformed article section');
+      ids.add(section.id);
+      // Only the known fields are copied, so the record always fits its schema.
+      return Object.freeze({ id: section.id, kind: section.kind, ...(section.level === undefined ? {} : { level: section.level }), sha256: section.sha256 });
+    }),
+  );
 }
 
 /** A capture identifier: a UUID in its usual text form. */
@@ -431,6 +534,8 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
   const captureId = input.captureId ?? globalThis.crypto.randomUUID();
   if (!CAPTURE_ID.test(captureId)) throw new TypeError('captureId must be a UUID');
   if (!files.some((file) => file.role === 'evidence-pdf')) throw new TypeError('The record needs the evidence PDF');
+  const { original, effects: originalEffects } = originalOf(files.some((file) => file.role === 'wacz'), input.reloadedForArchive === true, input.webArchive?.credentialsRemoved === true);
+  const captureEffects = [...(input.captureEffects ?? []), ...originalEffects];
   const record: EvidenceRecord = {
     schema: EVIDENCE_SCHEMA,
     schemaVersion: EVIDENCE_SCHEMA_VERSION,
@@ -464,8 +569,11 @@ export function buildEvidenceRecord(input: EvidenceInput): EvidenceRecord {
     // page states; duplicates are dropped and the number is capped.
     ...(input.topics === undefined || input.topics.length === 0 ? {} : { topics: uniqueTopics(input.topics) }),
     ...(input.tags === undefined || input.tags.length === 0 ? {} : { tags: uniqueTags(input.tags) }),
-    ...(input.captureEffects === undefined || input.captureEffects.length === 0 ? {} : { captureEffects: Object.freeze([...input.captureEffects]) }),
+    ...(captureEffects.length === 0 ? {} : { captureEffects: Object.freeze(captureEffects) }),
     ...(collectorOf(input.collector) ?? {}),
+    original,
+    ...(input.articleSections === undefined || input.articleSections.length === 0 ? {} : { article: Object.freeze({ sections: freezeSections(input.articleSections) }) }),
+    ...(input.assessments === undefined || input.assessments.length === 0 ? {} : { assessments: freezeAssessments(input.assessments) }),
   };
   return Object.freeze(record);
 }

@@ -124,3 +124,16 @@ describe('collector and custody options', () => {
     }
   });
 });
+
+describe('private record schema', () => {
+  it('fits the published schema, with and without the optional values', async () => {
+    const { checkSchema } = await import('../../core/test/schema-check.ts');
+    const schema = JSON.parse(await readFile(new URL('../../../schema/private-record-v1.schema.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+    const id = '2026-12-15_100000_a__ptp';
+    const cid = '0b5e2d4a-1c3f-4a6b-9d8e-7f6a5b4c3d2e';
+    for (const input of [{ outDir: '/tmp/x' }, { outDir: '/tmp/x', collectorName: 'A. B.', collectorIp: '203.0.113.9', proxy: '127.0.0.1:9050' }]) {
+      const record = JSON.parse(new TextDecoder().decode(buildPrivateRecord(id, cid, input))) as unknown;
+      assert.deepEqual(checkSchema(record, schema), []);
+    }
+  });
+});

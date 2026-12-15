@@ -195,5 +195,31 @@
   },
   "noteAddressRedacted": {
     "message": "Die Seitenadresse enthielt Ihre IP-Adresse. Sie wurde im Beleg geschwärzt (REDACTED-IP)."
+  },
+  "optionsPseudonymLabel": {
+    "message": "Pseudonym der erfassenden Person"
+  },
+  "optionsPseudonymHint": {
+    "message": "Zum Beispiel ein Kürzel oder Team-Code. Bitte keinen Klarnamen: Das Pseudonym steht in jedem Beleg und wird mit ihm weitergegeben. Leer lassen, wenn es nicht genannt werden soll."
+  },
+  "optionsPersonaLabel": {
+    "message": "Genutzte virtuelle Identität"
+  },
+  "optionsPersonaHint": {
+    "message": "Beschreibung des Kontos oder Profils, mit dem Sie die Seiten besuchen, z. B. „Recherche-Konto ohne Klarnamen“. Steht im Beleg. Leer lassen, wenn keine genutzt wird."
+  },
+  "optionsSavedCollector": {
+    "message": "Pseudonym: $PSEUDONYM$, virtuelle Identität: $PERSONA$.",
+    "placeholders": {
+      "pseudonym": {
+        "content": "$1"
+      },
+      "persona": {
+        "content": "$2"
+      }
+    }
+  },
+  "optionsSavedNoCollector": {
+    "message": "Kein Pseudonym und keine virtuelle Identität eingetragen."
   }
 }

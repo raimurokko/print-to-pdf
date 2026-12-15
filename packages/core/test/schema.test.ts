@@ -61,6 +61,9 @@ describe('published schemas', () => {
   it('list exactly the file roles of the code, so tools can pick files by role', () => {
     const files = (schema('manifest-v1')['properties'] as Record<string, { items: { properties: { role: { enum: string[] } } } }>)['files'];
     assert.deepEqual([...(files?.items.properties.role.enum ?? [])].sort(), [...FILE_ROLES].sort());
+    // Assessments name the file they are about by the same roles.
+    const assessments = (schema('evidence-v2')['properties'] as Record<string, { items: { properties: { subject: { enum: string[] } } } }>)['assessments'];
+    assert.deepEqual([...(assessments?.items.properties.subject.enum ?? [])].sort(), [...FILE_ROLES].sort());
     const m = buildManifest({ id: '2026-12-12_103015_a__ptp', createdAt: new Date(), offsetMinutes: 60, tlp: 'TLP:CLEAR', files: [{ path: 'a.pdf', sha256: sha, sizeBytes: 3, mediaType: 'application/pdf', role: 'evidence-pdf' }] });
     const unknownRole = JSON.parse(JSON.stringify(m)) as { files: { role: string }[] };
     (unknownRole.files[0] as { role: string }).role = 'something-else';

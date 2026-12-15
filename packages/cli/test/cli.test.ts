@@ -139,7 +139,7 @@ describe('saveBundle and rebuildIndex', () => {
     assert.equal(record.files[0]?.sha256, await sha256Hex(new Uint8Array([1, 2, 3])));
     assert.equal(record.marking.tlp, 'TLP:AMBER');
     assert.deepEqual(record.files[0]?.pdfa, { target: '2u', validated: false });
-    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.md', 'a.png', 'a.wacz', 'a_pdfa2u.pdf', 'a_pdfa3u.pdf', 'manifest.json', 'manifest.tsr']);
+    assert.deepEqual((await readdir(join(folder, second.id))).sort(), ['a.json', 'a.md', 'a.png', 'a.wacz', 'a_pdfa2u.pdf', 'a_pdfa3u.pdf', 'manifest.json', 'manifest.tsr', 'timestamp-report.md']);
     const manifest2 = JSON.parse(await readFile(join(folder, second.id, 'manifest.json'), 'utf8')) as Manifest;
     assert.deepEqual(manifest2.files.map((f) => f.role), ['evidence-pdf', 'article-markdown', 'screenshot', 'wacz', 'evidence-json', 'evidence-pdfa3']);
     assert.equal(manifest2.files[1]?.mediaType, 'text/markdown');

@@ -29,7 +29,7 @@ export {
   type BundleFile, type FileRole, type IndexEntry, type Manifest,
 } from './bundle.ts';
 export {
-  buildMarking, CONTENT_TRUST, DEFAULT_RATING, DEFAULT_RIGHTS, DEFAULT_TLP, parseRating, parseTlp, TLP_LABELS,
+  buildMarking, CONTENT_TRUST, DEFAULT_RATING, DEFAULT_RIGHTS, DEFAULT_TLP, machineTagsOf, parseRating, parseTlp, TLP_LABELS,
   type InformationCredibility, type Marking, type Rating, type SourceReliability, type TlpLabel,
 } from './marking.ts';
 export {
@@ -69,7 +69,9 @@ export {
 export {
   MAX_TAGS, MAX_TOPICS, parseTag, parseTopic, TOPIC_SCHEMES, topicText, uniqueTags, uniqueTopics, type Topic,
 } from './classification.ts';
-export { CAPTURE_ID, captureEffectsFor, FILE_ORIGINS, type CaptureEffect, type Collector } from './evidence.ts';
+export { ASSESSMENT_KINDS, CAPTURE_ID, captureEffectsFor, FILE_ORIGINS, type Assessment, type CaptureEffect, type Collector, type OriginalNote } from './evidence.ts';
+export { statedManifestHash, TIMESTAMP_REPORT_NAME, timestampReport, type StampReportEntry } from './stampreport.ts';
+export { addSectionIds, MAX_LISTED_SECTIONS, SECTION_KINDS, normaliseSectionText, SECTION_ID, type ArticleSection, type SectionKind } from './sections.ts';
 export { INDEX_SCHEMA, INDEX_SCHEMA_VERSION } from './bundle.ts';
 export {
   checkCustody, checkPerformerRole, CUSTODY_ACTIONS, PERFORMER_ROLES, CUSTODY_SCHEMA, CUSTODY_SCHEMA_VERSION, custodyFileName, custodyStampFolder, custodyStampName, nextCustodyLine,
