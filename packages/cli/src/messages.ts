@@ -110,6 +110,12 @@ export interface CliMessages {
   readonly badWaczKey: string;
   readonly badProfile: string;
   readonly badCase: string;
+  readonly badProxy: string;
+  readonly proxyReady: (proxy: string) => string;
+  readonly proxyMissing: (proxy: string, reason: string) => string;
+  readonly clockOffProxy: string;
+  readonly clockDirect: string;
+  readonly directPathRisk: string;
   readonly plainShareWritten: (file: string) => string;
   readonly caseResealed: (dir: string, count: number) => string;
   readonly caseRekeyed: (from: string, to: string, members: number) => string;
@@ -316,6 +322,12 @@ const de: CliMessages = {
     '  --no-tdm-check        tdmrep.json und robots.txt des Servers nicht abrufen',
     '                        (Vorbehalt für Text und Data Mining; Header und Meta',
     '                        werden trotzdem gelesen)',
+    '  --proxy socks5://HOST:PORT  alle Abrufe über diesen SOCKS5-Proxy, z. B. Tor',
+    '                        (127.0.0.1:9050, Tor Browser: 9150). Die Namen löst der',
+    '                        Proxy auf. Ohne Proxy keine Erfassung. Auch über',
+    '                        PRINT_TO_PDF_PROXY. Zeitabgleich ist dann aus.',
+    '  --direct-time-sync    mit --proxy: Zeitserver trotzdem direkt fragen (der',
+    '                        Zeitserver sieht dann Ihre IP, aber nicht die Seite)',
     '  --no-article          keine Textfassung (Markdown), keine Seitendaten',
     '  --no-mhtml            keine MHTML-Datei',
     '  --no-screenshot       kein Bildschirmfoto der ganzen Seite',
@@ -387,10 +399,10 @@ const de: CliMessages = {
   networkSaved: (n) => {
     const last = n.hops[n.hops.length - 1];
     const parts = [
-      `Server ${last?.remoteAddress ?? 'unbekannt'}`,
+      n.via === undefined ? `Server ${last?.remoteAddress ?? 'unbekannt'}` : 'über Proxy (Server-IP nicht bekannt)',
       n.hops.length > 1 ? `${n.hops.length - 1} Weiterleitung(en)` : 'keine Weiterleitung',
       n.tls === undefined ? 'ohne TLS' : `${n.tls.protocol}, ${n.tls.certificates.length} Zertifikat(e)`,
-      n.dns === undefined ? 'ohne DNS' : n.dns.serverAddressListed === false ? 'DNS nennt eine andere Adresse' : 'DNS passt',
+      n.dns === undefined ? (n.via === undefined ? 'ohne DNS' : 'keine eigene DNS-Abfrage') : n.dns.serverAddressListed === false ? 'DNS nennt eine andere Adresse' : 'DNS passt',
     ];
     return `      Netzbelege: ${parts.join(', ')}${n.redactions > 0 ? ` (${n.redactions} Werte geschwärzt)` : ''}`;
   },
@@ -530,6 +542,12 @@ const de: CliMessages = {
       signature: `${SIGNATURE_DE[detail] ?? detail} Nichts wurde geändert.`,
       'work-left': `In der Akte liegen noch unverschlüsselte Arbeitsordner von fehlgeschlagenen Erfassungen: ${detail}. Bitte erst ansehen und entfernen (oder neu erfassen); sonst blieben sie nach dem Löschen lesbar.`,
     })[reason],
+  badProxy: 'Proxy ungültig. Bitte so angeben: --proxy socks5://127.0.0.1:9050 (nur SOCKS5, mit Port, ohne Benutzername und Passwort). --direct-time-sync geht nur zusammen mit --proxy und ohne --no-time-sync.',
+  proxyReady: (proxy) => `Netzweg: alle Abrufe über den Proxy ${proxy} (Namen löst der Proxy auf)`,
+  proxyMissing: (proxy, reason) => `Der Proxy ${proxy} antwortet nicht: ${reason}\nEs wurde nichts abgerufen. Läuft Tor? (Tor: Port 9050, Tor Browser: Port 9150)`,
+  clockOffProxy: 'Zeit: nur Rechneruhr. Zeitserver nutzen UDP, und das geht nicht über den Proxy. Der Zeitstempel läuft über den Proxy und bestätigt die Zeit. Bitte die Rechneruhr prüfen. (Ausnahme: --direct-time-sync)',
+  clockDirect: 'Achtung: Der Zeitserver wird direkt gefragt (--direct-time-sync). Er sieht Ihre IP zum Zeitpunkt der Erfassung, aber nicht die Seite.',
+  directPathRisk: 'Achtung: Netzweg direkt. Die Seiten, Zeitserver und Zeitstempelstellen sehen Ihre IP. Für Hochrisiko: --proxy socks5://127.0.0.1:9050 (Tor).',
   badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign oder destroy, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
@@ -712,6 +730,12 @@ const en: CliMessages = {
     '  --no-tdm-check        do not fetch tdmrep.json and robots.txt of the server',
     '                        (reservation of text and data mining; header and meta',
     '                        are still read)',
+    '  --proxy socks5://HOST:PORT  send every request through this SOCKS5 proxy, e.g.',
+    '                        Tor (127.0.0.1:9050, Tor Browser: 9150). The proxy',
+    '                        looks up names. No capture without the proxy. Also',
+    '                        PRINT_TO_PDF_PROXY. Time sync is then off.',
+    '  --direct-time-sync    with --proxy: still ask the time server directly (it',
+    '                        then sees your IP, but not the page)',
     '  --no-article          no text version (Markdown), no page facts',
     '  --no-mhtml            no MHTML file',
     '  --no-screenshot       no screenshot of the whole page',
@@ -782,10 +806,10 @@ const en: CliMessages = {
   networkSaved: (n) => {
     const last = n.hops[n.hops.length - 1];
     const parts = [
-      `server ${last?.remoteAddress ?? 'unknown'}`,
+      n.via === undefined ? `server ${last?.remoteAddress ?? 'unknown'}` : 'through proxy (server IP not known)',
       n.hops.length > 1 ? `${n.hops.length - 1} redirect(s)` : 'no redirect',
       n.tls === undefined ? 'no TLS' : `${n.tls.protocol}, ${n.tls.certificates.length} certificate(s)`,
-      n.dns === undefined ? 'no DNS' : n.dns.serverAddressListed === false ? 'DNS names another address' : 'DNS matches',
+      n.dns === undefined ? (n.via === undefined ? 'no DNS' : 'no own DNS query') : n.dns.serverAddressListed === false ? 'DNS names another address' : 'DNS matches',
     ];
     return `      Network facts: ${parts.join(', ')}${n.redactions > 0 ? ` (${n.redactions} values blacked out)` : ''}`;
   },
@@ -925,6 +949,12 @@ const en: CliMessages = {
       signature: `${SIGNATURE_EN[detail] ?? detail} Nothing was changed.`,
       'work-left': `The case still holds unencrypted working folders from failed captures: ${detail}. Please look at them and remove them (or capture again) first; otherwise they would stay readable after the destruction.`,
     })[reason],
+  badProxy: 'Proxy not valid. Please give it like this: --proxy socks5://127.0.0.1:9050 (SOCKS5 only, with port, without user name and password). --direct-time-sync only works together with --proxy and without --no-time-sync.',
+  proxyReady: (proxy) => `Network path: every request goes through the proxy ${proxy} (the proxy looks up names)`,
+  proxyMissing: (proxy, reason) => `The proxy ${proxy} does not answer: ${reason}\nNothing was fetched. Is Tor running? (Tor: port 9050, Tor Browser: port 9150)`,
+  clockOffProxy: 'Time: computer clock only. Time servers use UDP, which cannot pass the proxy. The time-stamp goes through the proxy and confirms the time. Please check the computer clock. (Exception: --direct-time-sync)',
+  clockDirect: 'Warning: the time server is asked directly (--direct-time-sync). It sees your IP at the time of the capture, but not the page.',
+  directPathRisk: 'Warning: direct network path. Pages, time servers and time-stamp authorities see your IP. For high risk: --proxy socks5://127.0.0.1:9050 (Tor).',
   badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign or destroy, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,

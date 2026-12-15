@@ -231,6 +231,7 @@
           }
         },
         "viaPrivateAddress": { "const": true, "description": "A server address or DNS answer was from a private range" },
+        "via": { "const": "socks5-proxy", "description": "The page was loaded through a SOCKS5 proxy (for example Tor) chosen by the user. The server saw the proxy's address and location, so content may differ from what others see. Server addresses and the own DNS query are left out; the proxy's address is not recorded here." },
         "redactions": { "type": "integer", "minimum": 0 }
       }
     },
