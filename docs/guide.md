@@ -246,7 +246,7 @@ node packages/cli/src/main.ts --json links.txt > results.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.23.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.24.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -327,7 +327,7 @@ print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action 
 
 Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). `--role` says in which role (optional): `investigator` (collects), `examiner` (checks or analyses), `custodian` (keeps) or `recipient` (receives). Other programs (for example for the CASE format) can then take the role over without guessing. Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. Every event gets a **time-stamp of its own** (`<capture>_custody/<number>.tsr`, same authority as for the capture, off with `--no-timestamp`); so no line can be rewritten later with an earlier time. When adding an event the tool shows a **receipt** (checksum and time) – give it to the other side. **Limit:** if someone deletes the last events together with their stamps, only a presented receipt shows it. Captures before version 0.11 have no chain.
 
-**Hand-over and receipt as a pair.** `handed-over` needs `--to` (to whom). Whoever gets the capture records `received`. The receipt answers the open hand-over; if several are open, `--event <number>` names the right one. `validate` shows hand-overs without a receipt, and a receipt without a matching hand-over is an error. More details:
+**Hand-over and `received` as a pair.** `handed-over` needs `--to` (to whom). Whoever gets the capture records `received`. The `received` line answers the open hand-over; if several are open, `--event <number>` names the right one. `validate` shows hand-overs not yet received, and a `received` line without a matching hand-over is an error. More details:
 - `--location <place>` (optional, never automatic);
 - `--result-file <file>` or `--result-capture <capture>` with `exported`, `redacted-copy` and `copied`: the checksum of the result goes into the line.
 
@@ -385,7 +385,7 @@ print-to-pdf case check ~/Cases/Harbour                            # check the w
 ```
 
 - Every change is an event in the **case log** (`case-log.jsonl`): opened, added, removed, note. Each event names the one before it, the number of captures and a **root**: one checksum over all captures (Merkle tree after RFC 6962, as in Certificate Transparency). Each event gets its own time-stamp (`case-log/<n>.tsr`).
-- `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in. The copy of the chain gets the line `copied` (target: this case). The case log names the state of the chain. Events you later add with `custody` to a capture in the case are recorded in the case log too (`custody`). `case check` reports a chain that was cut back or rewritten later.
+- `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in. The copy of the chain gets the line `copied` (target: this case). The case log names the state of the chain. Events you later add with `custody` to a capture in the case are recorded in the case log too (`custody`). `case check` reports a chain that was cut back or rewritten later. In an encrypted case, `case add` is refused: capture into it with `--case`, or open it, add there and encrypt again.
 - **Hand-over of the whole case:** `case hand-over <case> --to <recipient>`; the recipient runs `case receive <case>` (with `--event` if several hand-overs are open). `case check` shows open hand-overs.
 - **Roles:** `case role <case> --actor <name> --role <role>` assigns a role; `--revoke` takes it back. `case check` then gives a **note** when someone acts in a role they did not have at the time, or when no person is named. **Limit:** roles are recorded and checked, but not enforced. Anyone with keys and write access can name any role. The check makes deviations visible; it cannot prevent them.
 - `case add` takes the **private record** (`…_private.json`) along only with `--private-record`. An unencrypted case is passed on as it is, and the record holds computer, user, network and perhaps your real name. Without the option it stays next to the capture, and the tool says so. Capturing with `--case` into an unencrypted case together with `--private-record` gives a warning: encrypt the case before you pass it on.
@@ -640,7 +640,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.23.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.24.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```

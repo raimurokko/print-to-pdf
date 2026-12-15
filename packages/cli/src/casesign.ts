@@ -102,8 +102,13 @@ export interface Snapshot {
   readonly stamps: readonly FileHash[];
 }
 
-/** Names in seal-stamps/ that are time-stamps; anything else is ignored. */
-export const STAMP_NAME = /^(seal-)?\d+\.tsr$/u;
+/**
+ * Names in seal-stamps/ that are time-stamps; anything else is ignored.
+ * Covers seal stamps, each event's main stamp, further authorities' stamps
+ * ("<seq>.2.tsr" to "<seq>.9.tsr") and stamps added later ("<seq>.late.tsr"),
+ * so every one of them is signed, checked and carried over on opening.
+ */
+export const STAMP_NAME = /^seal-\d+\.tsr$|^\d+(\.[2-9]|\.late)?\.tsr$/u;
 
 const sha = (data: string | Uint8Array): string => createHash('sha256').update(data).digest('hex');
 const b64 = (data: Uint8Array): string => Buffer.from(data).toString('base64');
@@ -437,7 +442,7 @@ export async function checkSignatures(dir: string, caseId: string, snapshot: Sna
   const eventsBefore = lines.slice(0, s.seq).filter((l) => l.action === 'event').length;
   for (const file of stamps.keys()) {
     if (signedStamps.has(file)) continue;
-    const n = /^seal-stamps\/(\d+)\.tsr$/u.exec(file)?.[1];
+    const n = /^seal-stamps\/(\d+)(?:\.[2-9]|\.late)?\.tsr$/u.exec(file)?.[1];
     if (n === undefined || Number(n) <= eventsBefore) return { ...base, state: 'invalid', problem: 'stamps-changed', detail: file };
   }
   return { ...base, state: 'valid', seq: s.seq, unsignedCaptures: tail.captures };

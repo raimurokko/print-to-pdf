@@ -248,7 +248,7 @@ node packages/cli/src/main.ts --json links.txt > ergebnis.jsonl
 ```
 
 ```json
-{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.23.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
+{"schema":"print-to-pdf/event","schemaVersion":1,"event":"start","tool":"print-to-pdf","version":"0.24.0","urls":2,"outDir":"…/Downloads","clock":{"method":"nts","server":"ptbtime1.ptb.de","offsetMs":-2.2,"roundTripMs":37.5},"adBlocking":"filter-lists","pdfaCheck":"veraPDF 1.30.4 (docker)","timestamp":true,"tlp":"TLP:CLEAR"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"saved","url":"https://…","finalUrl":"https://…","title":"…","id":"2026-12-12_103015_…__ptp","folder":"…/Downloads/2026-12-12_103015_…__ptp","retrievedAt":"2026-12-12T10:30:15+01:00","files":[{"path":"….pdf","role":"evidence-pdf","sha256":"870f609d…","sizeBytes":1043552,"pdfa":{"target":"2u","validated":true,"validator":"veraPDF 1.30.4 (docker)","result":"pass"}}],"timestampedAt":"2026-12-12T10:30:51+01:00","identifiers":3,"notes":[],"blockedRequests":3}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"failed","url":"https://…","reason":"…"}
 {"schema":"print-to-pdf/event","schemaVersion":1,"event":"summary","saved":1,"failed":1,"outDir":"…/Downloads"}
@@ -387,7 +387,7 @@ print-to-pdf case check ~/Akten/Hafen                          # Akte vollständ
 ```
 
 - Jede Änderung ist ein Ereignis im **Akten-Protokoll** (`case-log.jsonl`): angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel (`case-log/<n>.tsr`).
-- `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht. Die Kopie der Kette bekommt die Zeile `copied` (Ziel: diese Akte). Das Akten-Protokoll nennt den Stand der Kette. Ereignisse, die Sie danach mit `custody` an einen Beleg in der Akte hängen, vermerkt das Akten-Protokoll ebenfalls (`custody`). `case check` meldet, wenn eine Kette später gekürzt oder umgeschrieben wurde.
+- `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht. Die Kopie der Kette bekommt die Zeile `copied` (Ziel: diese Akte). Das Akten-Protokoll nennt den Stand der Kette. Ereignisse, die Sie danach mit `custody` an einen Beleg in der Akte hängen, vermerkt das Akten-Protokoll ebenfalls (`custody`). `case check` meldet, wenn eine Kette später gekürzt oder umgeschrieben wurde. In eine verschlüsselte Akte geht `case add` nicht: dort mit `--case` erfassen, oder die Akte öffnen, dort aufnehmen und wieder verschlüsseln.
 - **Übergabe der ganzen Akte:** `case hand-over <Akte> --to <Empfänger>`, beim Empfänger `case receive <Akte>` (bei mehreren offenen Übergaben mit `--event`). `case check` zeigt offene Übergaben.
 - **Rollen:** `case role <Akte> --actor <Name> --role <Rolle>` weist eine Rolle zu, mit `--revoke` wird sie entzogen. `case check` gibt dann einen **Hinweis**, wenn jemand in einer Rolle handelt, die er zu der Zeit nicht hatte, oder wenn keine Person genannt ist. **Grenze:** Rollen werden festgehalten und geprüft, aber nicht erzwungen. Wer Schlüssel und Schreibzugriff hat, kann jede Rolle angeben. Die Prüfung macht Abweichungen sichtbar, verhindern kann sie sie nicht.
 - Die **private Aufzeichnung** (`…_private.json`) nimmt `case add` nur mit `--private-record` mit. Eine unverschlüsselte Akte wird so weitergegeben, wie sie ist; die Aufzeichnung enthält Rechner, Benutzer, Netz und vielleicht Ihren Klarnamen. Ohne die Option bleibt sie neben dem Beleg liegen, und das Werkzeug sagt es. Wer mit `--case` in eine unverschlüsselte Akte erfasst und `--private-record` angibt, bekommt eine Warnung: Verschlüsseln Sie die Akte vor der Weitergabe.
@@ -642,7 +642,7 @@ node packages/cli/src/main.ts index ~/Downloads
     "contentTrust": "untrusted-external",
     "rights": "Third-party content; rights remain with the publisher; for internal analysis only."
   },
-  "tool": { "name": "print-to-pdf", "version": "0.23.0", "source": "cli" },
+  "tool": { "name": "print-to-pdf", "version": "0.24.0", "source": "cli" },
   "adBlocking": { "mode": "filter-lists", "lists": ["…"], "listsFetchedAt": "…", "blockedRequests": 3, "hiddenElements": true }
 }
 ```

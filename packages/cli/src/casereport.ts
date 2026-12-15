@@ -52,8 +52,8 @@ import type { Validator } from './validate.ts';
 
 /** Labels of the check findings printed on the cover. */
 const FINDINGS: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
-  de: { log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll' },
-  en: { log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid' },
+  de: { log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll', extraStamps: 'ungültige weitere Zeitstempel im Protokoll', custody: 'Verwahrkette passt nicht mehr zum Protokoll (gekürzt oder geändert)', handover: 'Übergabe ohne Empfang', role: 'Rolle nicht zugewiesen', noActor: 'Rolle ohne genannte Person' },
+  en: { log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid', extraStamps: 'further time-stamps in the log not valid', custody: 'chain of custody no longer matches the log (cut back or changed)', handover: 'hand-over not yet received', role: 'role not assigned', noActor: 'role without a named person' },
 };
 
 /** Result of writing a case report. */
@@ -129,6 +129,10 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
   const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
   const collection = await loadCollection([dir], { withStamps: true, ...(anchors === undefined ? {} : { anchors }) });
   const label = FINDINGS[options.locale];
+  // Folder of each capture by its identifier, so events that name only the
+  // identifier (a continued chain of custody) still show which capture.
+  const folders = new Map<string, string>();
+  for (const e of state.events) if (e.captureId !== undefined && e.folder !== undefined) folders.set(e.captureId, e.folder);
   const problems = [
     ...(check.problem === undefined ? [] : [`${label['log']}: ${check.problem}`]),
     ...check.missing.map((f) => `${f}: ${label['missing']}`),
@@ -136,6 +140,13 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
     ...check.changed.map((f) => `${f}: ${label['changed']}`),
     ...check.invalid.map((f) => `${f}: ${label['invalid']}`),
     ...(check.stamps.invalid > 0 ? [`${check.stamps.invalid} ${label['stamps']}`] : []),
+    // Every reason the check can fail for is named, so a "failed" on the
+    // cover is never left without a finding; open hand-overs and role hints
+    // do not fail the check but are listed so the reader sees them.
+    ...((check.stamps.extraInvalid ?? 0) > 0 ? [`${check.stamps.extraInvalid ?? 0} ${label['extraStamps']}`] : []),
+    ...(check.custodyMismatch ?? []).map((f) => `${f}: ${label['custody']}`),
+    ...(check.openHandovers ?? []).map((n) => `#${n}: ${label['handover']}`),
+    ...(check.roleHints ?? []).map((r) => `${r.source === 'custody' ? `${(r.captureId === undefined ? undefined : folders.get(r.captureId)) ?? r.captureId ?? ''} ` : ''}#${r.seq}: ${label[r.kind === 'no-actor' ? 'noActor' : 'role']}`),
   ];
   const index = await CollectionIndex.build(collection.captures);
   try {
@@ -145,7 +156,8 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
         seq: e.seq,
         at: e.at,
         action: e.action,
-        ...(e.folder === undefined ? {} : { folder: e.folder }),
+        ...(e.folder !== undefined ? { folder: e.folder } : e.captureId !== undefined && folders.has(e.captureId) ? { folder: folders.get(e.captureId) as string } : {}),
+        ...(e.answers === undefined ? {} : { answers: e.answers.seq }),
         ...(e.actor === undefined ? {} : { actor: e.actor }),
         ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }),
         ...(e.target === undefined ? {} : { target: e.target }),

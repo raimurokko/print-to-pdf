@@ -19,10 +19,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { generateHybridIdentity, generateIdentity, identityToRecipient } from 'age-encryption';
-import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
+import { buildPdfDocumentInfo, CASE_STAMP_FOLDER, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, finishInterrupted, isEncryptedCase, openCase, rekeyCase, resealCase, destroyCase, signCase } from '../src/casecrypt.ts';
-import { newSigningKey, pinAt, readPin, signState, statementOf, writePin } from '../src/casesign.ts';
+import { newSigningKey, pinAt, readPin, signState, stampHashes, statementOf, writePin } from '../src/casesign.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { fileKeyOf, KeyError, lockFile, lockWithKey, makeKeyFiles, openWithKey, parseRecipient, parseSecret, type Envelope, type PublicRecipient } from '../src/casekeys.ts';
 import { buildZip, caseRoot } from '@print-to-pdf/core';
@@ -218,6 +218,38 @@ describe('encrypted case files (format 2)', () => {
     assert.deepEqual(await openCase(locked, join(root, 'open-append'), { identities: [me.identity] }), { members: 3, root: added.event.root });
     // The case key (here through the passphrase) also opens captures added without it.
     assert.deepEqual(await openCase(locked, join(root, 'open-append-pass'), { passphrase: 'long enough passphrase for the case key' }), { members: 3, root: added.event.root });
+  });
+
+  it('keeps role, chain head and every authority\'s stamp of captures added without a key', async () => {
+    const plain = await plainCase();
+    const me = await pqPair();
+    const locked = join(root, 'locked-stamps');
+    await encryptCase(plain, locked, { recipients: [me.recipient] });
+    const stamp = async () => ({ response: Uint8Array.of(1), genTime: new Date(), extra: [Uint8Array.of(2), Uint8Array.of(3)] });
+    const added = await appendToEncryptedCase(locked, await capture(await mkdtemp(join(root, 'stamped-')), 4), { actor: 'Kim', performerRole: 'investigator', stamp });
+    assert.equal(added.event.performerRole, 'investigator');
+    assert.ok(added.event.custodyHead !== undefined, 'the event names the head of the capture\'s chain');
+    // The stamps here are placeholders, so only their count is checked; the
+    // extra stamps sit next to the main one and are part of the signed set.
+    const sealCheck = await checkSeal(locked);
+    assert.equal(sealCheck.problem, undefined, JSON.stringify(sealCheck));
+    assert.equal(sealCheck.stamps.invalid, 1);
+    const seq = added.event.seq;
+    assert.deepEqual((await readdir(join(locked, 'seal-stamps'))).filter((n) => n.startsWith(`${seq}.`)).sort(), [`${seq}.2.tsr`, `${seq}.3.tsr`, `${seq}.tsr`]);
+    assert.ok((await stampHashes(locked)).some((x) => x.file === `seal-stamps/${seq}.2.tsr`));
+    // A further stamp for an event that does not exist means lines were cut off.
+    await writeFile(join(locked, 'seal-stamps', '99.2.tsr'), 'x');
+    assert.match((await checkSeal(locked)).problem ?? '', /missing seal line/u);
+    await rm(join(locked, 'seal-stamps', '99.2.tsr'));
+    // Opening carries further stamps over into the plain case.
+    const other = join(root, 'locked-stamps-open');
+    await encryptCase(await plainCase(), other, { recipients: [me.recipient] });
+    const plainAdd = await appendToEncryptedCase(other, await capture(await mkdtemp(join(root, 'stamped-open-')), 5), {});
+    await mkdir(join(other, 'seal-stamps'), { recursive: true });
+    await writeFile(join(other, 'seal-stamps', `${plainAdd.event.seq}.2.tsr`), Uint8Array.of(0x30, 2));
+    const opened = join(root, 'open-stamps');
+    await openCase(other, opened, { identities: [me.identity] });
+    assert.ok(await stat(join(opened, CASE_STAMP_FOLDER, `${plainAdd.event.seq}.2.tsr`)).then(() => true, () => false));
   });
 
   it('reseals captures added without a key, so the case key alone opens them', async () => {
