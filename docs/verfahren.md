@@ -124,13 +124,28 @@ Die Erweiterung sichert die Seite **so, wie sie im Browser der Person gerade gel
 | *neben dem Ordner:* `…_custody.jsonl` | Verwahrkette: Erfassung und alle späteren Ereignisse. |
 | *nur in einer Akte:* `case.json`, `case-log.jsonl`, `case-log/<n>.tsr` | Akte: Kennung, Protokoll aller Aufnahmen und Austragungen mit Merkle-Wurzel, Zeitstempel je Ereignis (Anleitung 3.10). |
 | *neben dem Ordner, nur auf Wunsch:* `…_private.json` | Versiegelte interne Aufzeichnung (Abschnitt 6). Nicht zur Weitergabe. |
+| `manifest.json` | Prüfsummen aller oben genannten Dateien. |
+| `manifest.tsr` | Zeitstempel über `manifest.json`. |
+| `manifest.tsr.json` | Nur bei eigener Zeitstempelstelle: Ergebnis der Qualifikationsprüfung. |
 
 Im Beleg-JSON hat jede Datei die Angabe **`origin`**: `original` für das Web-Archiv mit den Rohantworten des Servers, `derived` für alles, was daraus gemacht wurde (PDF, MHTML, Bildschirmfoto, Textfassung). Dazu kommt `method`, das Verfahren. **`captureEffects`** listet jede Veränderung, die die Erfassung bewirkt hat (Druckansicht, ohne Hintergründe, Kopf- und Fußzeile, PDF/A, gesperrte Werbung, Scrollen, Schwärzungen). **`captureId`** ist eine feste Kennung, die auch in Manifest, Protokoll, Index und Verwahrkette steht und gleich bleibt, wenn der Ordner umbenannt wird. Für das PDF steht im Beleg-JSON zusätzlich **`sha1`** (ab 0.23): Manche Archive und Ermittlungsplattformen suchen Dokumente über SHA-1. Der Wert ist nur ein Suchschlüssel; SHA-1 ist nicht mehr kollisionsfest, die Unversehrtheit beruht auf SHA-256 und dem Zeitstempel.
 
 **Kennungen in Exporten.** Objekte, die Exporte für andere Formate erzeugen (STIX 2.1, FollowTheMoney, CASE/UCO, MISP), bekommen feste Kennungen: UUID Version 5 (RFC 9562) im eigenen Namensraum dieses Werkzeugs `6e4ede4f-b7ec-4bb6-8a4f-193fe70f159a`, über den Namen `<Format>/<Objekttyp>/<Schlüssel>`. Der Schlüssel besteht nur aus festen Kennungen (`captureId`, Akten-Kennung, SHA-256-Werte, laufende Nummern), nie aus Titeln oder Adressen. Dasselbe Objekt bekommt so auf jedem Rechner und in jeder Version dieselbe Kennung, und Plattformen legen beim zweiten Import keine Doppel an. STIX-Beobachtungsobjekte (url, file …) folgen den Regeln der STIX-Spezifikation. Die STIX-Erweiterungsdefinition dieses Werkzeugs hat die feste Kennung `extension-definition--20ccee7d-ba57-4615-a80c-d76ed1e825b0`.
-| `manifest.json` | Prüfsummen aller oben genannten Dateien. |
-| `manifest.tsr` | Zeitstempel über `manifest.json`. |
-| `manifest.tsr.json` | Nur bei eigener Zeitstempelstelle: Ergebnis der Qualifikationsprüfung. |
+
+**Für Anbindungen an andere Werkzeuge** (Import in Archiv-, Recherche- oder CTI-Systeme) gilt: Jede Datei steht mit ihrer **Rolle** (`role`) in `manifest.json`. Werkzeuge wählen Dateien über die Rolle, nie über den Dateinamen, denn der kommt aus der Adresse der Seite. Die Rollen sind für Version 1 des Manifests fest: Es können neue dazukommen, aber keine wird umbenannt oder bekommt eine andere Bedeutung. Die Liste steht im Schema [`manifest-v1`](../schema/manifest-v1.schema.json):
+
+| Rolle | Datei |
+|---|---|
+| `evidence-pdf` | Druckansicht als PDF/A-2 (maßgebliche Sicherung) |
+| `evidence-pdfa3` | PDF/A-3-Kopie mit eingebettetem Beleg-JSON |
+| `evidence-json` | Beleg-Daten (Schema `evidence-v2`) |
+| `article-markdown` | Textfassung (abgeleitet) |
+| `mhtml`, `screenshot` | Bildschirmansicht, Bildschirmfoto |
+| `wacz` | Web-Archiv (Original-Antworten des Servers) |
+| `capture-log` | Erfassungsprotokoll |
+| `capture-report` | Technischer Bericht |
+
+Der Zeitstempel (`manifest.tsr`) deckt `manifest.json` ab und damit über die Prüfsummen jede gelistete Datei. Wer einzelne Dateien weitergibt, gibt `manifest.json` und `manifest.tsr` mit, sonst ist die Zeit nicht mehr belegt.
 
 **`tdm`** hält fest, ob der Rechteinhaber Text und Data Mining maschinenlesbar vorbehalten hat (TDMRep: Datei, Kopfzeile, Meta-Tag; dazu `robots.txt`-Regeln für KI-Crawler), mit Fundstelle, geprüften Quellen und Zeitpunkt. Bei TDMRep ersetzt die Kopfzeile die Datei und das Meta-Tag beide; ein einziger Vorbehalt aus irgendeiner Quelle ergibt `reserved`. Die Kommandozeile fragt dafür nur den Server der gedruckten Seite, einmal je Lauf (abschaltbar mit `--no-tdm-check`).
 
@@ -271,6 +286,8 @@ wacz validate -f <datei>.wacz
 ```
 
 Abspielen geht mit ReplayWeb.page (<https://replayweb.page>), auch ohne Internetverbindung.
+
+`wacz validate` prüft den Aufbau und alle Prüfsummen im Archiv; bei einem signierten Archiv meldet es „Has signature“. Die Option `--verify-auth` von py-wacz (0.6.0) kennt nur den Domain-Modus mit Zertifikat und meldet bei unserer Signatur im **anonymen Modus** einen Fehler. Das heißt nicht, dass die Signatur falsch ist. Die Signatur prüfen `print-to-pdf validate <Ordner>` und ReplayWeb.page; beide rechnen nach demselben Verfahren (ECDSA P-384 mit SHA-256).
 
 Ist das Web-Archiv **signiert** (`--wacz-key`, Standard „WACZ Signing and Verification 0.1.0“, anonymer Modus), zeigt ReplayWeb.page die Signatur und den öffentlichen Schlüssel an. Wem der Schlüssel gehört, sagt die Signatur allein nicht: Man vergleicht seine Prüfsumme mit dem Schlüssel, den das Team veröffentlicht hat, und mit `webArchive.signedWith.publicKeySha256` im Beleg-JSON:
 
