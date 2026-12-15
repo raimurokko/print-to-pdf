@@ -2,7 +2,8 @@
  * What: End-to-end test with a real browser: saves a page from a local test
  *   server with the command line, then checks the folder with "validate".
  * Why: The unit tests never start Chrome; this one shows that the whole
- *   path works on each operating system in continuous integration.
+ *   path works on each operating system in continuous integration, up to
+ *   the case report, which the same browser prints.
  * Security/quality: Runs only when PTP_E2E=1 (it needs Chrome). Nothing
  *   leaves the computer: the page comes from 127.0.0.1, time servers, ad
  *   lists and time-stamps are switched off. The proxy case uses a local
@@ -49,6 +50,16 @@ describe('end to end with a real browser', { skip: process.env['PTP_E2E'] !== '1
       for (const name of ['manifest.json', 'capture-log.json', 'capture-report.md']) assert.ok(files.includes(name), name);
       const checked = await run(['validate', join(dir, 'out'), '--lang', 'en', '--pdfa-check', 'off', '--no-trusted-list'], {}, io);
       assert.equal(checked, 0, out.join('\n'));
+      // A case with this capture gets a case report: a PDF made by the same
+      // browser, written into the case folder.
+      const caseDir = join(dir, 'case');
+      assert.equal(await run(['case', 'init', caseDir, '--title', 'E2E', '--no-timestamp'], {}, io), 0, out.join('\n'));
+      assert.equal(await run(['case', 'add', caseDir, join(dir, 'out', folders[0] as string), '--no-timestamp', '--no-trusted-list'], {}, io), 0, out.join('\n'));
+      assert.equal(await run(['case', 'selectors', caseDir, 'add', 'paragraph'], {}, io), 0, out.join('\n'));
+      assert.equal(await run(['case', 'report', caseDir, '--lang', 'en', '--pdfa-check', 'off', '--no-trusted-list'], {}, io), 0, out.join('\n'));
+      const report = (await readdir(caseDir)).find((n) => n.startsWith('case-report_') && n.endsWith('.pdf')) as string;
+      assert.ok(report !== undefined, out.join('\n'));
+      assert.equal((await readFile(join(caseDir, report))).subarray(0, 5).toString('latin1'), '%PDF-');
     } finally {
       server.close();
       await rm(dir, { recursive: true, force: true });

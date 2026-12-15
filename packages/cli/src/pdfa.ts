@@ -40,7 +40,7 @@ function flavour(part: 2 | 3, level: PdfALevel): PdfAStatus['target'] {
  * Why: Shared by the PDF/A-2 file and the PDF/A-3 copy.
  * Security/quality: Without a validator, returns the start level unvalidated.
  */
-async function settle(
+export async function settle(
   part: 2 | 3,
   start: PdfALevel,
   build: (level: PdfALevel) => Promise<Uint8Array>,

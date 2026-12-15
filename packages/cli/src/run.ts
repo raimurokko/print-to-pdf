@@ -39,6 +39,8 @@ import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
 import { addCustodyEvent, CustodyError, isPlainCase, listCustody, stampMissing, writeReceipt, type LineStamper } from './custody.ts';
 import { cliMessages } from './messages.ts';
+import { collectionMessages } from './collectionmessages.ts';
+import { runCaseReport, runCaseSelectors, runSearch } from './collectioncommands.ts';
 import { OptionError, readOptions, resolveOutDir, type OptionName } from './options.ts';
 import { checkProxy, installProxyFetch, proxyLabel, PROXY_VIA, type Proxy } from './netpath.ts';
 import { packBundle, rebuildIndex, saveBundle } from './writer.ts';
@@ -185,6 +187,7 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
     case 'wacz-key': return m.badWaczKey;
     case 'profile': return m.badProfile;
     case 'case': return m.badCase;
+    case 'search': return m.badSearch;
     case 'proxy': return m.badProxy;
   }
 }
@@ -306,8 +309,38 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       return EXIT.usage;
     }
   }
+  if (options.command === 'search') {
+    // Without folders, search the case given with --case, else the output
+    // folder. The index is built in memory only (see search.ts).
+    return runSearch(options.search as NonNullable<typeof options.search>, [options.caseDir ?? options.outDir], options.locale, { out: io.out, err: io.err, emit });
+  }
   if (options.command === 'case') {
     const c = options.caseCommand as NonNullable<typeof options.caseCommand>;
+    // Selectors and the report work on plain cases only and refuse
+    // encrypted folders themselves (see caseselectors.ts, casereport.ts).
+    if (c.sub === 'selectors') return runCaseSelectors(c.target, c.selectorAction ?? 'list', c.args.slice(1), options.locale, { out: io.out, err: io.err, emit });
+    if (c.sub === 'report') {
+      let validator: Validator = { kind: 'none', label: '', check: () => Promise.resolve('error' as const) };
+      if (options.pdfaCheck === 'off') io.out(m.checkOff);
+      else {
+        validator = await findValidator(options.pdfaCheck);
+        io.out(validator.kind === 'none' ? m.checkMissing : m.checkReady(validator.label));
+      }
+      return runCaseReport(
+        c.target,
+        {
+          locale: options.locale,
+          validator,
+          ...(c.reportOut === undefined ? {} : { out: c.reportOut }),
+          ...(options.chromePath === undefined ? {} : { chromePath: options.chromePath }),
+          // Same network path as a capture: the browser goes through the
+          // proxy, never directly (see casereport.ts).
+          ...(options.proxy === undefined ? {} : { proxy: options.proxy }),
+          ...(options.trustedList ? { lists: indexLists } : {}),
+        },
+        { out: io.out, err: io.err, emit },
+      );
+    }
     // A folder with encrypted files is never handled as a plain case, even
     // if its case.json says so (that file is not protected by any key).
     if ((c.sub === 'add' || c.sub === 'remove' || c.sub === 'note' || c.sub === 'check' || c.sub === 'prove' || c.sub === 'hand-over' || c.sub === 'receive' || c.sub === 'role') && !(await isEncryptedCase(c.target)) && (await hasEncryptedFiles(c.target))) {
@@ -534,6 +567,9 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           );
           await afterEncrypt(made, c.args[0] as string, false);
           io.out(m.caseEncrypted(c.args[0] as string, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
+          // Case reports are derived and not part of the encrypted case
+          // (the selector list is); say so, so none is forgotten in plain.
+          if ((await readdir(c.target)).some((n) => /^case-report_.*\.pdf$/u.test(n))) io.err(collectionMessages(options.locale).encryptKeepsReports);
           emit('case', { action: 'encrypt', members: made.members, root: made.root, files: made.files });
           return EXIT.ok;
         }
