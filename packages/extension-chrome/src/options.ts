@@ -1,13 +1,14 @@
 /**
- * What: Script of the options page: shows and saves the download subfolder
- *   and the TLP label.
+ * What: Script of the options page: shows and saves the download subfolder,
+ *   the TLP label, and the pseudonym and virtual identity of the person
+ *   capturing.
  * Why: Users want evidence sorted into a folder such as "Belege/Cyber", and
  *   marked with who may receive it.
  * Security/quality: Texts come from the extension's own language files and
  *   are set with textContent, never as HTML.
  */
 import { TLP_LABELS } from '@print-to-pdf/core';
-import { loadFullCapture, loadSubfolder, loadTimestamp, loadTlp, saveFullCapture, saveSubfolder, saveTimestamp, saveTlp } from './settings.ts';
+import { loadCollector, loadFullCapture, loadSubfolder, loadTimestamp, loadTlp, saveCollector, saveFullCapture, saveSubfolder, saveTimestamp, saveTlp } from './settings.ts';
 import { AUTHORITY_ORIGINS } from './timestamp.ts';
 
 /** Message key with the plain-language meaning of each label. */
@@ -44,6 +45,10 @@ async function init(): Promise<void> {
   element('folder-hint').textContent = t('optionsFolderHint');
   element('tlp-label').textContent = t('optionsTlpLabel');
   element('tlp-hint').textContent = t('optionsTlpHint');
+  element('pseudonym-label').textContent = t('optionsPseudonymLabel');
+  element('pseudonym-hint').textContent = t('optionsPseudonymHint');
+  element('persona-label').textContent = t('optionsPersonaLabel');
+  element('persona-hint').textContent = t('optionsPersonaHint');
   element('save').textContent = t('optionsSave');
   const input = element<HTMLInputElement>('folder');
   const select = element<HTMLSelectElement>('tlp');
@@ -56,13 +61,21 @@ async function init(): Promise<void> {
   const status = element('status');
   input.value = await loadSubfolder();
   select.value = await loadTlp();
+  const pseudonym = element<HTMLInputElement>('pseudonym');
+  const persona = element<HTMLInputElement>('persona');
+  const collector = await loadCollector();
+  pseudonym.value = collector.pseudonym ?? '';
+  persona.value = collector.persona ?? '';
   element<HTMLFormElement>('form').addEventListener('submit', (event) => {
     event.preventDefault();
-    void Promise.all([saveSubfolder(input.value), saveTlp(select.value)]).then(([cleaned, tlp]) => {
+    void Promise.all([saveSubfolder(input.value), saveTlp(select.value), saveCollector(pseudonym.value, persona.value)]).then(([cleaned, tlp, who]) => {
       input.value = cleaned;
       select.value = tlp;
+      pseudonym.value = who.pseudonym ?? '';
+      persona.value = who.persona ?? '';
       const where = cleaned === '' ? t('optionsSavedRoot') : t('optionsSaved', [cleaned]);
-      status.textContent = `${where}\n${t('optionsSavedTlp', [tlp])}`;
+      const named = who.pseudonym === undefined && who.persona === undefined ? t('optionsSavedNoCollector') : t('optionsSavedCollector', [who.pseudonym ?? '–', who.persona ?? '–']);
+      status.textContent = `${where}\n${t('optionsSavedTlp', [tlp])}\n${named}`;
     });
   });
 }

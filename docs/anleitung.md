@@ -91,7 +91,9 @@ Der Beleg-Ordner (PDF, Textfassung als Markdown, JSON-Datei, PDF/A-3-Kopie, `man
 
 1. Mit der rechten Maustaste auf das Symbol **Beleg-PDF** klicken → **Optionen**.
 2. Einen Unterordner eintragen, zum Beispiel `Belege/Cyber`.
-3. Das **TLP-Kennzeichen** wählen (Standard: `TLP:CLEAR`) und **Speichern** klicken.
+3. Das **TLP-Kennzeichen** wählen (Standard: `TLP:CLEAR`).
+4. Wahlweise ein **Pseudonym** (z. B. Team-Kürzel, kein Klarname) und die genutzte **virtuelle Identität** eintragen. Beides steht dann in jedem Beleg und im technischen Bericht, wie `--collector` und `--persona` in der Kommandozeile.
+5. **Speichern** klicken.
 
 <img src="images/optionen.png" alt="Einstellungen der Erweiterung mit den Feldern „Unterordner im Download-Ordner“ und „Kennzeichen für die Weitergabe (TLP)“" width="520">
 
@@ -370,6 +372,7 @@ print-to-pdf case check ~/Akten/Hafen                          # Akte vollständ
 
 - Jede Änderung ist ein Ereignis im **Akten-Protokoll** (`case-log.jsonl`): angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel (`case-log/<n>.tsr`).
 - `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht.
+- Die **private Aufzeichnung** (`…_private.json`) nimmt `case add` nur mit `--private-record` mit. Eine unverschlüsselte Akte wird so weitergegeben, wie sie ist; die Aufzeichnung enthält Rechner, Benutzer, Netz und vielleicht Ihren Klarnamen. Ohne die Option bleibt sie neben dem Beleg liegen, und das Werkzeug sagt es. Wer mit `--case` in eine unverschlüsselte Akte erfasst und `--private-record` angibt, bekommt eine Warnung: Verschlüsseln Sie die Akte vor der Weitergabe.
 - Bei `case init`, `add`, `remove` und `note` nennt `--actor`, wer handelt, und `--role` wahlweise die Rolle (`investigator`, `examiner`, `custodian`, `recipient`), wie bei der Verwahrkette (3.8). Beim Erfassen mit `--case` wird keine Rolle eingetragen.
 - `case remove` **löscht nichts**, sondern vermerkt nur, mit Begründung. Den Ordner verschieben Sie danach selbst aus der Akte (mit seiner Verwahrkette `…_custody.jsonl` und `…_custody/`). Solange er noch in der Akte liegt, meldet die Prüfung das.
 - `case check` meldet: Belege, die fehlen, ohne ausgetragen zu sein; Belege in der Akte, die nie aufgenommen wurden; geänderte Belege; ungültige Zeitstempel; ein beschädigtes Protokoll. An ein beschädigtes Protokoll hängt das Werkzeug nichts mehr an.

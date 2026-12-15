@@ -50,6 +50,27 @@ export interface Marking {
   readonly rating: Rating;
   readonly contentTrust: typeof CONTENT_TRUST;
   readonly rights: string;
+  /**
+   * The same TLP label and rating as MISP taxonomy machine tags
+   * ("tlp:amber", 'admiralty-scale:source-reliability="b"'), so MISP and
+   * OpenCTI can import them without a mapping table.
+   */
+  readonly machineTags: readonly string[];
+}
+
+/**
+ * What: Writes TLP label and Admiralty rating as MISP taxonomy machine tags.
+ * Why: CTI platforms match tags by exact string; the taxonomies "tlp" and
+ *   "admiralty-scale" spell values in lower case and quote predicate values.
+ * Security/quality: Pure; built only from the checked fixed values, never
+ *   from free text.
+ */
+export function machineTagsOf(tlp: TlpLabel, rating: Rating): readonly string[] {
+  return Object.freeze([
+    `tlp:${tlp.slice('TLP:'.length).toLowerCase()}`,
+    `admiralty-scale:source-reliability="${rating.sourceReliability.toLowerCase()}"`,
+    `admiralty-scale:information-credibility="${rating.informationCredibility}"`,
+  ]);
 }
 
 /**
@@ -88,10 +109,12 @@ export function parseRating(value: string): Rating | undefined {
 export function buildMarking(input: { readonly tlp?: TlpLabel; readonly rating?: Rating; readonly rights?: string } = {}): Marking {
   const tlp = input.tlp ?? DEFAULT_TLP;
   if (!TLP_LABELS.includes(tlp)) throw new TypeError('Unknown TLP label');
+  const rating = Object.freeze({ ...(input.rating ?? DEFAULT_RATING) });
   return Object.freeze({
     tlp,
-    rating: Object.freeze({ ...(input.rating ?? DEFAULT_RATING) }),
+    rating,
     contentTrust: CONTENT_TRUST,
     rights: input.rights ?? DEFAULT_RIGHTS,
+    machineTags: machineTagsOf(tlp, rating),
   });
 }

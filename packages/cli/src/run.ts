@@ -11,7 +11,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { arch, homedir, release, tmpdir, type } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { levelProfile, articleFileFor, buildCaptureLog, type CaseEvent, type CaseProof, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers } from '@print-to-pdf/core';
 import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
@@ -659,7 +659,13 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
       }
       if (c.sub === 'add') {
-        for (const capture of c.args) done(await addToCase(c.target, capture, { ...who, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }), ...(lists === undefined ? {} : { lists }) }));
+        for (const capture of c.args) {
+          const r = await addToCase(c.target, capture, { ...who, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }), ...(lists === undefined ? {} : { lists }), ...(c.withPrivateRecord === true ? { withPrivateRecord: true } : {}) });
+          // The private record stays where it is unless asked for: an
+          // unencrypted case is handed on as it is.
+          if (r.privateRecordLeft === true) io.err(m.casePrivateRecordLeft(basename(capture)));
+          done(r);
+        }
         return EXIT.ok;
       }
       done(await removeOrNote(c.target, c.sub === 'remove' ? 'removed' : 'note', { ...who, ...(c.args[0] === undefined ? {} : { which: c.args[0] }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) }));
@@ -752,6 +758,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         io.out(m.custodyInfo(r.custody.events, r.custody.stamped, lastAt));
       }
       if (r.privateRecord !== undefined) (r.privateRecord === 'differs' ? io.err : io.out)(m.privateInfo(r.privateRecord));
+      if (r.timestampReport?.status === 'inconsistent') io.err(m.stampSummaryInconsistent(r.timestampReport.problem ?? ''));
       for (const t of r.extraTimestamps ?? []) (t.status === 'valid' ? io.out : io.err)(m.extraStampLine(t.file, t.status, t.genTime === undefined ? (t.problem ?? '') : formatIsoWithOffset(t.genTime, localOffsetMinutes(t.genTime))));
       for (const w of r.waczSignatures ?? []) (w.status === 'valid' ? io.out : io.err)(m.waczSignatureLine(w.file, w.status, w.detail));
       emit('validated', {
@@ -772,6 +779,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         pdfa: r.pdfa,
         ...(r.custody === undefined ? {} : { custody: r.custody }),
         ...(r.privateRecord === undefined ? {} : { privateRecord: r.privateRecord }),
+        ...(r.timestampReport === undefined ? {} : { timestampReport: r.timestampReport }),
         ...(r.problem === undefined ? {} : { problem: r.problem }),
       });
     }
@@ -858,7 +866,12 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // the case may sit on a stick or in a synced folder.
         folder = options.caseDir;
       } else if (await hasEncryptedFiles(options.caseDir)) throw new CryptError('broken', m.caseMismatch);
-      else await readCase(options.caseDir);
+      else {
+        await readCase(options.caseDir);
+        // In an unencrypted case the private record lies inside the case and
+        // travels with it when the case is passed on; say so before saving.
+        if (options.privateRecord) io.err(m.casePrivateRecordInPlainCase);
+      }
     } catch (error) {
       const text = error instanceof CaseError ? m.caseProblem(error.reason, error.message) : error instanceof CryptError ? m.cryptProblem(error.reason, error.message) : m.cannotRead(options.caseDir, reason(error, ''));
       io.err(text);
@@ -1276,6 +1289,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             captureLog = buildCaptureLog({ id, captureId: cid, source: 'cli', environment, settings, ...(filterLists === undefined ? {} : { filterLists }), references, steps: log.steps });
             return new TextEncoder().encode(`${JSON.stringify(captureLog, null, 2)}\n`);
           },
+          locale: options.locale,
           makeReport: (record, files, sealed) => new TextEncoder().encode(captureReport(record, captureLog, files, options.locale, sealed)),
           ...(options.privateRecord || (encryptedCase && level.level !== 'standard')
             ? {
@@ -1322,13 +1336,14 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
                   stampAuthority = got.authority.name;
                   // Only the user's own authority gets a qualification check;
                   // the built-in free ones are not qualified.
-                  if (got.authority.builtIn === true) return { response: got.response, genTime: got.genTime, extra };
+                  if (got.authority.builtIn === true) return { response: got.response, genTime: got.genTime, authority: got.authority.name, extra };
                   stampList = lists === undefined ? undefined : await lists.check(got.chain, got.genTime);
                   stampLevel = qualifiedLevel(stampList, got.qualifiedStatement, got.authority.qualified);
                   const record = qualificationRecord({ ...got, authority: got.authority.name }, stampList, got.authority.qualified, now());
                   return {
                     response: got.response,
                     genTime: got.genTime,
+                    authority: got.authority.name,
                     check: new TextEncoder().encode(`${JSON.stringify(record, null, 2)}\n`),
                     qualified: stampLevel,
                     extra,

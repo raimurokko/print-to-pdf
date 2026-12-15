@@ -91,7 +91,9 @@ The capture folder (PDF, text version as Markdown, JSON file, PDF/A-3 copy, `man
 
 1. Right-click the **Evidence PDF** icon → **Options**.
 2. Enter a subfolder, for example `Evidence/Cyber`.
-3. Choose the **TLP label** (default: `TLP:CLEAR`) and click **Save**.
+3. Choose the **TLP label** (default: `TLP:CLEAR`).
+4. Optionally enter a **pseudonym** (e.g. a team code, no real name) and the **virtual identity** you use. Both then appear in every capture and in the technical report, like `--collector` and `--persona` on the command line.
+5. Click **Save**.
 
 Chrome only allows folders **inside** the download folder. Leave the field empty to save directly in the download folder.
 
@@ -368,6 +370,7 @@ print-to-pdf case check ~/Cases/Harbour                            # check the w
 
 - Every change is an event in the **case log** (`case-log.jsonl`): opened, added, removed, note. Each event names the one before it, the number of captures and a **root**: one checksum over all captures (Merkle tree after RFC 6962, as in Certificate Transparency). Each event gets its own time-stamp (`case-log/<n>.tsr`).
 - `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in.
+- `case add` takes the **private record** (`…_private.json`) along only with `--private-record`. An unencrypted case is passed on as it is, and the record holds computer, user, network and perhaps your real name. Without the option it stays next to the capture, and the tool says so. Capturing with `--case` into an unencrypted case together with `--private-record` gives a warning: encrypt the case before you pass it on.
 - With `case init`, `add`, `remove` and `note`, `--actor` names who acts and `--role` optionally the role (`investigator`, `examiner`, `custodian`, `recipient`), as for the chain of custody (3.8). Capturing with `--case` records no role.
 - `case remove` **deletes nothing**; it only records the removal with a reason. Move the folder out of the case yourself afterwards (with its chain `…_custody.jsonl` and `…_custody/`). While it is still in the case, the check says so.
 - `case check` reports: captures that are missing without a recorded removal; captures in the case that were never taken in; changed captures; invalid time-stamps; a damaged log. The tool never adds to a damaged log.

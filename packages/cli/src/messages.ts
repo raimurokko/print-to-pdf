@@ -165,6 +165,8 @@ export interface CliMessages {
   readonly sealDestroyed: (at: string, stampedAt: string | undefined, members: number) => string;
   readonly caseDone: (action: string, seq: number, members: number, root: string) => string;
   readonly caseOpened: (dir: string, caseId: string) => string;
+  readonly casePrivateRecordLeft: (capture: string) => string;
+  readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
   readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate', detail: string) => string;
@@ -190,6 +192,7 @@ export interface CliMessages {
   readonly custodyStamped: (seq: number, time: string, sha256: string) => string;
   readonly custodyStampFailed: (seq: number) => string;
   readonly privateInfo: (state: 'matches' | 'differs' | 'not-present') => string;
+  readonly stampSummaryInconsistent: (detail: string) => string;
   readonly validating: (folders: number, pdfa: boolean) => string;
   readonly folderOk: (id: string, files: number, stampedAt: string | undefined) => string;
   readonly folderBad: (id: string) => string;
@@ -246,7 +249,7 @@ const de: CliMessages = {
     '        print-to-pdf wacz-key <Datei>    (neuen Schlüssel zum Signieren von WACZ anlegen)',
     '        print-to-pdf case init <Akte> [--title <Titel>] [--recipient … | --passphrase … | --shares …]',
     '                        (neue Akte anlegen; mit Schlüssel gleich verschlüsselt)',
-    '        print-to-pdf case add <Akte> <Beleg-Ordner …>         (Belege als Kopie aufnehmen)',
+    '        print-to-pdf case add <Akte> <Beleg-Ordner …> [--private-record]  (Belege als Kopie aufnehmen; private Aufzeichnung nur mit Option)',
     '        print-to-pdf case remove <Akte> <Beleg> --note <Grund> (Austragen vermerken)',
     '        print-to-pdf case note <Akte> --note <Text>          (Notiz ins Akten-Protokoll)',
     '        print-to-pdf case check <Akte>                       (Akte vollständig prüfen)',
@@ -562,6 +565,8 @@ const de: CliMessages = {
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
+  casePrivateRecordInPlainCase: 'Achtung: Die Akte ist nicht verschlüsselt. Die private Aufzeichnung (--private-record) liegt dann in der Akte und wird mit ihr weitergegeben. Verschlüsseln Sie die Akte (case encrypt), bevor Sie sie weitergeben.',
+  casePrivateRecordLeft: (capture) => `Hinweis: Die private Aufzeichnung von ${capture} wurde nicht in die Akte übernommen. Eine unverschlüsselte Akte wird so weitergegeben, wie sie ist. Wenn Sie sie trotzdem mitnehmen wollen: --private-record. Sie bleibt neben dem Beleg liegen.`,
   caseStamped: (seq, time) => `      Ereignis ${seq} mit Zeitstempel vom ${time}`,
   caseStampFailed: (seq) => `      Ereignis ${seq}: Zeitstempel nicht erhalten. Das Ereignis ist trotzdem vermerkt.`,
   caseProblem: (reason, detail) =>
@@ -635,6 +640,7 @@ const de: CliMessages = {
     `        Verwahrkette: ${events} Ereignis(se), unversehrt; ${stamped} mit eigenem Zeitstempel${last === undefined ? '' : `, letzter vom ${last}`}`,
   custodyStamped: (seq, time, sha) => `Zeitstempel für Ereignis ${seq}: ${time}. Quittung für die Gegenseite: Prüfsumme ${sha}`,
   custodyStampFailed: (seq) => `Achtung: Ereignis ${seq} steht in der Kette, hat aber keinen Zeitstempel bekommen (Zeitstempelstelle nicht erreichbar).`,
+  stampSummaryInconsistent: (detail) => `timestamp-report.md passt nicht zu den geprüften Zeitstempeln (${detail}). Die Datei ist eine Zusammenfassung und nicht vom Zeitstempel gedeckt – maßgeblich sind manifest.json und die .tsr-Dateien.`,
   privateInfo: (state) =>
     ({
       matches: '        Interne Aufzeichnung: passt zum Hash im Manifest',
@@ -662,7 +668,7 @@ const en: CliMessages = {
     '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
     '       print-to-pdf case init <case> [--title <title>] [--recipient … | --passphrase … | --shares …]',
     '                        (open a new case file; with a key, encrypted from the start)',
-    '       print-to-pdf case add <case> <capture folder …>         (take captures in as a copy)',
+    '       print-to-pdf case add <case> <capture folder …> [--private-record]  (take captures in as a copy; private record only with the option)',
     '       print-to-pdf case remove <case> <capture> --note <why>  (record a removal)',
     '       print-to-pdf case note <case> --note <text>             (note in the case log)',
     '       print-to-pdf case check <case>                          (check the whole case)',
@@ -977,6 +983,8 @@ const en: CliMessages = {
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,
+  casePrivateRecordInPlainCase: 'Warning: the case is not encrypted. The private record (--private-record) then lies inside the case and is passed on with it. Encrypt the case (case encrypt) before you pass it on.',
+  casePrivateRecordLeft: (capture) => `Note: the private record of ${capture} was not taken into the case. An unencrypted case is passed on as it is. To take it along anyway, add --private-record. It stays next to the capture.`,
   caseStamped: (seq, time) => `      Event ${seq} time-stamped at ${time}`,
   caseStampFailed: (seq) => `      Event ${seq}: no time-stamp received. The event is recorded anyway.`,
   caseProblem: (reason, detail) =>
@@ -1050,6 +1058,7 @@ const en: CliMessages = {
     `        Chain of custody: ${events} event(s), intact; ${stamped} with a time-stamp of their own${last === undefined ? '' : `, the last one from ${last}`}`,
   custodyStamped: (seq, time, sha) => `Time-stamp for event ${seq}: ${time}. Receipt for the other side: checksum ${sha}`,
   custodyStampFailed: (seq) => `Warning: event ${seq} is in the chain but got no time-stamp (time-stamp authority not reachable).`,
+  stampSummaryInconsistent: (detail) => `timestamp-report.md does not match the verified time-stamps (${detail}). The file is a summary and not covered by the time-stamp – manifest.json and the .tsr files are what counts.`,
   privateInfo: (state) =>
     ({
       matches: '        Private record: matches the hash in the manifest',

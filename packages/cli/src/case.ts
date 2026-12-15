@@ -178,12 +178,16 @@ export async function recordCaptured(dir: string, folderName: string, options: {
 
 /**
  * What: Takes an existing capture folder into the case as a copy, with its
- *   chain of custody and private record if they lie next to it.
- * Why: Captures made before the case existed can still be collected.
+ *   chain of custody next to it; the private record only when asked for.
+ * Why: Captures made before the case existed can still be collected. An
+ *   unencrypted case is passed on as it is, so a private record inside it
+ *   (computer, user, network, possibly real name and IP) would travel with
+ *   it; that must be a conscious choice.
  * Security/quality: The capture must pass the folder check first; the
- *   copy must not overwrite anything; the original is left as it is.
+ *   copy must not overwrite anything; the original is left as it is. A
+ *   private record left behind is reported, so the user knows it exists.
  */
-export async function addToCase(dir: string, capture: string, options: { actor?: string; performerRole?: PerformerRole; note?: string; now?: Date; stamp?: LineStamper; lists?: TrustedLists } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true }> {
+export async function addToCase(dir: string, capture: string, options: { actor?: string; performerRole?: PerformerRole; note?: string; now?: Date; stamp?: LineStamper; lists?: TrustedLists; withPrivateRecord?: boolean } = {}): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true; privateRecordLeft?: true }> {
   const state = await readCase(dir);
   if (!(await stat(capture).then((s) => s.isDirectory(), () => false))) throw new CaseError('bad-capture', capture);
   const result = await checkFolder(capture, undefined, options.lists);
@@ -193,10 +197,13 @@ export async function addToCase(dir: string, capture: string, options: { actor?:
   const name = basename(capture);
   await cp(capture, join(dir, name), { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
   const side = dirname(capture);
-  for (const extra of [custodyFileName(name), custodyStampFolder(name), `${name}_private.json`]) {
-    if (await stat(join(side, extra)).then(() => true, () => false)) await cp(join(side, extra), join(dir, extra), { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+  const exists = (p: string) => stat(p).then(() => true, () => false);
+  for (const extra of [custodyFileName(name), custodyStampFolder(name), ...(options.withPrivateRecord === true ? [`${name}_private.json`] : [])]) {
+    if (await exists(join(side, extra))) await cp(join(side, extra), join(dir, extra), { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
   }
-  return append(dir, state, { action: 'added', member, ...who(options), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
+  const privateRecordLeft = options.withPrivateRecord !== true && (await exists(join(side, `${name}_private.json`)));
+  const added = await append(dir, state, { action: 'added', member, ...who(options), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
+  return privateRecordLeft ? { ...added, privateRecordLeft: true } : added;
 }
 
 /**

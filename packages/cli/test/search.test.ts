@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { articleFileFor, buildPdfDocumentInfo, caseReportHtml, evidenceForCapture, findIdentifiers, type Capture } from '@print-to-pdf/core';
+import { addSectionIds, articleFileFor, buildPdfDocumentInfo, caseReportHtml, evidenceForCapture, findIdentifiers, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
 import { caseReportInput, writeCaseReport } from '../src/casereport.ts';
 import { changeSelectors } from '../src/caseselectors.ts';
@@ -52,7 +52,8 @@ async function capture(loose: string, n: number): Promise<void> {
     pdf: Uint8Array.of(1, 2, n), sha256: '', suggestedName: `p${n}.pdf`, baseName: `p${n}`, url: `https://example.com/${n}`, finalUrl: `https://example.com/${n}`,
     title: n === 12 ? 'Müller: Bericht aus München' : `Seite ${n}`, retrievedAt: date, offsetMinutes: 60, pdfaLevel: 'U', tlp: n === 30 ? 'TLP:AMBER' : 'TLP:CLEAR', rawPdf: Uint8Array.of(1, 2, n), notes: [],
     docInfo: buildPdfDocumentInfo({ url: `https://example.com/${n}`, title: `Seite ${n}`, retrievedAt: date, offsetMinutes: 60 }),
-    articleBody: text, page: { identifiers: findIdentifiers(text) },
+    // As in a real capture, every block of the article carries a section marker.
+    articleBody: (await addSectionIds(text)).markdown, page: { identifiers: findIdentifiers(text) },
   };
   const article = articleFileFor(c);
   const saved = await saveBundle(loose, c, { pdf: c.pdf, pdfa: { target: '2u', validated: false }, tlp: c.tlp, ...(article === undefined ? {} : { article }), makeRecord: (id, files) => evidenceForCapture(c, { id, files, source: 'cli' }), custody: { now: () => date } });
@@ -102,6 +103,24 @@ describe('search', () => {
       // The page's own marker characters are gone; only real hits are marked.
       assert.ok(!hits[0]?.snippet.includes('\uE000Hafen'), hits[0]?.snippet);
       assert.ok(hits[0]?.snippet.includes('\uE000OR\uE001'));
+    } finally {
+      index.close();
+    }
+  });
+
+  it('never matches or shows section markers', async () => {
+    const id = (await addSectionIds(body(7))).sections[0]?.id ?? '';
+    const hex = id.slice(2);
+    assert.match(hex, /^[0-9a-f]{8}$/u);
+    const index = await CollectionIndex.build((await loadCollection([dir])).captures);
+    try {
+      assert.equal(index.search('s').length, 0, 'the "s" of every marker is not indexed');
+      assert.equal(index.search(hex).length, 0, 'a capture is not found by its own marker');
+      const prefix = { value: `${hex.slice(0, 4)}*`, kind: 'term' as const, addedAt: '2026-12-15T10:00:00+01:00' };
+      assert.equal(index.selectorHits([prefix]).get(prefix)?.size, 0, 'a prefix selector does not hit a marker');
+      const hits = index.search('hafen');
+      assert.ok(hits.length > 0);
+      for (const h of hits) assert.ok(!h.snippet.includes('<!--') && !h.snippet.includes(id), h.snippet);
     } finally {
       index.close();
     }

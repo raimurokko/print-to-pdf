@@ -105,6 +105,8 @@ export interface CliOptions {
     readonly actor?: string;
     /** Part the actor plays (investigator, examiner, custodian, recipient). */
     readonly performerRole?: PerformerRole;
+    /** For add into an unencrypted case: take the private record along (--private-record). */
+    readonly withPrivateRecord?: boolean;
     readonly event?: number;
     /** For encrypt: recipients (strings or files holding them), passphrase reference, k of n. */
     readonly recipients?: readonly string[];
@@ -492,6 +494,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       ...(note === undefined ? {} : { note }),
       ...(actor === undefined ? {} : { actor }),
       ...(performerRole === undefined ? {} : { performerRole }),
+      ...(sub === 'add' && values['private-record'] === true ? { withPrivateRecord: true } : {}),
       ...(event === undefined ? {} : { event }),
     };
   }
