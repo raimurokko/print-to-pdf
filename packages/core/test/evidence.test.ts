@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
-  buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, evidenceToJson, localeFromTag, sha256Hex, TOOL_NAME, TOOL_VERSION,
+  buildEvidenceRecord, buildPdfDocumentInfo, EVIDENCE_SCHEMA, evidenceToJson, localeFromTag, sha1Hex, sha256Hex, TOOL_NAME, TOOL_VERSION,
 } from '../src/index.ts';
 
 const HASH = 'E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855';
@@ -35,6 +35,20 @@ describe('sha256Hex', () => {
     );
   });
   it('accepts a Node buffer', async () => assert.equal(await sha256Hex(Buffer.from('')), HASH.toLowerCase()));
+});
+
+describe('sha1Hex', () => {
+  it('hashes empty input and "abc" (FIPS 180 test values)', async () => {
+    assert.equal(await sha1Hex(new Uint8Array()), 'da39a3ee5e6b4b0d3255bfef95601890afd80709');
+    assert.equal(await sha1Hex(new TextEncoder().encode('abc')), 'a9993e364706816aba3e25717850c26c9cd0d89d');
+  });
+  it('is kept next to SHA-256 in lower case, and checked', () => {
+    const record = buildEvidenceRecord(withPdf({ sha1: 'A9993E364706816ABA3E25717850C26C9CD0D89D' } as never));
+    assert.equal((record.files[0] as { sha1?: string }).sha1, 'a9993e364706816aba3e25717850c26c9cd0d89d');
+    assert.equal(record.files[0]?.sha256, HASH.toLowerCase());
+    assert.equal('sha1' in (buildEvidenceRecord(base).files[0] as object), false);
+    for (const bad of ['a9993e', 'z'.repeat(40), 'a'.repeat(64)]) assert.throws(() => buildEvidenceRecord(withPdf({ sha1: bad } as never)), TypeError);
+  });
 });
 
 describe('buildEvidenceRecord', () => {

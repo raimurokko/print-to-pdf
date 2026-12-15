@@ -25,7 +25,7 @@ describe('published schemas', () => {
       offsetMinutes: 60,
       clock: { method: 'nts', server: 'ptbtime1.ptb.de', offsetMs: -2.2, roundTripMs: 37.5, note: 'x' },
       files: [
-        { role: 'evidence-pdf', fileName: 'a.pdf', sha256: sha, sizeBytes: 3, pdfa: { target: '2u', validated: true, validator: 'veraPDF 1.30.4', result: 'pass' } },
+        { role: 'evidence-pdf', fileName: 'a.pdf', sha256: sha, sha1: 'b'.repeat(40), sizeBytes: 3, pdfa: { target: '2u', validated: true, validator: 'veraPDF 1.30.4', result: 'pass' } },
         { role: 'article-markdown', fileName: 'a.md', sha256: sha, sizeBytes: 3, derived: true },
         { role: 'mhtml', fileName: 'a.mhtml', sha256: sha, sizeBytes: 3 },
         { role: 'screenshot', fileName: 'a.png', sha256: sha, sizeBytes: 3 },

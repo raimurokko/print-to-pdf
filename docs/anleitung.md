@@ -324,7 +324,7 @@ print-to-pdf links.txt --collector "Team-A/07" --private-record --collector-name
 print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action handed-over --to "Kanzlei X" --note "verschlüsselter Datenträger"
 ```
 
-Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. Jedes Ereignis bekommt einen **eigenen Zeitstempel** (`<Beleg>_custody/<Nummer>.tsr`, gleiche Stelle wie beim Beleg, aus mit `--no-timestamp`); so lässt sich keine Zeile später mit früherer Zeit umschreiben. Beim Anhängen zeigt das Werkzeug eine **Quittung** (Prüfsumme und Zeit) – geben Sie sie der Gegenseite. **Grenze:** Löscht jemand die letzten Ereignisse samt Stempeln, zeigt das erst eine vorgelegte Quittung. Belege vor Version 0.11 haben keine Kette.
+Arten: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` nennt, wer handelt (sonst das Pseudonym aus `--collector` bzw. der Variable). `--role` sagt, in welcher Rolle (wahlweise): `investigator` (erfasst), `examiner` (prüft oder wertet aus), `custodian` (verwahrt) oder `recipient` (empfängt). Andere Programme (z. B. für das CASE-Format) können die Rolle dann eindeutig übernehmen. Jede Zeile ist mit der vorigen verkettet; `validate` meldet jede Änderung, und an eine beschädigte Kette wird nichts angehängt. Jedes Ereignis bekommt einen **eigenen Zeitstempel** (`<Beleg>_custody/<Nummer>.tsr`, gleiche Stelle wie beim Beleg, aus mit `--no-timestamp`); so lässt sich keine Zeile später mit früherer Zeit umschreiben. Beim Anhängen zeigt das Werkzeug eine **Quittung** (Prüfsumme und Zeit) – geben Sie sie der Gegenseite. **Grenze:** Löscht jemand die letzten Ereignisse samt Stempeln, zeigt das erst eine vorgelegte Quittung. Belege vor Version 0.11 haben keine Kette.
 
 ### 3.9 Schutzstufen
 
@@ -368,6 +368,7 @@ print-to-pdf case check ~/Akten/Hafen                          # Akte vollständ
 
 - Jede Änderung ist ein Ereignis im **Akten-Protokoll** (`case-log.jsonl`): angelegt, aufgenommen, ausgetragen, Notiz. Jedes Ereignis nennt das vorige, die Zahl der Belege und eine **Wurzel**: eine Prüfsumme über alle Belege (Merkle-Baum nach RFC 6962, wie bei Certificate Transparency). Jedes Ereignis bekommt einen eigenen Zeitstempel (`case-log/<n>.tsr`).
 - `case add` **kopiert** den Beleg samt Verwahrkette in die Akte; das Original bleibt, wie es ist. Aufgenommen wird nur, was die Prüfung besteht.
+- Bei `case init`, `add`, `remove` und `note` nennt `--actor`, wer handelt, und `--role` wahlweise die Rolle (`investigator`, `examiner`, `custodian`, `recipient`), wie bei der Verwahrkette (3.8). Beim Erfassen mit `--case` wird keine Rolle eingetragen.
 - `case remove` **löscht nichts**, sondern vermerkt nur, mit Begründung. Den Ordner verschieben Sie danach selbst aus der Akte (mit seiner Verwahrkette `…_custody.jsonl` und `…_custody/`). Solange er noch in der Akte liegt, meldet die Prüfung das.
 - `case check` meldet: Belege, die fehlen, ohne ausgetragen zu sein; Belege in der Akte, die nie aufgenommen wurden; geänderte Belege; ungültige Zeitstempel; ein beschädigtes Protokoll. An ein beschädigtes Protokoll hängt das Werkzeug nichts mehr an.
 
@@ -454,6 +455,23 @@ node packages/cli/src/main.ts links.txt --proxy socks5://127.0.0.1:9050 --profil
 - Chrome und die übrigen Abrufe können über verschiedene Tor-Wege gehen; der Server sieht dann zwei verschiedene Tor-Adressen, aber nie Ihre.
 - Der Proxy schützt nicht vor dem Wiedererkennen des Browsers (Fingerprinting), nicht vor Anmeldungen in Ihrem eigenen Browser und nicht vor einem überwachten Gerät. Andere Programme auf Ihrem Rechner gehen weiter direkt ins Netz.
 - Die Chrome-Erweiterung nutzt die Netzeinstellungen Ihres Browsers; dieser Schalter gilt nur für die Kommandozeile.
+
+### 3.12 Personendaten und Rechtsrahmen (Vorbereitung für Exporte)
+
+Erfasste Seiten nennen oft Menschen, die mit Ihrem Fall nichts zu tun haben: Namen, E-Mail-Adressen, Telefonnummern, Konten. Künftige Exporte (für andere Plattformen) können diese Daten weitertragen. Das Werkzeug bereitet dafür zwei **getrennte** Dinge vor:
+
+**1. Personendaten-Filter (eigener Schalter, unabhängig vom Recht).** Für jede Art – `email`, `phone`, `identifiers` (Konten wie `@name`), `mentions` (Namen, die Sie angeben), `collector` (Ihr Pseudonym und Ihre Persona aus `--collector`/`--persona`) und `url-secrets` (Anmeldecodes, Tokens und signierte Links in Adressen; die Adresse selbst bleibt lesbar) – wählen Sie: behalten (`keep`), schwärzen (`redact`) oder fragen (`ask`). Der Grund ist der Schutz von Quellen, Kolleginnen und Unbeteiligten („do no harm“), nicht ein bestimmtes Gesetz.
+- Ohne Ihre Wahl bleibt alles auf „fragen“. **Beim ersten Export einer Akte wählen Sie ausdrücklich**; die Wahl steht im Exportprotokoll (Aufbau: `schema/personal-data-choice-v1.schema.json`).
+- Die Stufe `high-risk` stellt alle Arten auf „schwärzen“ – aus Sicherheitsgründen. Sie können das ändern.
+- Reihenfolge: Ihre eigene Wahl gilt vor der Vorbelegung der Schutzstufe, diese vor dem Vorschlag eines Rechtsrahmen-Profils; was dann noch offen ist, wird gefragt. So verliert niemand den Schutz seiner Stufe, nur weil er ein Rechtsprofil wählt.
+- Grenze: Namen im Fließtext erkennt das Werkzeug nur, wenn Sie sie angeben. E-Mail-Adressen und Telefonnummern werden nach festen Mustern gesucht; einzelne können fehlen.
+
+**2. Rechtsrahmen als wählbare Profile.** Das Werkzeug setzt **kein** Recht voraus. Sie können ein Profil wählen – `gdpr` (EU), `uk-gdpr`, `ch-dsg`, `lgpd` (Brasilien), `popia` (Südafrika) – oder `none`. Kein Profil ist voreingestellt, alle sind gleichrangig. Eigene Profile beginnen mit `x-` (Aufbau: `schema/legal-framework-v1.schema.json`).
+- Ein Profil zeigt nur **Hinweise** und kann Filter-Einstellungen **vorschlagen**; Sie sehen und bestätigen sie.
+- Jedes Profil nennt seine amtliche Quelle, **wann es zuletzt geprüft wurde** und wie weit (`checkStatus`). Ist die Prüfung älter als geplant, warnt das Werkzeug.
+- **Wichtig:** Die Profile sind Hilfen, **keine Rechtsberatung**. Gesetze ändern sich, und bei vielen Gesetzen an vielen Orten kann nicht jede Regel immer aktuell sein. Maßgeblich ist das Recht, das dort gilt, wo Sie arbeiten.
+
+Die mitgelieferten Profile liegen im Ordner `legal-frameworks/`. Wer sie pflegt, prüft sie mit `npm run legal:check`: Das meldet Profile, deren letzte Prüfung älter als geplant ist, die nicht vollständig geprüft sind oder deren Quelle nicht mehr antwortet. Ein neues Prüfdatum trägt nur ein Mensch ein, nachdem er den amtlichen Text gelesen hat. Manche amtlichen Seiten weisen Programme ab (z. B. die brasilianische Seite der LGPD). Solche Quellen tragen `"browserOnly": true`; dann meldet die Prüfung eine abgewiesene Verbindung nur als Hinweis, die Adresse von Zeit zu Zeit im Browser zu öffnen. Ein HTTP-Fehler wie 404 bleibt ein Fund.
 
 ## 4. Was gespeichert wird
 

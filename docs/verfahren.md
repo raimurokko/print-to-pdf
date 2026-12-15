@@ -125,7 +125,9 @@ Die Erweiterung sichert die Seite **so, wie sie im Browser der Person gerade gel
 | *nur in einer Akte:* `case.json`, `case-log.jsonl`, `case-log/<n>.tsr` | Akte: Kennung, Protokoll aller Aufnahmen und Austragungen mit Merkle-Wurzel, Zeitstempel je Ereignis (Anleitung 3.10). |
 | *neben dem Ordner, nur auf Wunsch:* `…_private.json` | Versiegelte interne Aufzeichnung (Abschnitt 6). Nicht zur Weitergabe. |
 
-Im Beleg-JSON hat jede Datei die Angabe **`origin`**: `original` für das Web-Archiv mit den Rohantworten des Servers, `derived` für alles, was daraus gemacht wurde (PDF, MHTML, Bildschirmfoto, Textfassung). Dazu kommt `method`, das Verfahren. **`captureEffects`** listet jede Veränderung, die die Erfassung bewirkt hat (Druckansicht, ohne Hintergründe, Kopf- und Fußzeile, PDF/A, gesperrte Werbung, Scrollen, Schwärzungen). **`captureId`** ist eine feste Kennung, die auch in Manifest, Protokoll, Index und Verwahrkette steht und gleich bleibt, wenn der Ordner umbenannt wird.
+Im Beleg-JSON hat jede Datei die Angabe **`origin`**: `original` für das Web-Archiv mit den Rohantworten des Servers, `derived` für alles, was daraus gemacht wurde (PDF, MHTML, Bildschirmfoto, Textfassung). Dazu kommt `method`, das Verfahren. **`captureEffects`** listet jede Veränderung, die die Erfassung bewirkt hat (Druckansicht, ohne Hintergründe, Kopf- und Fußzeile, PDF/A, gesperrte Werbung, Scrollen, Schwärzungen). **`captureId`** ist eine feste Kennung, die auch in Manifest, Protokoll, Index und Verwahrkette steht und gleich bleibt, wenn der Ordner umbenannt wird. Für das PDF steht im Beleg-JSON zusätzlich **`sha1`** (ab 0.23): Manche Archive und Ermittlungsplattformen suchen Dokumente über SHA-1. Der Wert ist nur ein Suchschlüssel; SHA-1 ist nicht mehr kollisionsfest, die Unversehrtheit beruht auf SHA-256 und dem Zeitstempel.
+
+**Kennungen in Exporten.** Objekte, die Exporte für andere Formate erzeugen (STIX 2.1, FollowTheMoney, CASE/UCO, MISP), bekommen feste Kennungen: UUID Version 5 (RFC 9562) im eigenen Namensraum dieses Werkzeugs `6e4ede4f-b7ec-4bb6-8a4f-193fe70f159a`, über den Namen `<Format>/<Objekttyp>/<Schlüssel>`. Der Schlüssel besteht nur aus festen Kennungen (`captureId`, Akten-Kennung, SHA-256-Werte, laufende Nummern), nie aus Titeln oder Adressen. Dasselbe Objekt bekommt so auf jedem Rechner und in jeder Version dieselbe Kennung, und Plattformen legen beim zweiten Import keine Doppel an. STIX-Beobachtungsobjekte (url, file …) folgen den Regeln der STIX-Spezifikation. Die STIX-Erweiterungsdefinition dieses Werkzeugs hat die feste Kennung `extension-definition--20ccee7d-ba57-4615-a80c-d76ed1e825b0`.
 | `manifest.json` | Prüfsummen aller oben genannten Dateien. |
 | `manifest.tsr` | Zeitstempel über `manifest.json`. |
 | `manifest.tsr.json` | Nur bei eigener Zeitstempelstelle: Ergebnis der Qualifikationsprüfung. |
@@ -326,6 +328,7 @@ Jede Version wird vor der Veröffentlichung geprüft:
 - Typprüfung;
 - Stückliste (SBOM) und Lizenzliste;
 - Prüfung der Referenzdaten (`npm run refs:check`, höchstens 7 Tage vor dem Release);
+- Prüfung der Rechtsrahmen-Profile (`npm run legal:check`): Alter der letzten Prüfung, Prüfumfang und Erreichbarkeit der amtlichen Quellen;
 - eine öffentliche **Medienliste** mit über 100 Quellen aus allen Kontinenten und ihrem Prüfergebnis ([`media.md`](media.md)).
 
 Jedem Release liegt ein **Testbericht** (`test-report.md`) bei, mit Prüfsumme in `SHA256SUMS.txt`.

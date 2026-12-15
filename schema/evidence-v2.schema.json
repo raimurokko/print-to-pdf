@@ -102,6 +102,7 @@
           "method": { "type": "string", "description": "How the file was made" },
           "fileName": { "type": "string" },
           "sha256": { "$ref": "#/$defs/sha256" },
+          "sha1": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "SHA-1 of the file, written for the evidence PDF (from 0.23). A lookup key for tools that index documents by SHA-1 (for example contentHash in FollowTheMoney); never a proof of integrity, which rests on sha256 and the time-stamp" },
           "sizeBytes": { "type": "integer", "minimum": 0 },
           "mediaType": { "type": "string" },
           "pdfa": {

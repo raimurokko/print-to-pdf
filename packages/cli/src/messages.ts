@@ -240,7 +240,7 @@ const de: CliMessages = {
     '        print-to-pdf [Optionen] -        (Liste von der Standardeingabe)',
     '        print-to-pdf index [Ordner]      (index.jsonl neu aufbauen)',
     '        print-to-pdf validate <Ordner>   (Beleg-Ordner nachprüfen)',
-    '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name>] [--note <Text>]',
+    '        print-to-pdf custody <Beleg> --action <Art> [--to <Ziel>] [--actor <Name> [--role <Rolle>]] [--note <Text>]',
     '                                         (Ereignis an die Verwahrkette anhängen)',
     '        print-to-pdf wacz-key <Datei>    (neuen Schlüssel zum Signieren von WACZ anlegen)',
     '        print-to-pdf case init <Akte> [--title <Titel>] [--recipient … | --passphrase … | --shares …]',
@@ -550,7 +550,7 @@ const de: CliMessages = {
   clockOffProxy: 'Zeit: nur Rechneruhr. Zeitserver nutzen UDP, und das geht nicht über den Proxy. Der Zeitstempel läuft über den Proxy und bestätigt die Zeit. Bitte die Rechneruhr prüfen. (Ausnahme: --direct-time-sync)',
   clockDirect: 'Achtung: Der Zeitserver wird direkt gefragt (--direct-time-sync). Er sieht Ihre IP zum Zeitpunkt der Erfassung, aber nicht die Seite.',
   directPathRisk: 'Achtung: Netzweg direkt. Die Seiten, Zeitserver und Zeitstempelstellen sehen Ihre IP. Für Hochrisiko: --proxy socks5://127.0.0.1:9050 (Tor).',
-  badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign oder destroy, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --case und --out nicht zusammen.',
+  badCase: 'Für case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign oder destroy, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg. --event ist eine Zahl ab 1. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
@@ -615,7 +615,7 @@ const de: CliMessages = {
   waczSignatureLine: (file, status, detail) => `        ${file}: Signatur ${status === 'valid' ? `gültig (Schlüssel ${detail})` : `UNGÜLTIG (${detail})`}`,
   waczKeyRead: (ref) => `Schlüssel zum Signieren der WACZ gelesen aus ${ref}`,
   extraStampLine: (file, status, detail) => `        ${file}: weiterer Zeitstempel ${status === 'valid' ? 'gültig' : 'UNGÜLTIG'} (${detail})`,
-  badAction: 'Für custody: --action mit einer dieser Arten: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. Freie Angaben höchstens 200 Zeichen.',
+  badAction: 'Für custody: --action mit einer dieser Arten: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. Freie Angaben höchstens 200 Zeichen.',
   custodyAdded: (seq, action, file) => `Verwahrkette: Ereignis ${seq} (${action}) angehängt an ${file}`,
   custodyProblem: (reason, detail) =>
     ({
@@ -649,7 +649,7 @@ const en: CliMessages = {
     '       print-to-pdf [options] -          (read the list from standard input)',
     '       print-to-pdf index [folder]       (rebuild index.jsonl)',
     '       print-to-pdf validate <folder>    (check capture folders again)',
-    '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name>] [--note <text>]',
+    '       print-to-pdf custody <capture> --action <kind> [--to <target>] [--actor <name> [--role <role>]] [--note <text>]',
     '                                         (add an event to the chain of custody)',
     '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
     '       print-to-pdf case init <case> [--title <title>] [--recipient … | --passphrase … | --shares …]',
@@ -958,7 +958,7 @@ const en: CliMessages = {
   clockOffProxy: 'Time: computer clock only. Time servers use UDP, which cannot pass the proxy. The time-stamp goes through the proxy and confirms the time. Please check the computer clock. (Exception: --direct-time-sync)',
   clockDirect: 'Warning: the time server is asked directly (--direct-time-sync). It sees your IP at the time of the capture, but not the page.',
   directPathRisk: 'Warning: direct network path. Pages, time servers and time-stamp authorities see your IP. For high risk: --proxy socks5://127.0.0.1:9050 (Tor).',
-  badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign or destroy, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. Not --case and --out together.',
+  badCase: 'For case: keygen, init, add, remove, note, check, prove, verify-proof, encrypt, open, reseal, rekey, sign or destroy, then the case (or the proof file). add, remove and prove also need the capture. --event is a number from 1. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
     `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,
@@ -1023,7 +1023,7 @@ const en: CliMessages = {
   waczSignatureLine: (file, status, detail) => `        ${file}: signature ${status === 'valid' ? `valid (key ${detail})` : `INVALID (${detail})`}`,
   waczKeyRead: (ref) => `Key for signing the WACZ read from ${ref}`,
   extraStampLine: (file, status, detail) => `        ${file}: extra time-stamp ${status === 'valid' ? 'valid' : 'INVALID'} (${detail})`,
-  badAction: 'For custody: --action with one of these kinds: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. Free values at most 200 characters.',
+  badAction: 'For custody: --action with one of these kinds: validated, exported, handed-over, received, copied, redacted-copy, deleted, note. --role only with one of these roles: investigator, examiner, custodian, recipient. Free values at most 200 characters.',
   custodyAdded: (seq, action, file) => `Chain of custody: event ${seq} (${action}) added to ${file}`,
   custodyProblem: (reason, detail) =>
     ({

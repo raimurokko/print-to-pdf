@@ -9,7 +9,7 @@ import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { CUSTODY_ACTIONS, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic, levelProfile, parseProtectionLevel, type ProtectionLevel } from '@print-to-pdf/core';
+import { CUSTODY_ACTIONS, PERFORMER_ROLES, type PerformerRole, localeFromTag, parseRating, type CustodyAction, parseTag, parseTlp, parseTopic, uniqueTags, uniqueTopics, type Locale, type Rating, type TlpLabel, type Topic, levelProfile, parseProtectionLevel, type ProtectionLevel } from '@print-to-pdf/core';
 import { DEFAULT_TIME_SOURCE, parseTimeSource } from './timesync.ts';
 import { parseSecretRef, type AuthKind, type AuthSpec, type SecretRef } from './secrets.ts';
 import type { Authority } from './timestamp.ts';
@@ -101,6 +101,8 @@ export interface CliOptions {
     readonly title?: string;
     readonly note?: string;
     readonly actor?: string;
+    /** Part the actor plays (investigator, examiner, custodian, recipient). */
+    readonly performerRole?: PerformerRole;
     readonly event?: number;
     /** For encrypt: recipients (strings or files holding them), passphrase reference, k of n. */
     readonly recipients?: readonly string[];
@@ -121,9 +123,23 @@ export interface CliOptions {
   /** Save straight into this case folder and record each capture in its log. */
   readonly caseDir?: string;
   /** For "custody": the event to add. */
-  readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly note?: string };
+  readonly custody?: { readonly action: CustodyAction; readonly target?: string; readonly actor?: string; readonly performerRole?: PerformerRole; readonly note?: string };
   readonly help: boolean;
   readonly version: boolean;
+}
+
+/**
+ * What: Reads --role for custody and case events.
+ * Why: The role is one of four fixed words (see PERFORMER_ROLES), so other
+ *   programs can take it over without guessing.
+ * Security/quality: Anything else stops the run here, before a hashed line
+ *   is written; upper case is accepted and stored in lower case.
+ */
+function roleOf(value: string | undefined, option: 'action' | 'case'): PerformerRole | undefined {
+  if (value === undefined) return undefined;
+  const role = value.trim().toLowerCase();
+  if (!(PERFORMER_ROLES as readonly string[]).includes(role)) throw new OptionError(option);
+  return role as PerformerRole;
 }
 
 /** Ways to reach veraPDF; "off" skips the check. */
@@ -339,6 +355,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       action: { type: 'string' },
       to: { type: 'string' },
       actor: { type: 'string' },
+      role: { type: 'string' },
       note: { type: 'string' },
       tag: { type: 'string', multiple: true },
       help: { type: 'boolean', short: 'h', default: false },
@@ -435,6 +452,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const title = text(values.title);
     const note = text(values.note);
     const actor = text(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
+    const performerRole = roleOf(values.role, 'case');
     caseCommand = {
       sub,
       target: resolveOutDir(target, cwd),
@@ -452,6 +470,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       ...(title === undefined ? {} : { title }),
       ...(note === undefined ? {} : { note }),
       ...(actor === undefined ? {} : { actor }),
+      ...(performerRole === undefined ? {} : { performerRole }),
       ...(event === undefined ? {} : { event }),
     };
   }
@@ -471,7 +490,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     const target = free(values.to);
     const actor = free(values.actor ?? values.collector ?? env[COLLECTOR_ENV]);
     const note = free(values.note);
-    custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(note === undefined ? {} : { note }) };
+    const performerRole = roleOf(values.role, 'action');
+    custody = { action, ...(target === undefined ? {} : { target }), ...(actor === undefined ? {} : { actor }), ...(performerRole === undefined ? {} : { performerRole }), ...(note === undefined ? {} : { note }) };
   }
   const input = command === 'save' ? positionals[0] : positionals[1];
   // Protection level: from the option, else the environment, else standard.

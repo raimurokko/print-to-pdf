@@ -1,0 +1,41 @@
+{
+  "schema": "print-to-pdf/legal-framework",
+  "schemaVersion": 1,
+  "id": "popia",
+  "name": {
+    "en": "Protection of Personal Information Act 4 of 2013 (POPIA)",
+    "de": "Protection of Personal Information Act 4 von 2013 (POPIA)"
+  },
+  "jurisdiction": {
+    "en": "South Africa",
+    "de": "Südafrika"
+  },
+  "sources": [
+    {
+      "title": "Protection of Personal Information Act 4 of 2013, Government Gazette 37067 (Information Regulator)",
+      "url": "https://inforegulator.org.za/wp-content/uploads/2020/07/InfoRegSA-act-2013-004.pdf"
+    },
+    {
+      "title": "Information Regulator South Africa, Acts",
+      "url": "https://inforegulator.org.za/acts/"
+    }
+  ],
+  "checkedAt": "2026-12-14",
+  "checkStatus": "confirmed",
+  "checkEveryDays": 180,
+  "maintainer": "print-to-pdf",
+  "hints": [
+    {
+      "en": "Many captured pages name people who have nothing to do with your case. Ask yourself whether the export needs their names and contacts.",
+      "de": "Viele erfasste Seiten nennen Menschen, die mit Ihrem Fall nichts zu tun haben. Fragen Sie sich, ob der Export ihre Namen und Kontakte braucht."
+    },
+    {
+      "en": "Special personal information (religious or philosophical beliefs, race or ethnic origin, trade union membership, political persuasion, health or sex life, biometric information, criminal behaviour) has stricter rules (section 26).",
+      "de": "Für besondere Personeninformationen (religiöse oder weltanschauliche Überzeugungen, Herkunft, Gewerkschaftszugehörigkeit, politische Überzeugung, Gesundheit oder Sexualleben, biometrische Daten, strafbares Verhalten) gelten strengere Regeln (Abschnitt 26)."
+    },
+    {
+      "en": "The act does not apply to processing solely for journalistic, literary or artistic expression, as far as this is needed to balance privacy with freedom of expression (section 7). It has conditions.",
+      "de": "Das Gesetz gilt nicht für Verarbeitung allein zu journalistischen, literarischen oder künstlerischen Zwecken, soweit das nötig ist, um Privatsphäre und Meinungsfreiheit abzuwägen (Abschnitt 7). Das ist an Bedingungen geknüpft."
+    }
+  ]
+}

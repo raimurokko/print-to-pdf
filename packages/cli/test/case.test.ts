@@ -48,12 +48,14 @@ describe('case files', () => {
     const a = await capture(loose, 1);
     const b = await capture(loose, 2);
     const dir = join(root, 'case');
-    const opened = await initCase(dir, { title: 'Test', actor: 'A/1' });
+    const opened = await initCase(dir, { title: 'Test', actor: 'A/1', performerRole: 'investigator' });
     assert.equal(opened.event.action, 'opened');
+    assert.equal(opened.event.performerRole, 'investigator');
     await assert.rejects(initCase(dir), (e: unknown) => e instanceof CaseError && e.reason === 'exists');
     await addToCase(dir, a);
-    const added = await addToCase(dir, b, { note: 'from field team' });
+    const added = await addToCase(dir, b, { note: 'from field team', actor: 'B/2', performerRole: 'custodian' });
     assert.equal(added.event.members, 2);
+    assert.deepEqual([added.event.actor, added.event.performerRole], ['B/2', 'custodian']);
     await assert.rejects(addToCase(dir, a), (e: unknown) => e instanceof CaseError && e.reason === 'duplicate');
     // The originals stay where they were, with their chains.
     assert.ok((await readdir(loose)).some((n) => n.endsWith('_custody.jsonl')));
@@ -132,5 +134,10 @@ describe('case files', () => {
     assert.equal(await run(['case', 'verify-proof', file, join(dir, member), '--lang', 'en'], {}, io), 0);
     assert.match(lines.join('\n'), /belongs to the case.*capture folder matches/u);
     assert.equal(await run(['case', 'frobnicate', dir], {}, io), 2);
+    // --role reaches the case log through the command line.
+    assert.equal(await run(['case', 'note', dir, '--note', 'checked', '--actor', 'C/3', '--role', 'examiner', '--no-timestamp', '--lang', 'en'], {}, io), 0);
+    const last = JSON.parse((await readFile(join(dir, 'case-log.jsonl'), 'utf8')).trim().split('\n').pop() as string) as { actor?: string; performerRole?: string };
+    assert.deepEqual([last.actor, last.performerRole], ['C/3', 'examiner']);
+    assert.equal((await checkCase(dir)).ok, true);
   });
 });

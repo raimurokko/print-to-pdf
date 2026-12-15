@@ -322,7 +322,7 @@ print-to-pdf links.txt --collector "Team-A/07" --private-record --collector-name
 print-to-pdf custody ~/Downloads/2026-12-13_154501_Example-Domain__ptp --action handed-over --to "Law firm X" --note "encrypted drive"
 ```
 
-Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. Every event gets a **time-stamp of its own** (`<capture>_custody/<number>.tsr`, same authority as for the capture, off with `--no-timestamp`); so no line can be rewritten later with an earlier time. When adding an event the tool shows a **receipt** (checksum and time) – give it to the other side. **Limit:** if someone deletes the last events together with their stamps, only a presented receipt shows it. Captures before version 0.11 have no chain.
+Kinds: `validated`, `exported`, `handed-over`, `received`, `copied`, `redacted-copy`, `deleted`, `note`. `--actor` names who acts (otherwise the pseudonym from `--collector` or the variable). `--role` says in which role (optional): `investigator` (collects), `examiner` (checks or analyses), `custodian` (keeps) or `recipient` (receives). Other programs (for example for the CASE format) can then take the role over without guessing. Every line is linked to the one before; `validate` reports any change, and nothing is added to a damaged chain. Every event gets a **time-stamp of its own** (`<capture>_custody/<number>.tsr`, same authority as for the capture, off with `--no-timestamp`); so no line can be rewritten later with an earlier time. When adding an event the tool shows a **receipt** (checksum and time) – give it to the other side. **Limit:** if someone deletes the last events together with their stamps, only a presented receipt shows it. Captures before version 0.11 have no chain.
 
 ### 3.9 Protection levels
 
@@ -366,6 +366,7 @@ print-to-pdf case check ~/Cases/Harbour                            # check the w
 
 - Every change is an event in the **case log** (`case-log.jsonl`): opened, added, removed, note. Each event names the one before it, the number of captures and a **root**: one checksum over all captures (Merkle tree after RFC 6962, as in Certificate Transparency). Each event gets its own time-stamp (`case-log/<n>.tsr`).
 - `case add` **copies** the capture with its chain of custody into the case; the original stays as it is. Only captures that pass the check are taken in.
+- With `case init`, `add`, `remove` and `note`, `--actor` names who acts and `--role` optionally the role (`investigator`, `examiner`, `custodian`, `recipient`), as for the chain of custody (3.8). Capturing with `--case` records no role.
 - `case remove` **deletes nothing**; it only records the removal with a reason. Move the folder out of the case yourself afterwards (with its chain `…_custody.jsonl` and `…_custody/`). While it is still in the case, the check says so.
 - `case check` reports: captures that are missing without a recorded removal; captures in the case that were never taken in; changed captures; invalid time-stamps; a damaged log. The tool never adds to a damaged log.
 
@@ -452,6 +453,23 @@ node packages/cli/src/main.ts links.txt --proxy socks5://127.0.0.1:9050 --profil
 - Chrome and the other requests may take different Tor paths; the server then sees two different Tor addresses, but never yours.
 - The proxy does not protect against recognising the browser (fingerprinting), against log-ins in your own browser or against a monitored device. Other programs on your computer still go to the network directly.
 - The Chrome extension uses your browser's network settings; this switch applies to the command line only.
+
+### 3.12 Personal data and legal frameworks (preparing for exports)
+
+Captured pages often name people who have nothing to do with your case: names, e-mail addresses, phone numbers, accounts. Future exports (for other platforms) can carry these data further. The tool prepares two **separate** things for this:
+
+**1. Personal data filter (a switch of its own, independent of any law).** For each kind – `email`, `phone`, `identifiers` (accounts such as `@name`), `mentions` (names you list), `collector` (your pseudonym and persona from `--collector`/`--persona`) and `url-secrets` (sign-in codes, tokens and signed links in addresses; the address itself stays readable) – you choose: keep (`keep`), black out (`redact`) or ask (`ask`). The reason is the safety of sources, colleagues and bystanders ("do no harm"), not a particular law.
+- Without your choice everything stays on "ask". **At the first export of a case you choose explicitly**; the choice is written into the export log (structure: `schema/personal-data-choice-v1.schema.json`).
+- The level `high-risk` sets all kinds to "redact" – for safety reasons. You can change that.
+- Order: your own choice comes before the protection level's preset, and that before a legal framework profile's suggestion; whatever is still open is asked. So nobody loses the protection of their level just by picking a legal profile.
+- Limit: the tool finds names in running text only if you list them. E-mail addresses and phone numbers are found by fixed patterns; some may be missed.
+
+**2. Legal frameworks as profiles you choose.** The tool assumes **no** law. You can pick a profile – `gdpr` (EU), `uk-gdpr`, `ch-dsg`, `lgpd` (Brazil), `popia` (South Africa) – or `none`. No profile is the default; all rank equally. Own profiles start with `x-` (structure: `schema/legal-framework-v1.schema.json`).
+- A profile only shows **hints** and can **suggest** filter settings; you see and confirm them.
+- Each profile names its official source, **when it was last checked** and how far (`checkStatus`). If the check is older than planned, the tool warns.
+- **Important:** the profiles are a help, **not legal advice**. Laws change, and with many laws in many places not every rule can always be up to date. The law that applies where you work is what counts.
+
+The profiles that come with the tool are in the folder `legal-frameworks/`. Whoever keeps them checks them with `npm run legal:check`: it reports profiles whose last check is older than planned, that were not fully checked, or whose source no longer answers. Only a person sets a new check date, after reading the official text. Some official sites refuse programs (for example the Brazilian site of the LGPD). Such sources carry `"browserOnly": true`; the check then reports a refused connection only as a note to open the address in a browser now and then. An HTTP error such as 404 is still a finding.
 
 ## 4. What is saved
 
