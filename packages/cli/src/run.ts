@@ -10,6 +10,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { writeSync } from 'node:fs';
 import { arch, homedir, release, tmpdir, type } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { levelProfile, articleFileFor, buildCaptureLog, type CaseEvent, type CaseProof, buildNetworkEvidence, captureEffectsFor, captureReport, evidenceForCapture, StepLog, type CaptureLog, formatIsoWithOffset, localOffsetMinutes, TOOL_NAME, TOOL_VERSION, type AdBlocking, type Capture, type ClockInfo, type Identifiers, deviceRecordProblem, type DeviceRecord } from '@print-to-pdf/core';
@@ -31,7 +32,7 @@ import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.
 import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase } from './case.ts';
 import { checkAnyCase, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
 import { isOcflCase, type CaseStore } from './casestore.ts';
-import { importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, releaseCaseTarget, releaseCaseTargetSync, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
+import { importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, releaseCaseTarget, releaseCaseTargetSync, type MoveFs, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { onSignal, removeOnSignal } from './cleanup.ts';
@@ -206,11 +207,38 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
 const LINE_WRITING_SUBS: ReadonlySet<string> = new Set(['init', 'add', 'remove', 'note', 'hand-over', 'receive', 'role', 'device', 'open', 'rekey', 'encrypt']);
 
 /**
+ * What: Turns a system error (no space, no permission) during an opening
+ *   into the case error "move-failed", naming the file and the code.
+ * Why: The generic text would blame the encrypted case ("cannot read")
+ *   when the cause is the disk the copy goes to.
+ * Security/quality: The tool's own errors pass unchanged.
+ */
+function moveFailedError(error: unknown): unknown {
+  const e = error as NodeJS.ErrnoException;
+  if (error instanceof CaseError || error instanceof CryptError || typeof e?.code !== 'string') return error;
+  return new CaseError('move-failed', `${e.path ?? ''} (${e.code})`);
+}
+
+/**
+ * What: Points where a test can hold a run, and the file system steps of a
+ *   case move it can replace.
+ * Why: Stop signals during "case open" must be tested on the real command,
+ *   at a known step (before and after the opening is recorded).
+ * Security/quality: Only code can pass these (run's last argument); the
+ *   command line and the environment never reach them.
+ */
+export interface RunHooks {
+  readonly pause?: (point: 'open-claimed' | 'open-recorded') => Promise<void>;
+  readonly moveFs?: MoveFs;
+}
+
+/**
  * What: Runs the tool with the given arguments and returns the exit code.
  * Why: Separate from process handling, so it can be called from tests.
- * Security/quality: The browser is closed in every case.
+ * Security/quality: The browser is closed in every case; hooks are for
+ *   tests only (RunHooks).
  */
-export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, streams: Output): Promise<number> {
+export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, streams: Output, hooks: RunHooks = {}): Promise<number> {
   // The proxy path is put in place before anything else runs and taken away
   // only after the command has ended, so no step of any command can reach
   // the network outside it. Bad options are reported by runCommand.
@@ -220,10 +248,10 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   } catch {
     proxy = undefined;
   }
-  if (proxy === undefined) return runCommand(argv, env, streams);
+  if (proxy === undefined) return runCommand(argv, env, streams, hooks);
   const restore = installProxyFetch(proxy);
   try {
-    return await runCommand(argv, env, streams);
+    return await runCommand(argv, env, streams, hooks);
   } finally {
     restore();
   }
@@ -235,7 +263,7 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
  * Why: Kept apart from run(), which sets up the network path around it.
  * Security/quality: The browser is closed in every case.
  */
-async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, streams: Output): Promise<number> {
+async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, streams: Output, hooks: RunHooks): Promise<number> {
   let io = streams;
   let options;
   try {
@@ -463,11 +491,11 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       if (made.caseRecipientKind === 'pq') io.err(m.caseRecipientPq);
     };
     const lists = options.trustedList ? indexLists : undefined;
-    const done = (r: { event: CaseEvent; stampedAt?: Date; stampFailed?: true }): void => {
+    const done = (r: { event: CaseEvent; stampedAt?: Date; stampFailed?: true; setAside?: readonly string[] }): void => {
       io.out(m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root));
       if (r.stampedAt !== undefined) io.out(m.caseStamped(r.event.seq, formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
       if (r.stampFailed === true) io.err(m.caseStampFailed(r.event.seq));
-      emit('case', { action: r.event.action, seq: r.event.seq, members: r.event.members, root: r.event.root, sha256: r.event.sha256, ...(r.stampedAt === undefined ? {} : { stampedAt: formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt)) }) });
+      emit('case', { action: r.event.action, seq: r.event.seq, members: r.event.members, root: r.event.root, sha256: r.event.sha256, ...(r.stampedAt === undefined ? {} : { stampedAt: formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt)) }), ...(r.setAside === undefined ? {} : { setAside: r.setAside }) });
     };
     try {
       if (c.sub === 'keygen') {
@@ -706,59 +734,92 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // the target; the temporary folder is removed afterwards.
         // The target is claimed (checked, made, marked) before the opening
         // is recorded, so a target that cannot take the copy (another run,
-        // no permission, a full disk) leaves no record of an opening.
-        const claim = await claimCaseTarget(resolve(c.args[0] as string));
-        const forgetClaim = onSignal(() => releaseCaseTargetSync(claim));
-        const openTmp = await mkdtemp(join(tmpdir(), 'ptp-case-'));
-        const forgetOpen = removeOnSignal(openTmp);
+        // no permission) leaves no record of an opening.
+        const finalTarget = c.args[0] as string;
+        // Whether the opening was recorded and the copy is done, for the
+        // notice on a stop signal or a failure after the record.
+        let recording = false;
+        let recordedEvents: readonly CaseEvent[] | undefined;
+        let copied = false;
+        const noCopyLines = (): string[] => (recordedEvents === undefined ? [m.caseOpenMaybeRecorded(c.target)] : [...recordedEvents.map((e) => m.caseOpenRecorded(e.action, e.seq)), m.caseOpenNoCopy(finalTarget)]);
+        // Registered first, so it runs first on a signal: written straight
+        // to the error output, as the process ends right after.
+        const forgetNotice = onSignal(() => {
+          if (recording && !copied) writeSync(2, `${noCopyLines().join('\n')}\n`);
+        });
         let opened: Awaited<ReturnType<typeof openAndRecord>>;
         try {
-        try {
-        opened = await openAndRecord(
-          c.target,
-          join(openTmp, 'case'),
-          {
-            ...(await (async () => {
-              // Secrets from references and key files: age identities, key
-              // files with McEliece keys, or the case key itself.
-              const sets = [...(await Promise.all((c.identities ?? []).map(async (ref) => parseSecret(await secret(ref))))), ...(await Promise.all((c.keyFiles ?? []).map(async (f) => parseSecret(await readFile(f, 'utf8')))))];
-              const all = joinKeys(...sets);
-              return { identities: all.pqIdentities ?? [], mceSecretKeys: all.mceSecretKeys ?? [], ...(all.caseKey === undefined ? {} : { caseKeys: [all.caseKey] }) };
-            })()),
-            ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
-            shares: await Promise.all((c.shareFiles ?? []).map((f) => readFile(f, 'utf8'))),
-            ...(c.ageIdentityFiles === undefined ? {} : { ageIdentityFiles: c.ageIdentityFiles }),
-          },
-          lists,
-          {
-            ...(anchor === undefined ? {} : { fingerprint: anchor }),
-            ...(c.location === undefined ? {} : { location: c.location }),
-            ...(c.actor === undefined ? {} : { actor: c.actor }),
-            ...(c.performerRole === undefined ? {} : { performerRole: c.performerRole }),
-          },
-          env,
-        );
-        } catch (error) {
-          // Not opened (wrong key, the case changed, …): the target is
-          // given back as it was.
-          await releaseCaseTarget(claim).catch(() => undefined);
-          throw error;
-        }
-        try {
-          // The move owns the claim from here and gives it back on failure.
-          await importLegacyCase(join(openTmp, 'case'), c.args[0] as string, { ...(lists === undefined ? {} : { lists }), env, claimed: claim });
-        } catch (error) {
-          // The opening stays recorded (the case was decrypted, if only into
-          // the private temporary folder), but no copy was made: say both,
-          // so the log entry is not taken for a copy that exists.
-          for (const e of opened.recorded ?? []) io.err(m.caseOpenRecorded(e.action, e.seq));
-          io.err(m.caseOpenNoCopy(c.args[0] as string));
-          throw error;
-        }
+          const claim = await claimCaseTarget(resolve(finalTarget), hooks.moveFs);
+          let forgetClaim = onSignal(() => releaseCaseTargetSync(claim, hooks.moveFs));
+          const openTmp = await mkdtemp(join(tmpdir(), 'ptp-case-'));
+          const forgetOpen = removeOnSignal(openTmp);
+          try {
+            await hooks.pause?.('open-claimed');
+            try {
+              recording = true;
+              opened = await openAndRecord(
+                c.target,
+                join(openTmp, 'case'),
+                {
+                  ...(await (async () => {
+                    // Secrets from references and key files: age identities,
+                    // key files with McEliece keys, or the case key itself.
+                    const sets = [...(await Promise.all((c.identities ?? []).map(async (ref) => parseSecret(await secret(ref))))), ...(await Promise.all((c.keyFiles ?? []).map(async (f) => parseSecret(await readFile(f, 'utf8')))))];
+                    const all = joinKeys(...sets);
+                    return { identities: all.pqIdentities ?? [], mceSecretKeys: all.mceSecretKeys ?? [], ...(all.caseKey === undefined ? {} : { caseKeys: [all.caseKey] }) };
+                  })()),
+                  ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
+                  shares: await Promise.all((c.shareFiles ?? []).map((f) => readFile(f, 'utf8'))),
+                  ...(c.ageIdentityFiles === undefined ? {} : { ageIdentityFiles: c.ageIdentityFiles }),
+                },
+                lists,
+                {
+                  ...(anchor === undefined ? {} : { fingerprint: anchor }),
+                  ...(c.location === undefined ? {} : { location: c.location }),
+                  ...(c.actor === undefined ? {} : { actor: c.actor }),
+                  ...(c.performerRole === undefined ? {} : { performerRole: c.performerRole }),
+                  onRecorded: (events) => {
+                    recordedEvents = events;
+                  },
+                },
+                env,
+              );
+              // A case that cannot take the record is opened without one
+              // (and says so below): no notice of a record then.
+              if (opened.recorded === undefined) recording = false;
+              await hooks.pause?.('open-recorded');
+            } catch (error) {
+              // Not opened (wrong key, the case changed, no space for the
+              // decrypted copy, …): the target is given back as it was. If
+              // the opening was already recorded, the user is told so, and
+              // a system error is named as such, not as the case's.
+              await releaseCaseTarget(claim, hooks.moveFs).catch(() => undefined);
+              if (recordedEvents === undefined) throw error;
+              for (const line of noCopyLines()) io.err(line);
+              throw moveFailedError(error);
+            }
+            // The move owns the claim from here and gives it back on
+            // failure and on a stop signal; its own signal step releases
+            // the marker last, so this one goes first.
+            forgetClaim();
+            forgetClaim = () => undefined;
+            try {
+              await importLegacyCase(join(openTmp, 'case'), finalTarget, { ...(lists === undefined ? {} : { lists }), env, claimed: claim, ...(hooks.moveFs === undefined ? {} : { fs: hooks.moveFs }) });
+              copied = true;
+            } catch (error) {
+              // The opening stays recorded (the case was decrypted, if only
+              // into the private temporary folder), but no copy was made:
+              // say both, so the log entry is not taken for a copy.
+              if (opened.recorded !== undefined) for (const line of noCopyLines()) io.err(line);
+              throw error;
+            }
+          } finally {
+            await rm(openTmp, { recursive: true, force: true });
+            forgetOpen();
+            forgetClaim();
+          }
         } finally {
-          await rm(openTmp, { recursive: true, force: true });
-          forgetOpen();
-          forgetClaim();
+          forgetNotice();
         }
         for (const e of opened.recorded ?? []) io.out(m.caseOpenRecorded(e.action, e.seq));
         if (opened.notRecorded !== undefined) io.err(m.caseOpenNotRecorded(opened.notRecorded));
@@ -1600,8 +1661,12 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   const failures: Array<{ url: string; reason: string }> = [];
   let saved = 0;
   let appendFailed = false;
+  // Files of the capture's side folder not taken into the case (see
+  // importCapture), for the JSON output.
+  let setAsideFiles: readonly string[] | undefined;
   try {
     for (const [index, url] of list.urls.entries()) {
+      setAsideFiles = undefined;
       io.out(m.saving(index + 1, list.urls.length, url));
       try {
         const log = new StepLog(now);
@@ -1828,6 +1893,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             // Taken in: the working copy goes (the case holds it now), but
             // files set aside stay with it, so nothing is lost unseen.
             await rm(bundle.folder, { recursive: true, force: true });
+            setAsideFiles = r.setAside;
             if (r.setAside !== undefined) io.err(m.chainLeftoversSetAside(r.setAside));
             else for (const n of await readdir(folder)) if (n.startsWith(`${bundle.id}_`)) await rm(join(folder, n), { recursive: true, force: true });
             io.out(`      ${m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root)}`);
@@ -1840,6 +1906,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
         emit('saved', {
           url,
+          ...(setAsideFiles === undefined ? {} : { setAside: setAsideFiles }),
           finalUrl: capture.finalUrl,
           title: capture.title,
           id: bundle.id,

@@ -9,7 +9,8 @@
  *   only; no network (time-stamps are off).
  */
 import assert from 'node:assert/strict';
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, rename, symlink, writeFile } from 'node:fs/promises';
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -215,6 +216,20 @@ describe('leftovers of a stopped run in a capture\'s side folder', () => {
     assert.deepEqual((await readdir(side)).sort(), [...names].sort(), 'the leftovers stay where they were');
   });
 
+  it('takes a late stamp of the last real chain line', async () => {
+    const d = fresh('last-line');
+    assert.equal((await cli(['case', 'init', d])).code, 0);
+    const loose = await capture(fresh('loose'));
+    const n = await chainLength(loose);
+    await plantSide(loose, [`${n}.late.tsr`]);
+    const r = await cli(['case', 'add', d, loose]);
+    assert.equal(r.code, 0, r.text);
+    assert.doesNotMatch(r.text, /Not taken into the case/u);
+    const state = await readOcflCase(d);
+    const m = state.members[0] as NonNullable<(typeof state.members)[0]>;
+    assert.ok((await state.store.captureNames(m.captureId)).includes(`custody/${n}.late.tsr`), 'the stamp of line n is in the case');
+  });
+
   it('are not taken when saving into a case (no copied line); a file one line ahead included', async () => {
     const d = fresh('save-leftover');
     assert.equal((await cli(['case', 'init', d])).code, 0);
@@ -304,6 +319,14 @@ describe('the claim on a target', () => {
       rename: async (a, c) => rename(a, c),
       rm: async (p, o) => rm(p, o),
       rmdir: async (p) => rmdir(p),
+      unlink: async (p) => unlink(p),
+      lstat: async (p) => lstat(p),
+      readdir: async (p) => readdir(p),
+      rmSync: (p, o) => rmSync(p, o),
+      rmdirSync: (p) => rmdirSync(p),
+      unlinkSync: (p) => unlinkSync(p),
+      lstatSync: (p) => lstatSync(p),
+      readdirSync: (p) => readdirSync(p),
     };
   }
 

@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, ocflObjectPath, type Capture } from '@print-to-pdf/core';
 import { checkProof, initCase, addToCase } from '../src/case.ts';
@@ -165,7 +165,7 @@ describe('case stored in OCFL', () => {
     const made = await initOcflCase(dir(), { title: 'Hafen Nord' });
     assert.ok((await stat(join(dir(), 'AKTE.txt'))).isFile());
     const first = await capture(join(root, 'loose'), 1);
-    folder = first.split('/').pop() as string;
+    folder = basename(first);
     const taken = await importCapture(dir(), first, { copied: true });
     assert.equal(taken.event.action, 'added');
     assert.equal(taken.event.custodyHead?.seq, 2, 'the chain was continued with "copied"');
@@ -266,7 +266,7 @@ describe('older cases and encryption', () => {
     const cap = await capture(join(root, 'loose-stop'), 5);
     const state = await readOcflCase(d);
     const manifest = JSON.parse(await readFile(join(cap, 'manifest.json'), 'utf8')) as { captureId: string };
-    const name = cap.split('/').pop() as string;
+    const name = basename(cap);
     const files = new Map<string, Uint8Array>();
     for (const f of await readdir(cap)) files.set(`${name}/${f}`, new Uint8Array(await readFile(join(cap, f))));
     await state.store.commitCapture(manifest.captureId, files, new Date(), null);

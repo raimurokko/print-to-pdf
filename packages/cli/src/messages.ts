@@ -169,7 +169,7 @@ export interface CliMessages {
   readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
-  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'storage-findings' | 'move-failed', detail: string) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'storage-findings' | 'move-failed' | 'foreign-left', detail: string) => string;
   readonly plainSignProblem: (reason: 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase', detail: string) => string;
   readonly plainSigned: (fingerprint: string, seq: number, created: boolean) => string;
   readonly caseDeviceAdded: (seq: number, fingerprint: string) => string;
@@ -179,6 +179,7 @@ export interface CliMessages {
   /** An event "case open" wrote into the encrypted case before opening it. */
   readonly caseOpenRecorded: (action: string, seq: number) => string;
   readonly caseOpenNoCopy: (target: string) => string;
+  readonly caseOpenMaybeRecorded: (source: string) => string;
   readonly chainLeftoversSetAside: (files: readonly string[]) => string;
   /** "case open" could not write its event (why: reason and detail, not translated). */
   readonly caseOpenNotRecorded: (why: string) => string;
@@ -289,7 +290,6 @@ function seconds(ms: number, comma: boolean): string {
   const text = `${ms >= 0 ? '+' : '−'}${Math.abs(ms / 1000).toFixed(3)} s`;
   return comma ? text.replace('.', ',') : text;
 }
-
 
 /**
  * What: Puts the German name of the case log in place of the English
@@ -659,9 +659,10 @@ const de: CliMessages = {
       'no-handover': `Es gibt keine offene Übergabe der Akte, auf die dieser Empfang antworten kann${detail === '' ? '' : ` (${detail})`}.`,
       'which-handover': `Mehrere Übergaben sind offen (Ereignis ${detail}). Geben Sie mit --event an, welche Sie empfangen.`,
       'bad-device': `Gerät nicht möglich: ${detail}`,
-      incomplete: `Dieser Ordner ist als unfertig markiert (.incomplete): Dort schreibt gerade ein anderer Lauf, oder ein Lauf wurde hart beendet bzw. konnte nicht zurückgenommen werden. Er zählt nicht als Akte. Läuft dort nichts mehr, löschen Sie den Ordner oder nehmen Sie einen neuen: ${detail}`,
+      incomplete: `Dieser Ordner ist als unfertig markiert (.incomplete): Dort schreibt gerade ein anderer Lauf, oder ein Lauf wurde hart beendet bzw. konnte nicht zurückgenommen werden. Er zählt nicht als Akte. Läuft dort nichts mehr, löschen Sie die Markierung .incomplete und was das Werkzeug dort angelegt hat (oder den ganzen Ordner, wenn er nur dafür da war), oder nehmen Sie einen neuen Ordner: ${detail}`,
       'storage-findings': `In der Ablage der Akte liegen Dateien, die zu keiner Zeile gehören oder die dieses Werkzeug dort nicht schreibt. Solange das so ist, nimmt die Akte nichts mehr an, damit so eine Datei nie wie ein Teil einer späteren Zeile aussieht. Die Akte bleibt lesbar und prüfbar; case check zeigt jede Datei mit ihrer Art. Weiterarbeiten können Sie in einer neuen Akte (case init), in der eine Notiz auf diese verweist. Betroffen: ${deLabels(detail)}`,
-      'move-failed': `Umzug bzw. Öffnen ist gescheitert (z. B. keine Schreibrechte oder Laufwerk voll). Was schon im Ziel lag, wurde zurückgenommen; die Quelle ist unverändert: ${detail}`,
+      'move-failed': `Umzug bzw. Öffnen ist gescheitert (z. B. keine Schreibrechte oder Laufwerk voll). Was das Werkzeug im Ziel abgelegt hatte, wurde zurückgenommen: ${detail}`,
+      'foreign-left': `Umzug bzw. Öffnen ist gescheitert. Was das Werkzeug angelegt hatte, wurde zurückgenommen. Diese Einträge hat es nicht angelegt (oder sie wurden seitdem geändert); sie bleiben deshalb liegen: ${detail}`,
       'not-intact': `Die Akte ist nicht unversehrt (case check fehlgeschlagen); nichts wurde verschlüsselt: ${detail}`,
       encrypted: `Diese Akte ist verschlüsselt. Dieser Schritt geht nur in einer geöffneten Kopie (case open) oder, wo vorgesehen, mit dem Schlüssel der Akte: ${detail}`,
       legacy: `Diese Akte hat noch das ältere Ordner-Format. Sie lässt sich prüfen, aber nicht mehr ergänzen. Bitte zuerst in das neue Format umziehen: print-to-pdf case migrate ${detail} <neuer Ordner>`,
@@ -682,6 +683,7 @@ const de: CliMessages = {
   caseDeviceNeedsPassphrase: 'Für eine unverschlüsselte Akte braucht case device den Signaturschlüssel der Akte: --signing-passphrase keychain:<Name>. Eine verschlüsselte Akte öffnen Sie wie bei case sign (--passphrase, --identity, --share …).',
   caseOpenRecorded: (action, seq) => `Das Öffnen steht jetzt im Protokoll der verschlüsselten Akte (Ereignis ${seq}: ${action}, signiert).`,
   caseOpenNoCopy: (target) => `Die offene Kopie konnte aber nicht angelegt werden (Grund folgt): ${target}`,
+  caseOpenMaybeRecorded: (source) => `Abgebrochen. Das Öffnen steht womöglich schon im Protokoll der verschlüsselten Akte; eine offene Kopie wurde nicht angelegt. Prüfen mit: case check ${source}`,
   chainLeftoversSetAside: (files) => `Nicht in die Akte übernommen: Zeitstempel bzw. Signaturen, die zu keiner Zeile der Verwahrkette gehören (Rest eines abgebrochenen Laufs). Sie bleiben, wo sie sind: ${files.join(', ')}`,
   caseOpenNotRecorded: (why) => `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
   caseEventNotStamped: 'HINWEIS Dieses Ereignis einer verschlüsselten Akte hat keinen eigenen Zeitstempel. Es ist durch die Signatur der Akte geschützt; der Zeitstempel des nächsten Belegs liegt danach.',
@@ -1173,9 +1175,10 @@ const en: CliMessages = {
       'no-handover': `There is no open hand-over of the case that this "received" event can answer${detail === '' ? '' : ` (${detail})`}.`,
       'which-handover': `Several hand-overs are open (event ${detail}). Use --event to say which one you receive.`,
       'bad-device': `Device not possible: ${detail}`,
-      incomplete: `This folder is marked as unfinished (.incomplete): another run is writing there, or a run was ended hard or could not be taken back. It does not count as a case. If nothing runs there any more, delete the folder or use a new one: ${detail}`,
+      incomplete: `This folder is marked as unfinished (.incomplete): another run is writing there, or a run was ended hard or could not be taken back. It does not count as a case. If nothing runs there any more, delete the .incomplete marker and what the tool put there (or the whole folder if it was only for this), or use a new folder: ${detail}`,
       'storage-findings': `The case's storage holds files that belong to no line, or files this tool does not write there. While it does, the case takes nothing more, so such a file can never look like part of a later line. The case stays readable and can be checked; case check shows each file and its kind. To go on, use a new case (case init) with a note that points to this one. Files: ${detail}`,
-      'move-failed': `The move or opening failed (for example no permission to write, or the disk is full). What was already in the target was taken back; the source is unchanged: ${detail}`,
+      'move-failed': `The move or opening failed (for example no permission to write, or the disk is full). What the tool had put into the target was taken back: ${detail}`,
+      'foreign-left': `The move or opening failed. What the tool had made was taken back. It did not make these entries (or they were changed since), so they stay where they are: ${detail}`,
       'not-intact': `The case is not intact (case check failed); nothing was encrypted: ${detail}`,
       encrypted: `This case is encrypted. This step works only in an opened copy (case open) or, where provided, with the case's key: ${detail}`,
       legacy: `This case still has the older folder layout. It can be checked but no longer extended. Please move it to the new layout first: print-to-pdf case migrate ${detail} <new folder>`,
@@ -1196,6 +1199,7 @@ const en: CliMessages = {
   caseDeviceNeedsPassphrase: 'For an unencrypted case, case device needs the case signing key: --signing-passphrase keychain:<name>. For an encrypted case, give the keys as for case sign (--passphrase, --identity, --share …).',
   caseOpenRecorded: (action, seq) => `The opening is now in the log of the encrypted case (event ${seq}: ${action}, signed).`,
   caseOpenNoCopy: (target) => `But the open copy could not be made (reason below): ${target}`,
+  caseOpenMaybeRecorded: (source) => `Stopped. The opening may already be in the log of the encrypted case; no open copy was made. Check with: case check ${source}`,
   chainLeftoversSetAside: (files) => `Not taken into the case: time-stamps or signatures that belong to no line of the chain of custody (left by a run that was stopped). They stay where they are: ${files.join(', ')}`,
   caseOpenNotRecorded: (why) => `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,
   caseEventNotStamped: 'NOTE    This event of an encrypted case has no time-stamp of its own. The case signature protects it; the time-stamp of the next capture comes after it.',

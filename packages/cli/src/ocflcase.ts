@@ -17,8 +17,8 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { rmdirSync, rmSync } from 'node:fs';
-import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, type Stats } from 'node:fs';
+import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { onSignal } from './cleanup.ts';
 import {
@@ -872,10 +872,118 @@ export interface MoveFs {
   rename(from: string, to: string): Promise<void>;
   rm(path: string, options: { recursive?: boolean; force?: boolean }): Promise<void>;
   rmdir(path: string): Promise<void>;
+  unlink(path: string): Promise<void>;
+  lstat(path: string): Promise<Stats>;
+  readdir(path: string): Promise<string[]>;
+  /** The same steps, synchronous, for taking back on a stop signal. */
+  rmSync(path: string, options: { recursive?: boolean; force?: boolean }): void;
+  rmdirSync(path: string): void;
+  unlinkSync(path: string): void;
+  lstatSync(path: string): Stats;
+  readdirSync(path: string): string[];
 }
 
-/** The real file system steps (see MoveFs). */
-const NODE_MOVE_FS: MoveFs = { mkdir, writeFile, rename, rm, rmdir };
+/**
+ * What: The real file system steps (see MoveFs).
+ * Why: The default for every run; only tests pass another set.
+ * Security/quality: Plain Node calls, nothing added.
+ */
+const NODE_MOVE_FS: MoveFs = {
+  mkdir,
+  writeFile,
+  rename,
+  rm,
+  rmdir,
+  unlink,
+  lstat: async (p) => lstat(p),
+  readdir: async (p) => readdir(p),
+  rmSync,
+  rmdirSync,
+  unlinkSync,
+  lstatSync: (p) => lstatSync(p),
+  readdirSync: (p) => readdirSync(p),
+};
+
+/** What this run made, by path relative to the target: file system identity and, for files, size and time. */
+type MoveJournal = Map<string, { readonly dev: number; readonly ino: number; readonly dir: boolean; readonly size: number; readonly mtimeMs: number }>;
+
+/**
+ * What: Records every folder and file of the finished working folder (its
+ *   marker excepted) before anything moves into the target.
+ * Why: Taking back may only remove what this run made; a move keeps device
+ *   and inode, so each entry can later be recognised in the target.
+ * Security/quality: Links are recorded as what they are (lstat) and never
+ *   followed.
+ */
+async function journalOf(work: string): Promise<MoveJournal> {
+  const journal: MoveJournal = new Map();
+  const walk = async (dir: string, rel: string): Promise<void> => {
+    for (const name of await readdir(dir)) {
+      if (rel === '' && name === INCOMPLETE_MARK) continue;
+      const path = join(dir, name);
+      const key = rel === '' ? name : `${rel}/${name}`;
+      const info = await lstat(path);
+      journal.set(key, { dev: info.dev, ino: info.ino, dir: info.isDirectory(), size: info.size, mtimeMs: info.mtimeMs });
+      if (info.isDirectory()) await walk(path, key);
+    }
+  };
+  await walk(work, '');
+  return journal;
+}
+
+/**
+ * What: Tells whether an entry in the target is, unchanged, one this run
+ *   made (see journalOf).
+ * Why: The single rule of taking back: only what the run provably made.
+ * Security/quality: Same device and inode and kind; a file must also keep
+ *   its size and time, so one written to since is left alone.
+ */
+function madeByRun(journal: MoveJournal, rel: string, info: Stats): boolean {
+  const made = journal.get(rel);
+  if (made === undefined || made.dev !== info.dev || made.ino !== info.ino || made.dir !== info.isDirectory()) return false;
+  return made.dir || (made.size === info.size && made.mtimeMs === info.mtimeMs);
+}
+
+/**
+ * What: Removes an entry this run placed in the target, and within a
+ *   folder only what the run made; everything else stays and is listed.
+ * Why: Files someone else put there during the run (or changed since)
+ *   must never be deleted; in doubt they stay and are named.
+ * Security/quality: Folders are removed only when empty (rmdir), never as
+ *   a whole; a step that fails throws, so the caller keeps the marker.
+ */
+async function removeMade(fs: MoveFs, journal: MoveJournal, target: string, rel: string, foreign: string[]): Promise<void> {
+  const path = join(target, ...rel.split('/'));
+  const info = await fs.lstat(path).catch(() => undefined);
+  if (info === undefined) return;
+  if (!madeByRun(journal, rel, info)) {
+    foreign.push(rel);
+    return;
+  }
+  if (!info.isDirectory()) return fs.unlink(path);
+  for (const name of await fs.readdir(path)) await removeMade(fs, journal, target, `${rel}/${name}`, foreign);
+  if (foreign.some((f) => f.startsWith(`${rel}/`))) return;
+  await fs.rmdir(path);
+}
+
+/** removeMade, synchronously, while the process ends on a signal; what is not the run's stays. */
+function removeMadeSync(fs: MoveFs, journal: MoveJournal, target: string, rel: string, foreign: string[]): void {
+  const path = join(target, ...rel.split('/'));
+  let info: Stats;
+  try {
+    info = fs.lstatSync(path);
+  } catch {
+    return;
+  }
+  if (!madeByRun(journal, rel, info)) {
+    foreign.push(rel);
+    return;
+  }
+  if (!info.isDirectory()) return fs.unlinkSync(path);
+  for (const name of fs.readdirSync(path)) removeMadeSync(fs, journal, target, `${rel}/${name}`, foreign);
+  if (foreign.some((f) => f.startsWith(`${rel}/`))) return;
+  fs.rmdirSync(path);
+}
 
 /** A target claimed for one run: its path and the first folder the claim made, if any. */
 export interface CaseTargetClaim {
@@ -960,18 +1068,30 @@ async function removeMadeFolders(claim: CaseTargetClaim, fs: MoveFs): Promise<vo
   }
 }
 
-/** The same, synchronously, while the process ends on a signal. */
-function removeMadeFoldersSync(claim: CaseTargetClaim): void {
+/**
+ * What: removeMadeFolders, synchronously, while the process ends on a
+ *   signal.
+ * Why: A signal handler cannot wait for promises.
+ * Security/quality: Same rules: only empty folders, stop at the first
+ *   that cannot be removed.
+ */
+function removeMadeFoldersSync(claim: CaseTargetClaim, fs: MoveFs = NODE_MOVE_FS): void {
   for (const dir of madeFolders(claim)) {
     try {
-      rmdirSync(dir);
+      fs.rmdirSync(dir);
     } catch {
       return;
     }
   }
 }
 
-/** The folders a claim made, innermost first. */
+/**
+ * What: The folders a claim made, innermost first, from the target up to
+ *   the first folder made.
+ * Why: Both removals walk the same list.
+ * Security/quality: Never goes above the first folder the claim made, so
+ *   a folder that was there before is never touched.
+ */
 function madeFolders(claim: CaseTargetClaim): string[] {
   if (claim.made === undefined) return [];
   const out: string[] = [];
@@ -990,9 +1110,9 @@ function madeFolders(claim: CaseTargetClaim): string[] {
  * Security/quality: Errors are swallowed (the process ends); a marker that
  *   stays keeps the target refused.
  */
-export function releaseCaseTargetSync(claim: CaseTargetClaim): void {
-  rmSync(join(claim.target, INCOMPLETE_MARK), { force: true });
-  removeMadeFoldersSync(claim);
+export function releaseCaseTargetSync(claim: CaseTargetClaim, fs: MoveFs = NODE_MOVE_FS): void {
+  fs.rmSync(join(claim.target, INCOMPLETE_MARK), { force: true });
+  removeMadeFoldersSync(claim, fs);
 }
 
 /**
@@ -1016,7 +1136,9 @@ export function releaseCaseTargetSync(claim: CaseTargetClaim): void {
  *     renamed across), marked ".incomplete"; only when complete are its
  *     entries moved up, and the marker on the target is removed last. On
  *     any error or stop signal the run takes back the working folder, what
- *     it placed, its marker and the folders it made; if that fails, or
+ *     it placed, its marker and the folders it made – in the target only
+ *     what its journal shows it made and is unchanged; anything else stays
+ *     and is named ("foreign-left"); if a step fails, or
  *     the process is killed outright, the marker stays and every command
  *     refuses the case, so a cut-short run never leaves a case that looks
  *     whole.
@@ -1028,94 +1150,110 @@ export async function importLegacyCase(source: string, target: string, options: 
   const fs = options.fs ?? NODE_MOVE_FS;
   const finalTarget = resolve(target);
   let claim = options.claimed;
-  const giveBack = async (): Promise<void> => {
-    if (claim !== undefined) await releaseCaseTarget(claim, fs).catch(() => undefined);
-  };
-  let legacy: Awaited<ReturnType<typeof readCase>>;
-  let sourceJson: Uint8Array;
-  let signing: ReturnType<typeof plainSigningOf>;
-  let secretKey: string | undefined;
-  try {
-    const check = await checkCase(source, options.lists);
-    if (!check.ok && !onlyDeviceFindings(check)) throw new CaseError('broken', check.problem ?? 'the case does not pass its check');
-    legacy = await readCase(source);
-    sourceJson = new Uint8Array(await readFile(join(source, CASE_FILE)));
-    signing = plainSigningOf(sourceJson);
-    if (signing !== undefined) {
-      if (options.signingPassphrase === undefined) throw new PlainSignError('needs-passphrase', 'a signed case needs its signing passphrase to move');
-      secretKey = await openPlainSigningKey(source, legacy.info.caseId, sourceJson, options.signingPassphrase);
-    }
-  } catch (error) {
-    // A claim handed over is given back when the source is refused.
-    await giveBack();
-    throw error;
-  }
-  claim ??= await claimCaseTarget(finalTarget, fs);
-  const owned: CaseTargetClaim = claim;
-  const work = join(finalTarget, `${MOVE_PREFIX}${randomUUID()}`);
-  const setAside: string[] = [];
-  // Names to move up, known before the first one moves: taking back
-  // removes each of them from the target, whether its move was seen to
-  // finish or not (the target held none of them before, see the claim).
-  let toPlace: string[] = [];
+  let work: string | undefined;
+  // Entries this run moved into the target, and the journal of what it
+  // made: taking back removes only these, unchanged, so nothing someone
+  // else put there or changed meanwhile is ever removed.
+  const placed: string[] = [];
+  let journal: MoveJournal = new Map();
   let done = false;
+  // Registered before the first wait, so a claim handed over is never
+  // without a way back on a stop signal.
   const forget = onSignal(() => takeBackSync());
-  let result: { events: number; fingerprint?: string };
   try {
-    await fs.mkdir(work, { mode: 0o700 });
-    await fs.writeFile(join(work, INCOMPLETE_MARK), '', { flag: 'wx', mode: 0o644 });
-    result = await moveInto(work);
-    toPlace = (await readdir(work)).filter((n) => n !== INCOMPLETE_MARK);
-    // The entries move up one by one (one rename each, same file system);
-    // then the working folder goes, and the target's marker goes last.
-    for (const name of toPlace) {
-      await fs.rename(join(work, name), join(finalTarget, name)).catch((error: unknown) => {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'EEXIST' || code === 'ENOTEMPTY') throw new CaseError('exists', `${join(finalTarget, name)} (${code})`);
-        throw error;
-      });
+    const giveBack = async (): Promise<void> => {
+      if (claim !== undefined) await releaseCaseTarget(claim, fs).catch(() => undefined);
+    };
+    let legacy: Awaited<ReturnType<typeof readCase>>;
+    let sourceJson: Uint8Array;
+    let signing: ReturnType<typeof plainSigningOf>;
+    let secretKey: string | undefined;
+    try {
+      const check = await checkCase(source, options.lists);
+      if (!check.ok && !onlyDeviceFindings(check)) throw new CaseError('broken', check.problem ?? 'the case does not pass its check');
+      legacy = await readCase(source);
+      sourceJson = new Uint8Array(await readFile(join(source, CASE_FILE)));
+      signing = plainSigningOf(sourceJson);
+      if (signing !== undefined) {
+        if (options.signingPassphrase === undefined) throw new PlainSignError('needs-passphrase', 'a signed case needs its signing passphrase to move');
+        secretKey = await openPlainSigningKey(source, legacy.info.caseId, sourceJson, options.signingPassphrase);
+      }
+    } catch (error) {
+      // A claim handed over is given back when the source is refused.
+      await giveBack();
+      throw error;
     }
-    await fs.rm(work, { recursive: true, force: true });
-    await fs.rm(join(finalTarget, INCOMPLETE_MARK), { force: true });
-    done = true;
-  } catch (error) {
-    await takeBack(error);
-    throw moveFailed(error, finalTarget);
+    claim ??= await claimCaseTarget(finalTarget, fs);
+    const owned: CaseTargetClaim = claim;
+    const setAside: string[] = [];
+    let result: { events: number; fingerprint?: string };
+    try {
+      work = join(finalTarget, `${MOVE_PREFIX}${randomUUID()}`);
+      await fs.mkdir(work, { mode: 0o700 });
+      await fs.writeFile(join(work, INCOMPLETE_MARK), '', { flag: 'wx', mode: 0o644 });
+      result = await moveInto(work, setAside, legacy, sourceJson, signing, secretKey);
+      journal = await journalOf(work);
+      // The entries move up one by one (one rename each, same file
+      // system); each counts as placed once its rename returned. Then the
+      // working folder goes, and the target's marker goes last.
+      for (const name of (await readdir(work)).filter((n) => n !== INCOMPLETE_MARK)) {
+        await fs.rename(join(work, name), join(finalTarget, name)).catch((error: unknown) => {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'EEXIST' || code === 'ENOTEMPTY') throw new CaseError('exists', `${join(finalTarget, name)} (${code})`);
+          throw error;
+        });
+        placed.push(name);
+      }
+      await fs.rm(work, { recursive: true, force: true });
+      await fs.rm(join(finalTarget, INCOMPLETE_MARK), { force: true });
+      done = true;
+    } catch (error) {
+      const left = await takeBack(owned, error);
+      // Entries the run did not make stay where they are and are named.
+      if (left.length > 0) throw new CaseError('foreign-left', `${finalTarget}: ${left.join(', ')}`);
+      throw moveFailed(error, finalTarget);
+    }
+    if (result.fingerprint !== undefined) {
+      const lines = (await readOcflCase(finalTarget)).lines;
+      await writePin(plainPinId(legacy.info.caseId), await pinLocations(finalTarget), pinAt(result.fingerprint, lines, true), options.env ?? process.env, true);
+    }
+    return { caseId: legacy.info.caseId, members: legacy.members.length, events: result.events, ...(result.fingerprint === undefined ? {} : { fingerprint: result.fingerprint }), setAside };
   } finally {
     forget();
   }
-  if (result.fingerprint !== undefined) {
-    const lines = (await readOcflCase(finalTarget)).lines;
-    await writePin(plainPinId(legacy.info.caseId), await pinLocations(finalTarget), pinAt(result.fingerprint, lines, true), options.env ?? process.env, true);
-  }
-  return { caseId: legacy.info.caseId, members: legacy.members.length, events: result.events, ...(result.fingerprint === undefined ? {} : { fingerprint: result.fingerprint }), setAside };
 
   // A run that failed takes back the working folder, what it placed and
   // its marker, and the folders it made; nothing else in the target is
-  // touched. If taking back fails, the marker stays (every command refuses
-  // the case) and the user is told which folder it is.
-  async function takeBack(cause: unknown): Promise<void> {
+  // touched. The marker goes only after everything before it went: if a
+  // step fails, the marker stays (every command refuses the case) and the
+  // user is told which folder it is.
+  // The working folder (random name, made with access for this user only)
+  // is the run's own as a whole; in the target only journalled entries go.
+  async function takeBack(owned: CaseTargetClaim, cause: unknown): Promise<string[]> {
+    const foreign: string[] = [];
     try {
-      await fs.rm(work, { recursive: true, force: true });
-      for (const name of toPlace) await fs.rm(join(finalTarget, name), { recursive: true, force: true });
+      if (work !== undefined) await fs.rm(work, { recursive: true, force: true });
+      for (const name of placed) await removeMade(fs, journal, finalTarget, name, foreign);
       await fs.rm(join(finalTarget, INCOMPLETE_MARK), { force: true });
     } catch (error) {
       throw new CaseError('incomplete', `${finalTarget} (${(cause as Error).message}; taking back failed: ${(error as Error).message})`);
     }
     await removeMadeFolders(owned, fs);
+    return foreign;
   }
 
   // The same when the process is stopped by a signal (synchronous, as the
-  // process ends right after); a step that fails keeps the marker.
+  // process ends right after). A step that throws ends it there, so the
+  // marker stays whenever anything before it could not be removed. Before
+  // the claim nothing of this run is in the target.
   function takeBackSync(): void {
-    if (done) return;
-    rmSync(work, { recursive: true, force: true });
-    for (const name of toPlace) rmSync(join(finalTarget, name), { recursive: true, force: true });
-    rmSync(join(finalTarget, INCOMPLETE_MARK), { force: true });
-    removeMadeFoldersSync(owned);
+    if (done || claim === undefined) return;
+    if (work !== undefined) fs.rmSync(work, { recursive: true, force: true });
+    for (const name of placed) removeMadeSync(fs, journal, finalTarget, name, []);
+    releaseCaseTargetSync(claim, fs);
   }
 
-  async function moveInto(target: string): Promise<{ events: number; fingerprint?: string }> {
+  async function moveInto(target: string, setAside: string[], legacy: Awaited<ReturnType<typeof readCase>>, sourceJson: Uint8Array, signing: ReturnType<typeof plainSigningOf>, secretKey: string | undefined): Promise<{ events: number; fingerprint?: string }> {
   const now = options.now ?? new Date();
   const info = { ...(JSON.parse(new TextDecoder().decode(sourceJson)) as Record<string, unknown>), layout: OCFL_LAYOUT, logObject: randomUUID() };
   await fs.writeFile(join(target, CASE_FILE), `${JSON.stringify(info, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
