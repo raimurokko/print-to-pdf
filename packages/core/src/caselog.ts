@@ -656,7 +656,16 @@ interface RoleEvent {
   readonly performerRole?: PerformerRole;
 }
 
-/** Case-log actions written by the tool or for a key holder, not by a person acting in a role. */
+/**
+ * What: Case-log actions the tool may write without naming a person
+ *   (opening for reading, key shares, a new key, the device register).
+ * Why: Such a line without an actor is not a gap in the record, so it gets
+ *   no "no person named" hint. When a person is named, the role they state
+ *   is checked like any other line.
+ * Security/quality: Only the missing-person hint is dropped; a role not
+ *   held at the time is still reported, so these lines cannot be used to
+ *   act in a role unnoticed.
+ */
 const AUTOMATIC_ACTIONS: ReadonlySet<string> = new Set(['opened-read', 'shares-created', 'shares-combined', 'rekeyed', 'device-added', 'device-revoked']);
 
 /**
@@ -695,13 +704,12 @@ export function roleHints(caseEvents: readonly RoleEvent[], chains: readonly { r
     // Role changes are the reference; "custody" only mirrors a chain event,
     // which is checked itself in its chain.
     if (e.action === 'role-assigned' || e.action === 'role-revoked' || e.action === 'custody') return;
-    // Lines the tool writes by itself or for a key holder (opening, key
-    // shares, a new key, the device register) are not acts in a role.
-    if (AUTOMATIC_ACTIONS.has(e.action)) return;
     const when = Date.parse(e.at);
     if (source === 'case' ? e.seq < (changes[0]?.seq ?? 0) : when < firstAt) return;
     const where = { source, ...(captureId === undefined ? {} : { captureId }), seq: e.seq };
     if (e.actor === undefined) {
+      // A line the tool writes on its own may name nobody; that is no gap.
+      if (AUTOMATIC_ACTIONS.has(e.action)) return;
       hints.push({ ...where, kind: 'no-actor', ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }) });
       return;
     }

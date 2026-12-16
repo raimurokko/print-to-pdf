@@ -17,6 +17,7 @@ import { after, before, describe, it } from 'node:test';
 import { caseDevice, checkCase, guardPlainCase, initCase, removeOrNote, signPlainCase } from '../src/case.ts';
 import { createDevice, DeviceError, deviceFingerprint, readDeviceRecord, setActiveDevice, unlockDevice, type DeviceKey } from '../src/device.ts';
 import { PlainSignError } from '../src/plainsign.ts';
+import { caseReportInput } from '../src/casereport.ts';
 import { readPin } from '../src/casesign.ts';
 import { checkCustodyStamps } from '../src/check.ts';
 import { withLineSignature } from '../src/device.ts';
@@ -105,6 +106,11 @@ describe('signed unencrypted case with a device register', () => {
     const bad = await checkCase(dir());
     assert.equal(bad.ok, false);
     assert.match(bad.devices?.problems.join(' ') ?? '', /event 3: device signature not valid/u);
+    // The case report names the finding on its cover, and the signing device per row.
+    const report = await caseReportInput(dir(), { locale: 'de' });
+    assert.equal(report.check.ok, false);
+    assert.ok(report.check.problems.some((p) => p.startsWith('Gerätesignatur zählt nicht:') && p.includes('event 3')), JSON.stringify(report.check.problems));
+    assert.ok(report.events.some((e) => e.signedBy?.includes('Laptop A') === true));
     await writeFile(sigFile, good);
     const stFile = join(dir(), 'signatures', '2.json');
     const st = await readFile(stFile, 'utf8');
@@ -115,6 +121,7 @@ describe('signed unencrypted case with a device register', () => {
     // no statement any more.
     assert.equal(changed.signatures?.leftovers, 1);
     assert.match(changed.signatures?.problems.join(' ') ?? '', /line 2: a key-holder line without its signature/u);
+    assert.ok((await caseReportInput(dir(), { locale: 'en' })).check.problems.some((p) => p.startsWith('signature of the case: line 2')));
     await writeFile(stFile, st);
     assert.equal((await checkCase(dir())).ok, true);
   });

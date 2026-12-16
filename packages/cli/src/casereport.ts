@@ -53,8 +53,8 @@ import type { Validator } from './validate.ts';
 
 /** Labels of the check findings printed on the cover. */
 const FINDINGS: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
-  de: { log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll', extraStamps: 'ungültige weitere Zeitstempel im Protokoll', custody: 'Verwahrkette passt nicht mehr zum Protokoll (gekürzt oder geändert)', handover: 'Übergabe ohne Empfang', role: 'Rolle nicht zugewiesen', noActor: 'Rolle ohne genannte Person', device: 'Gerätesignatur zählt nicht', signature: 'Signatur der Akte', fingerprint: 'Fingerabdruck der Akte weicht ab: erwartet', found: 'gefunden', unregistered: 'Gerät signiert, steht aber nicht im Register (Hinweis)' },
-  en: { log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid', extraStamps: 'further time-stamps in the log not valid', custody: 'chain of custody no longer matches the log (cut back or changed)', handover: 'hand-over not yet received', role: 'role not assigned', noActor: 'role without a named person', device: 'device signature does not count', signature: 'signature of the case', fingerprint: 'fingerprint of the case differs: expected', found: 'found', unregistered: 'device signs but is not in the register (hint)' },
+  de: { log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll', extraStamps: 'ungültige weitere Zeitstempel im Protokoll', custody: 'Verwahrkette passt nicht mehr zum Protokoll (gekürzt oder geändert)', handover: 'Übergabe ohne Empfang', role: 'Rolle nicht zugewiesen', noActor: 'Rolle ohne genannte Person', device: 'Gerätesignatur zählt nicht', signature: 'Signatur der Akte', fingerprint: 'Fingerabdruck der Akte weicht ab: erwartet', found: 'gefunden', unregistered: 'Gerät signiert, steht aber nicht im Register (Hinweis)', unconfirmed: 'Geräte-Register nicht durch eine Signatur der Akte bestätigt (Hinweis, z. B. geöffnete Arbeitskopie)' },
+  en: { log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid', extraStamps: 'further time-stamps in the log not valid', custody: 'chain of custody no longer matches the log (cut back or changed)', handover: 'hand-over not yet received', role: 'role not assigned', noActor: 'role without a named person', device: 'device signature does not count', signature: 'signature of the case', fingerprint: 'fingerprint of the case differs: expected', found: 'found', unregistered: 'device signs but is not in the register (hint)', unconfirmed: 'device register not confirmed by a signature of the case (hint, e.g. an opened working copy)' },
 };
 
 /** Result of writing a case report. */
@@ -159,6 +159,7 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
     ...(check.signatures?.problems ?? []).map((p) => `${label['signature']}: ${p}`),
     ...(check.fingerprintMismatch === undefined ? [] : [`${label['fingerprint']} ${check.fingerprintMismatch.expected}, ${label['found']} ${check.fingerprintMismatch.found === '' ? '–' : check.fingerprintMismatch.found}`]),
     ...(check.devices?.unregistered ?? []).map((d) => `${d.fingerprint}: ${label['unregistered']}`),
+    ...(check.signatures?.unconfirmedRegister ?? []).map((n) => `#${n}: ${label['unconfirmed']}`),
     ...(check.roleHints ?? []).map((r) => `${r.source === 'custody' ? `${(r.captureId === undefined ? undefined : folders.get(r.captureId)) ?? r.captureId ?? ''} ` : ''}#${r.seq}: ${label[r.kind === 'no-actor' ? 'noActor' : 'role']}`),
   ];
   const index = await CollectionIndex.build(collection.captures);
@@ -173,6 +174,7 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
         ...(e.answers === undefined ? {} : { answers: e.answers.seq }),
         ...(e.registeredDevice !== undefined ? { device: deviceNames.get(e.registeredDevice.deviceId) ?? e.registeredDevice.deviceId } : e.revokedDevice !== undefined ? { device: deviceNames.get(e.revokedDevice) ?? e.revokedDevice } : {}),
         ...(e.reason === undefined ? {} : { reason: e.reason }),
+        ...(e.device === undefined ? {} : { signedBy: deviceNames.get(e.device) ?? e.device }),
         ...(e.actor === undefined ? {} : { actor: e.actor }),
         ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }),
         // On a device registration the target is the owner, not a recipient.

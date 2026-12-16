@@ -131,7 +131,7 @@ describe('case report page', () => {
   it('names device events with the device, the reason and the owner', () => {
     const events = [{ seq: 2, at: '2026-12-16T10:00:00+01:00', action: 'device-added', device: 'Phone A (ptp-dfp1-abcd)', owner: 'Team <B>', members: 0, stamped: true }, { seq: 3, at: '2026-12-16T11:00:00+01:00', action: 'device-revoked', device: 'Phone A (ptp-dfp1-abcd)', reason: 'lost', members: 0, stamped: true }];
     const de = caseReportHtml(input({ locale: 'de', events }));
-    assert.ok(de.includes('Gerät aufgenommen') && de.includes('Gerät gesperrt') && de.includes('(verloren)'));
+    assert.ok(de.includes('Gerät eingetragen') && de.includes('Gerät gesperrt') && de.includes('(verloren)'));
     assert.ok(de.includes('gehört: Team &lt;B&gt;') && !de.includes('an: Team'), 'the owner is not shown as a recipient');
     const en = caseReportHtml(input({ events }));
     assert.ok(en.includes('device registered') && en.includes('device: Phone A (ptp-dfp1-abcd)') && en.includes('(lost)'));

@@ -208,6 +208,11 @@ describe('role check (recorded, not enforced)', () => {
     assert.deepEqual(hints.map((h) => [h.seq, h.kind]), [[4, 'not-assigned'], [5, 'no-actor'], [7, 'not-assigned']]);
   });
 
+  it('checks roles on lines the tool writes when a person is named', () => {
+    const events = [ev(1, 'opened'), ev(2, 'role-assigned', 'A', 'investigator'), ev(3, 'added', 'B', 'examiner'), ev(4, 'opened-read', 'B', 'examiner'), ev(5, 'device-added', 'B', 'examiner'), ev(6, 'device-revoked', 'B', 'examiner'), ev(7, 'rekeyed')];
+    assert.deepEqual(roleHints(events).map((h) => [h.seq, h.kind]), [[3, 'not-assigned'], [4, 'not-assigned'], [5, 'not-assigned'], [6, 'not-assigned']]);
+  });
+
   it('checks chain events by their time against the assignments', () => {
     const caseEvents = [ev(1, 'opened'), ev(2, 'role-assigned', 'B', 'recipient', 10)];
     const chain = { captureId: ID, events: [ev(1, 'captured', 'A', 'investigator', 1), ev(2, 'received', 'B', 'recipient', 11), ev(3, 'received', 'C', 'recipient', 12)] };
