@@ -44,6 +44,7 @@ import {
 import { launchChrome } from './browser.ts';
 import type { Proxy } from './netpath.ts';
 import { checkAnyCase, readAnyCase, type AnyCaseState } from './caseops.ts';
+import { deviceFingerprint } from './device.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
 import { settle } from './pdfa.ts';
 import { CollectionIndex, loadCollection, SearchError } from './search.ts';
@@ -52,8 +53,8 @@ import type { Validator } from './validate.ts';
 
 /** Labels of the check findings printed on the cover. */
 const FINDINGS: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
-  de: { log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll' },
-  en: { log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid' },
+  de: { log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll', extraStamps: 'ungültige weitere Zeitstempel im Protokoll', custody: 'Verwahrkette passt nicht mehr zum Protokoll (gekürzt oder geändert)', handover: 'Übergabe ohne Empfang', role: 'Rolle nicht zugewiesen', noActor: 'Rolle ohne genannte Person', device: 'Gerätesignatur zählt nicht', signature: 'Signatur der Akte', fingerprint: 'Fingerabdruck der Akte weicht ab: erwartet', found: 'gefunden', unregistered: 'Gerät signiert, steht aber nicht im Register (Hinweis)', unconfirmed: 'Geräte-Register nicht durch eine Signatur der Akte bestätigt (Hinweis, z. B. geöffnete Arbeitskopie)' },
+  en: { log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid', extraStamps: 'further time-stamps in the log not valid', custody: 'chain of custody no longer matches the log (cut back or changed)', handover: 'hand-over not yet received', role: 'role not assigned', noActor: 'role without a named person', device: 'device signature does not count', signature: 'signature of the case', fingerprint: 'fingerprint of the case differs: expected', found: 'found', unregistered: 'device signs but is not in the register (hint)', unconfirmed: 'device register not confirmed by a signature of the case (hint, e.g. an opened working copy)' },
 };
 
 /** Result of writing a case report. */
@@ -129,6 +130,19 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
   const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
   const collection = await loadCollection([dir], { withStamps: true, ...(anchors === undefined ? {} : { anchors }) });
   const label = FINDINGS[options.locale];
+  // Folder of each capture by its identifier, so events that name only the
+  // identifier (a continued chain of custody) still show which capture.
+  const folders = new Map<string, string>();
+  for (const e of state.events) if (e.captureId !== undefined && e.folder !== undefined) folders.set(e.captureId, e.folder);
+  // Name and fingerprint of each registered device, so a registration or
+  // revocation row can say which device it concerns, and a row signed by a
+  // device can name it in words rather than by its bare identifier.
+  const deviceNames = new Map<string, string>();
+  const verifiedLines = new Set(check.devices?.verifiedLogLines ?? []);
+  for (const e of state.events) {
+    const d = e.registeredDevice;
+    if (d !== undefined) deviceNames.set(d.deviceId, `${d.label === undefined ? '' : `${d.label} `}(${deviceFingerprint(d)})`);
+  }
   const problems = [
     ...(check.problem === undefined ? [] : [`${label['log']}: ${check.problem}`]),
     ...check.missing.map((f) => `${f}: ${label['missing']}`),
@@ -136,6 +150,20 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
     ...check.changed.map((f) => `${f}: ${label['changed']}`),
     ...check.invalid.map((f) => `${f}: ${label['invalid']}`),
     ...(check.stamps.invalid > 0 ? [`${check.stamps.invalid} ${label['stamps']}`] : []),
+    // Every reason the check can fail for is named, so a "failed" on the
+    // cover is never left without a finding (stamps, chains, device and
+    // case signatures, fingerprint); open hand-overs, role hints,
+    // unregistered devices and a device register no signature of the case
+    // confirms do not fail the check but are listed too.
+    ...((check.stamps.extraInvalid ?? 0) > 0 ? [`${check.stamps.extraInvalid ?? 0} ${label['extraStamps']}`] : []),
+    ...(check.custodyMismatch ?? []).map((f) => `${f}: ${label['custody']}`),
+    ...(check.openHandovers ?? []).map((n) => `#${n}: ${label['handover']}`),
+    ...(check.devices?.problems ?? []).map((p) => `${label['device']}: ${p}`),
+    ...(check.signatures?.problems ?? []).map((p) => `${label['signature']}: ${p}`),
+    ...(check.fingerprintMismatch === undefined ? [] : [`${label['fingerprint']} ${check.fingerprintMismatch.expected}, ${label['found']} ${check.fingerprintMismatch.found === '' ? '–' : check.fingerprintMismatch.found}`]),
+    ...(check.devices?.unregistered ?? []).map((d) => `${d.fingerprint}: ${label['unregistered']}`),
+    ...(check.signatures?.unconfirmedRegister ?? []).map((n) => `#${n}: ${label['unconfirmed']}`),
+    ...(check.roleHints ?? []).map((r) => `${r.source === 'custody' ? `${(r.captureId === undefined ? undefined : folders.get(r.captureId)) ?? r.captureId ?? ''} ` : ''}#${r.seq}: ${label[r.kind === 'no-actor' ? 'noActor' : 'role']}`),
   ];
   const index = await CollectionIndex.build(collection.captures);
   try {
@@ -145,10 +173,17 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
         seq: e.seq,
         at: e.at,
         action: e.action,
-        ...(e.folder === undefined ? {} : { folder: e.folder }),
+        ...(e.folder !== undefined ? { folder: e.folder } : e.captureId !== undefined && folders.has(e.captureId) ? { folder: folders.get(e.captureId) as string } : {}),
+        ...(e.answers === undefined ? {} : { answers: e.answers.seq }),
+        ...(e.registeredDevice !== undefined ? { device: deviceNames.get(e.registeredDevice.deviceId) ?? e.registeredDevice.deviceId } : e.revokedDevice !== undefined ? { device: deviceNames.get(e.revokedDevice) ?? e.revokedDevice } : {}),
+        ...(e.reason === undefined ? {} : { reason: e.reason }),
+        // "Signed by" only where the check verified the device signature and
+        // it counts; otherwise the line merely names a device.
+        ...(e.device === undefined ? {} : verifiedLines.has(e.seq) ? { signedBy: deviceNames.get(e.device) ?? e.device } : { namesDevice: deviceNames.get(e.device) ?? e.device }),
         ...(e.actor === undefined ? {} : { actor: e.actor }),
         ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }),
-        ...(e.target === undefined ? {} : { target: e.target }),
+        // On a device registration the target is the owner, not a recipient.
+        ...(e.target === undefined ? {} : e.action === 'device-added' ? { owner: e.target } : { target: e.target }),
         ...(e.location === undefined ? {} : { location: e.location }),
         ...(e.note === undefined ? {} : { note: e.note }),
         members: e.members,

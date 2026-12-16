@@ -657,6 +657,18 @@ interface RoleEvent {
 }
 
 /**
+ * What: Case-log actions the tool may write without naming a person
+ *   (opening for reading, key shares, a new key, the device register).
+ * Why: Such a line without an actor is not a gap in the record, so it gets
+ *   no "no person named" hint. When a person is named, the role they state
+ *   is checked like any other line.
+ * Security/quality: Only the missing-person hint is dropped; a role not
+ *   held at the time is still reported, so these lines cannot be used to
+ *   act in a role unnoticed.
+ */
+const AUTOMATIC_ACTIONS: ReadonlySet<string> = new Set(['opened-read', 'shares-created', 'shares-combined', 'rekeyed', 'device-added', 'device-revoked']);
+
+/**
  * What: Compares the roles named in events with the roles assigned in the
  *   case ("role-assigned"/"role-revoked") at the time of each event.
  * Why: A local tool cannot stop anyone from naming any role. It can show
@@ -696,6 +708,8 @@ export function roleHints(caseEvents: readonly RoleEvent[], chains: readonly { r
     if (source === 'case' ? e.seq < (changes[0]?.seq ?? 0) : when < firstAt) return;
     const where = { source, ...(captureId === undefined ? {} : { captureId }), seq: e.seq };
     if (e.actor === undefined) {
+      // A line the tool writes on its own may name nobody; that is no gap.
+      if (AUTOMATIC_ACTIONS.has(e.action)) return;
       hints.push({ ...where, kind: 'no-actor', ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }) });
       return;
     }

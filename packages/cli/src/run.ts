@@ -553,9 +553,10 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (r.structuralOk !== true) io.err(m.caseCheckDetail('log', r.problem ?? `${r.stamps.invalid}`));
           if (r.destroyed?.unfinished === true) io.err(m.destroyUnfinished);
         }
+        if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
         if (r.unlisted !== undefined) io.err(m.unlistedFiles(r.unlisted.join(', ')));
         if (ok && k.given !== undefined && sig?.state === 'valid' && sig.fingerprint === k.given) await remember(c.target, k.given, options.replacePin);
-        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
+        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }) } });
         return ok ? EXIT.ok : EXIT.someFailed;
       }
       // Secrets are read once, from references only, and never printed.
@@ -761,7 +762,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (r.stamps.invalid > 0) io.err(m.caseCheckDetail('stamps', String(r.stamps.invalid)));
           for (const f of r.custodyMismatch ?? []) io.err(m.caseCheckDetail('custody', f));
         }
-        if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.custodyExtraInvalid(r.stamps.extraInvalid ?? 0));
+        if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
         if ((r.openHandovers ?? []).length > 0) io.out(m.caseOpenHandovers(r.openHandovers ?? []));
         for (const h of r.roleHints ?? []) io.out(m.caseRoleHint(h.source === 'case' ? undefined : h.captureId, h.seq, h.kind, h.actor ?? '', h.performerRole ?? ''));
         if ((r.roleHints ?? []).length > 0) io.out(m.caseRolesNote);
@@ -866,6 +867,14 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
       }
       if (c.sub === 'add') {
+        // An encrypted case takes new captures only as they are made
+        // (--case when saving), locked at once; copying a finished folder
+        // in would need the plain case. Said plainly instead of a broken log.
+        if (await isEncryptedCase(c.target)) {
+          io.err(m.caseAddEncrypted);
+          emit('error', { code: 'usage', message: m.caseAddEncrypted });
+          return EXIT.usage;
+        }
         for (const capture of c.args) {
           await requireOcflCase(c.target);
           const r = await importCapture(c.target, capture, { copied: true, ...who, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }), ...(lists === undefined ? {} : { lists }), ...(c.withPrivateRecord === true ? { withPrivateRecord: true } : {}) });
@@ -1743,7 +1752,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           // Locked into the encrypted case and removed from the working
           // folder at once; a failure is reported and the capture is kept.
           try {
-            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists) } : {}), ...(options.trustedList ? { lists: indexLists } : {}), ...(caseSigned === undefined ? {} : { fingerprint: caseSigned }), ...(casePin === undefined ? {} : { pin: casePin }) });
+            const r = await appendToEncryptedCase(options.caseDir, bundle.folder, { ...(options.collector === undefined ? {} : { actor: options.collector }), ...(options.performerRole === undefined ? {} : { performerRole: options.performerRole }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists, options.timestampAll) } : {}), ...(options.trustedList ? { lists: indexLists } : {}), ...(caseSigned === undefined ? {} : { fingerprint: caseSigned }), ...(casePin === undefined ? {} : { pin: casePin }) });
             if (r.pin !== undefined && r.pin.fingerprint === caseSigned) {
               casePin = r.pin;
               // The capture is in the case already; a pin that cannot be

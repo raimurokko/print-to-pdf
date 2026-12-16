@@ -27,6 +27,7 @@ import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCas
 import { createDevice, deviceFingerprint, setActiveDevice, unlockDevice, type DeviceKey } from '../src/device.ts';
 import { run } from '../src/run.ts';
 import { readAnyCase } from '../src/caseops.ts';
+import { caseReportInput } from '../src/casereport.ts';
 import { saveBundle } from '../src/writer.ts';
 
 let root = '';
@@ -182,6 +183,9 @@ describe('device signatures and key-holder events in encrypted cases', () => {
     const check = await checkCase(opened);
     assert.equal(check.ok, true, check.problem);
     assert.deepEqual(check.signatures?.unconfirmedRegister, [5, 6]);
+    // The case report lists the unconfirmed register as a hint on its cover.
+    const report = await caseReportInput(opened, { locale: 'de' });
+    assert.ok(['#5', '#6'].every((n) => report.check.problems.some((p) => p.startsWith(`${n}: Geräte-Register nicht durch eine Signatur der Akte bestätigt`))), JSON.stringify(report.check.problems));
     assert.equal((await checkSeal(locked)).ok, true);
   });
 

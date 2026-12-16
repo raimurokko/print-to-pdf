@@ -789,6 +789,12 @@ export interface CaseDeviceReport {
   readonly unregistered: ReadonlyArray<{ readonly deviceId: string; readonly fingerprint: string }>;
   /** Signed lines that do not count (revoked device, other key). */
   readonly problems: readonly string[];
+  /**
+   * Case-log events whose device signature was checked and counts, so a
+   * report may say "signed by" only for these (the line's own device field
+   * is just a statement).
+   */
+  readonly verifiedLogLines: readonly number[];
 }
 
 /**
@@ -807,22 +813,28 @@ export function deviceReport(events: readonly CaseEvent[], signed: ReadonlyArray
   const out = [...problems];
   const unregistered = new Map<string, string>();
   const revocationOf = new Map(events.filter((e) => e.action === 'device-revoked').map((e) => [e.seq, e.revokedDevice]));
+  const verified: number[] = [];
   for (const line of signed) {
+    const before = out.length;
+    look(line);
+    if (line.where === 'case log' && out.length === before) verified.push(line.seq);
+  }
+  function look(line: (typeof signed)[number]): void {
     const device = register.get(line.deviceId);
     // A device may sign its own revocation (the key holders' signature is
     // what makes that line count).
-    if (line.where === 'case log' && revocationOf.get(line.seq) === line.deviceId) continue;
+    if (line.where === 'case log' && revocationOf.get(line.seq) === line.deviceId) return;
     if (device !== undefined && line.fingerprint !== deviceFingerprint(device)) {
       out.push(`${line.where} event ${line.seq}: signed with a key other than the registered one`);
-      continue;
+      return;
     }
     // In the case log, order decides: a line before the key holders'
     // revocation line came first (hash chain). Chains are held against the
     // revocation's time-stamp, or its stated time if it has none.
-    if (line.where === 'case log' && device?.revoked !== undefined && line.seq < device.revoked.seq) continue;
+    if (line.where === 'case log' && device?.revoked !== undefined && line.seq < device.revoked.seq) return;
     if (line.where === 'case log' && device?.revoked !== undefined && line.seq > device.revoked.seq) {
       out.push(`${line.where} event ${line.seq}: signed by a revoked device after its revocation`);
-      continue;
+      return;
     }
     const cutoff = device?.revoked === undefined ? undefined : logStampAt.get(device.revoked.seq)?.toISOString();
     const standing = deviceStanding(device, line.provenAt?.toISOString(), cutoff);
@@ -831,7 +843,7 @@ export function deviceReport(events: readonly CaseEvent[], signed: ReadonlyArray
     else if (standing === 'unproven') out.push(`${line.where} event ${line.seq}: signed by a revoked device, and no time-stamp shows it was before the revocation`);
   }
   const all = [...register.values()];
-  return { registered: all.length, revoked: all.filter((d) => d.revoked !== undefined).length, signedLines: signed.length, unregistered: [...unregistered].map(([deviceId, fingerprint]) => ({ deviceId, fingerprint })), problems: out };
+  return { registered: all.length, revoked: all.filter((d) => d.revoked !== undefined).length, signedLines: signed.length, unregistered: [...unregistered].map(([deviceId, fingerprint]) => ({ deviceId, fingerprint })), problems: out, verifiedLogLines: verified };
 }
 
 /**

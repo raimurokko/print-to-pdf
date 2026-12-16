@@ -17,6 +17,7 @@ import { after, before, describe, it } from 'node:test';
 import { caseDevice, checkCase, guardPlainCase, initCase, removeOrNote, signPlainCase } from '../src/case.ts';
 import { createDevice, DeviceError, deviceFingerprint, readDeviceRecord, setActiveDevice, unlockDevice, type DeviceKey } from '../src/device.ts';
 import { PlainSignError } from '../src/plainsign.ts';
+import { caseReportInput } from '../src/casereport.ts';
 import { readPin } from '../src/casesign.ts';
 import { checkCustodyStamps } from '../src/check.ts';
 import { withLineSignature } from '../src/device.ts';
@@ -101,21 +102,47 @@ describe('signed unencrypted case with a device register', () => {
     const sigFile = join(dir(), 'case-log-signatures', '3.dsig');
     const good = await readFile(sigFile, 'utf8');
     const parsed = JSON.parse(good) as { lineSha256: string };
+    // Every manipulation is undone in "finally", so a failing assertion here
+    // never leaves the case broken for the tests that follow.
     await writeFile(sigFile, JSON.stringify({ ...parsed, lineSha256: 'a'.repeat(64) }));
-    const bad = await checkCase(dir());
-    assert.equal(bad.ok, false);
-    assert.match(bad.devices?.problems.join(' ') ?? '', /event 3: device signature not valid/u);
-    await writeFile(sigFile, good);
+    try {
+      const bad = await checkCase(dir());
+      assert.equal(bad.ok, false);
+      assert.match(bad.devices?.problems.join(' ') ?? '', /event 3: device signature not valid/u);
+      // The report names the finding on its cover; only rows whose device
+      // signature counts say "signed by", the broken one merely names it.
+      const report = await caseReportInput(dir(), { locale: 'de' });
+      assert.equal(report.check.ok, false);
+      assert.ok(report.check.problems.some((p) => p.startsWith('Gerätesignatur zählt nicht:') && p.includes('event 3')), JSON.stringify(report.check.problems));
+      const row3 = report.events.find((e) => e.seq === 3);
+      assert.equal(row3?.signedBy, undefined);
+      assert.ok(row3?.namesDevice?.includes('Laptop A') === true);
+      assert.ok(report.events.find((e) => e.seq === 2)?.signedBy?.includes('Laptop A') === true);
+    } finally {
+      await writeFile(sigFile, good);
+    }
+    // A missing signature file is treated the same way.
+    await rm(sigFile);
+    try {
+      const report = await caseReportInput(dir(), { locale: 'en' });
+      assert.equal(report.events.find((e) => e.seq === 3)?.signedBy, undefined);
+    } finally {
+      await writeFile(sigFile, good);
+    }
     const stFile = join(dir(), 'signatures', '2.json');
     const st = await readFile(stFile, 'utf8');
     await writeFile(stFile, st.replace('"seq":2', '"seq":3'));
-    const changed = await checkCase(dir());
-    assert.equal(changed.ok, false);
-    // The changed file is ignored like a leftover, so the register line has
-    // no statement any more.
-    assert.equal(changed.signatures?.leftovers, 1);
-    assert.match(changed.signatures?.problems.join(' ') ?? '', /line 2: a key-holder line without its signature/u);
-    await writeFile(stFile, st);
+    try {
+      const changed = await checkCase(dir());
+      assert.equal(changed.ok, false);
+      // The changed file is ignored like a leftover, so the register line
+      // has no statement any more.
+      assert.equal(changed.signatures?.leftovers, 1);
+      assert.match(changed.signatures?.problems.join(' ') ?? '', /line 2: a key-holder line without its signature/u);
+      assert.ok((await caseReportInput(dir(), { locale: 'en' })).check.problems.some((p) => p.startsWith('signature of the case: line 2')));
+    } finally {
+      await writeFile(stFile, st);
+    }
     assert.equal((await checkCase(dir())).ok, true);
   });
 

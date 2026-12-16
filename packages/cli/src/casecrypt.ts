@@ -35,7 +35,7 @@ import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
 import { Decrypter } from 'age-encryption';
 import { split } from 'shamir-secret-sharing';
-import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, checkCaseLog, deviceRecordProblem, deviceRegister, deviceSignatureProblem, formatIsoWithOffset, isBundleFolderName, isDeviceId, localOffsetMinutes, MANIFEST_NAME, nextCaseLine, nextCaseLineAfter, parseSelectorsFile, type CaseEvent, type CaseMember, type DeviceRecord, type DeviceSignature } from '@print-to-pdf/core';
+import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, checkCaseLog, deviceRecordProblem, deviceRegister, deviceSignatureProblem, formatIsoWithOffset, isBundleFolderName, isDeviceId, localOffsetMinutes, MANIFEST_NAME, nextCaseLine, nextCaseLineAfter, parseSelectorsFile, checkCustody, custodyFileName, MAX_EVENT_STAMPS, type CaseEvent, type CaseMember, type PerformerRole, type DeviceRecord, type DeviceSignature } from '@print-to-pdf/core';
 import { appendToPlainLog, CaseError, checkCase, deviceInput, onlyDeviceFindings, readCase, transferInput, type CaseFields, type DeviceOptions } from './case.ts';
 import { activeDevice, CASE_SIGNATURE_FOLDER, deviceRecordName, lineSignatureName, signLine, type DeviceKey } from './device.ts';
 import { fileKeyOf, KeyError, lockFile, lockWithKey, makeKey, newKey, openWithKey, parseRecipient, publicFileOf, recipientId, type Envelope, type OpeningKeys, type PublicRecipient } from './casekeys.ts';
@@ -585,8 +585,10 @@ async function openInto(target: string, caseId: string, sealText: readonly strin
     if (!isSelectorListOf(selectors, caseId)) throw new CryptError('broken', `${SELECTORS_AGE}: not the selector list of this case`);
     await writeFile(join(target, SELECTORS_PLAIN), selectors, { flag: 'wx', mode: 0o600 });
   }
-  // Only real time-stamp files are taken over (no system files or links).
-  for (const n of (await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[])).filter((x) => /^\d+\.tsr$/u.test(x))) {
+  // Only real time-stamp files are taken over (no system files or links):
+  // the main stamp of each event, further authorities' stamps and stamps
+  // added later.
+  for (const n of (await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[])).filter((x) => /^\d+(\.[2-9]|\.late)?\.tsr$/u.test(x))) {
     const info = await lstat(join(dir, SEAL_STAMPS, n)).catch(() => undefined);
     if (info?.isFile() !== true) continue;
     await mkdir(join(target, CASE_STAMP_FOLDER), { recursive: true });
@@ -698,8 +700,11 @@ async function appendUnlocked(
   capture: string,
   options: {
     readonly actor?: string;
+    /** Part the actor played (see PERFORMER_ROLES), as with unencrypted cases. */
+    readonly performerRole?: PerformerRole;
     readonly now?: Date;
-    readonly stamp?: (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>;
+    /** Main stamp, and with --timestamp-all those of further authorities. */
+    readonly stamp?: (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date; readonly extra?: readonly Uint8Array[] } | undefined>;
     readonly lists?: TrustedLists;
     /** Fingerprint the case must have (pinned on this device or given). */
     readonly fingerprint?: string;
@@ -740,6 +745,11 @@ async function appendUnlocked(
   // too, so whether the device may write here is shown when the case is
   // opened and checked, not here.
   const key = activeDevice();
+  // As in unencrypted cases, the event names the head of the capture's
+  // chain, so a chain cut back or rewritten later shows in the opened case.
+  const chainText = await readFile(join(capture, '..', custodyFileName(folder)), 'utf8').catch(() => undefined);
+  const chainCheck = chainText === undefined ? undefined : await checkCustody(chainText, { captureId });
+  const head = chainCheck?.ok === true ? chainCheck.events[chainCheck.events.length - 1] : undefined;
   const next = await nextCaseLineAfter({ seq: events.length, sha256: lastEvent.eventSha256 }, members, {
     at: formatIsoWithOffset(now, localOffsetMinutes(now)),
     caseId: info.caseId,
@@ -747,6 +757,8 @@ async function appendUnlocked(
     member: { captureId, manifestSha256: sha(manifest), folder },
     ...(options.actor === undefined ? {} : { actor: options.actor }),
     ...(key === undefined ? {} : { device: key.record.deviceId }),
+    ...(options.performerRole === undefined ? {} : { performerRole: options.performerRole }),
+    ...(head === undefined ? {} : { custodyHead: { seq: head.seq, sha256: head.sha256 } }),
   });
   const event = JSON.parse(next.line) as CaseEvent;
   const side = join(capture, '..');
@@ -766,7 +778,7 @@ async function appendUnlocked(
   }
   // The time-stamp is fetched before anything is written, so a slow or
   // interrupted request leaves the case untouched.
-  let stamp: { readonly response: Uint8Array; readonly genTime: Date } | undefined;
+  let stamp: { readonly response: Uint8Array; readonly genTime: Date; readonly extra?: readonly Uint8Array[] } | undefined;
   let stampFailed = false;
   if (options.stamp !== undefined) {
     stamp = await options.stamp(new TextEncoder().encode(next.line)).catch(() => undefined);
@@ -795,6 +807,15 @@ async function appendUnlocked(
       await writeFile(tmp, stamp.response, { flag: 'wx', mode: 0o644 });
       await rename(tmp, join(dir, SEAL_STAMPS, `${event.seq}.tsr`));
       stampedAt = stamp.genTime;
+      // Further authorities' stamps (--timestamp-all) go next to it; one
+      // that cannot be written is skipped, the main stamp decides.
+      for (const [i, more] of (stamp.extra ?? []).slice(0, MAX_EVENT_STAMPS - 1).entries()) {
+        const name = `${event.seq}.${i + 2}.tsr`;
+        const extraTmp = join(dir, SEAL_STAMPS, `${name}.${randomUUID()}.tmp`);
+        await writeFile(extraTmp, more, { flag: 'wx', mode: 0o644 })
+          .then(() => rename(extraTmp, join(dir, SEAL_STAMPS, name)))
+          .catch(() => rm(extraTmp, { force: true }));
+      }
     } catch {
       stampFailed = true;
     }

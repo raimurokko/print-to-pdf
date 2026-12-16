@@ -119,12 +119,22 @@ describe('case report page', () => {
   });
 
   it('names custody events in plain words, with escaped recipient and place', () => {
-    const events = [{ seq: 3, at: '2026-12-15T10:00:00+01:00', action: 'handed-over', actor: 'Kim', target: 'Lab <B>', location: 'Room "2"', members: 1, stamped: true }, { seq: 4, at: '2026-12-15T11:00:00+01:00', action: 'role-assigned', target: 'Sam', members: 1, stamped: false }];
+    const events = [{ seq: 3, at: '2026-12-15T10:00:00+01:00', action: 'handed-over', actor: 'Kim', target: 'Lab <B>', location: 'Room "2"', members: 1, stamped: true }, { seq: 4, at: '2026-12-15T11:00:00+01:00', action: 'role-assigned', actor: 'Sam', performerRole: 'custodian', members: 1, stamped: false }, { seq: 5, at: '2026-12-15T12:00:00+01:00', action: 'received', actor: 'Lab', answers: 3, members: 1, stamped: false }, { seq: 6, at: '2026-12-15T12:30:00+01:00', action: 'custody', folder: 'x__ptp', members: 1, stamped: false }];
     const en = caseReportHtml(input({ events }));
-    assert.ok(en.includes('handed over') && en.includes('role assigned'));
+    assert.ok(en.includes('handed over') && en.includes('role assigned') && en.includes('Sam'));
+    assert.ok(en.includes('answers hand-over #3') && en.includes('x__ptp'), 'receipt names its hand-over, custody row its capture');
     assert.ok(en.includes('to: Lab &lt;B&gt;') && en.includes('place: Room &quot;2&quot;'));
     const de = caseReportHtml(input({ locale: 'de', events }));
     assert.ok(de.includes('übergeben') && de.includes('an: Lab &lt;B&gt;') && de.includes('Ort: Room'));
+  });
+
+  it('names device events with the device, the reason and the owner', () => {
+    const events = [{ seq: 2, at: '2026-12-16T10:00:00+01:00', action: 'device-added', device: 'Phone A (ptp-dfp1-abcd)', owner: 'Team <B>', members: 0, stamped: true }, { seq: 3, at: '2026-12-16T11:00:00+01:00', action: 'device-revoked', device: 'Phone A (ptp-dfp1-abcd)', reason: 'lost', members: 0, stamped: true }];
+    const de = caseReportHtml(input({ locale: 'de', events }));
+    assert.ok(de.includes('Gerät eingetragen') && de.includes('Gerät gesperrt') && de.includes('(verloren)'));
+    assert.ok(de.includes('gehört: Team &lt;B&gt;') && !de.includes('an: Team'), 'the owner is not shown as a recipient');
+    const en = caseReportHtml(input({ events }));
+    assert.ok(en.includes('device registered') && en.includes('device: Phone A (ptp-dfp1-abcd)') && en.includes('(lost)'));
   });
 
   it('carries the strictest marking and shows failed checks', () => {
