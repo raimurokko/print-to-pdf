@@ -157,7 +157,7 @@ export interface CliMessages {
   readonly caseOpenedPlain: (target: string, members: number) => string;
   readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseKeyWritten: (file: string, recipient: string) => string;
-  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store', detail: string) => string;
+  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked', detail: string) => string;
   readonly destroyStamped: (time: string) => string;
   readonly destroyStampFailed: string;
   readonly destroyUnfinished: string;
@@ -184,6 +184,10 @@ export interface CliMessages {
   readonly caseOpenStoppedNoCopy: (target: string) => string;
   /** On a stop signal: entries in the target the tool did not make (or that changed) stay and are named. */
   readonly caseStopLeft: (target: string, left: readonly string[]) => string;
+  /** On a stop signal: taking back could not finish, the marker stays. */
+  readonly caseStopIncomplete: (target: string) => string;
+  /** The storage folder of a case stored in OCFL is gone. */
+  readonly caseStorageMissing: (folder: string) => string;
   readonly caseOpenMaybeRecorded: (source: string) => string;
   readonly chainLeftoversSetAside: (files: readonly string[]) => string;
   /** "case open" could not write its event (why: reason and detail, not translated). */
@@ -636,6 +640,7 @@ const de: CliMessages = {
       'signing-key-swapped': `Der Signaturschlüssel in case.json passt nicht zum verschlüsselten Schlüssel der Akte. Jemand hat ihn ausgetauscht. Nichts wurde signiert.`,
       'state-changed': `Der öffentliche Teil der Akte wurde geändert (${detail}), verglichen mit dem, was der verschlüsselte Signaturschlüssel festhält. Nichts wurde signiert.`,
       signature: `${SIGNATURE_DE[detail] ?? detail} Nichts wurde geändert.`,
+      locked: `Ein anderer Lauf ändert die Akte gerade (Sperrdatei ${detail} im Akten-Ordner). Bitte versuchen Sie es gleich noch einmal. Läuft kein anderer Lauf mehr, übernimmt der nächste Lauf die Sperre: sofort, wenn sie von diesem Rechner und einem beendeten Prozess stammt, sonst nach spätestens 15 Minuten.`,
       'work-left': `In der Akte liegen noch unverschlüsselte Arbeitsordner von fehlgeschlagenen Erfassungen: ${detail}. Bitte erst ansehen und entfernen (oder neu erfassen); sonst blieben sie nach dem Löschen lesbar.`,
     })[reason],
   badSearch: 'Für search: zuerst den Suchbegriff (in Anführungszeichen, wenn er Leerzeichen hat), dann optional Ordner oder --case <Akte>. --limit ist eine Zahl von 1 bis 1000.',
@@ -689,6 +694,8 @@ const de: CliMessages = {
   caseOpenRecorded: (action, seq) => `Das Öffnen steht jetzt im Protokoll der verschlüsselten Akte (Ereignis ${seq}: ${action}, signiert).`,
   caseOpenNoCopy: (target) => `Die offene Kopie konnte aber nicht angelegt werden (Grund folgt): ${target}`,
   caseOpenStoppedNoCopy: (target) => `Abgebrochen. Die offene Kopie wurde nicht angelegt: ${target}`,
+  caseStopIncomplete: (target) => `Abgebrochen. Das Zurücknehmen ist nicht ganz gelungen; die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen: ${target}`,
+  caseStorageMissing: (folder) => `Der Speicherordner fehlt: ${folder}`,
   caseStopLeft: (target, left) => `Abgebrochen. Was das Werkzeug angelegt hatte, wurde zurückgenommen. Diese Einträge in ${target} hat es nicht angelegt (oder sie wurden seitdem geändert); sie bleiben deshalb liegen: ${left.join(', ')}`,
   caseOpenMaybeRecorded: (source) => `Abgebrochen. Das Öffnen steht womöglich schon im Protokoll der verschlüsselten Akte; eine offene Kopie wurde nicht angelegt. Prüfen mit: case check ${source}`,
   chainLeftoversSetAside: (files) => `Nicht in die Akte übernommen: Zeitstempel bzw. Signaturen, die zu keiner Zeile der Verwahrkette gehören (Rest eines abgebrochenen Laufs). Sie bleiben, wo sie sind: ${files.join(', ')}`,
@@ -1154,6 +1161,7 @@ const en: CliMessages = {
       'signing-key-swapped': `The signing key in case.json does not match the encrypted key of the case. Someone swapped it. Nothing was signed.`,
       'state-changed': `The public part of the case was changed (${detail}), compared with what the encrypted signing key records. Nothing was signed.`,
       signature: `${SIGNATURE_EN[detail] ?? detail} Nothing was changed.`,
+      locked: `Another run is changing the case right now (lock file ${detail} in the case folder). Please try again in a moment. If no other run is active any more, the next run takes over the lock: at once if it comes from this computer and a process that has ended, otherwise after 15 minutes at the latest.`,
       'work-left': `The case still holds unencrypted working folders from failed captures: ${detail}. Please look at them and remove them (or capture again) first; otherwise they would stay readable after the destruction.`,
     })[reason],
   badSearch: 'For search: first the search term (in quotes if it has spaces), then optionally folders or --case <case>. --limit is a number from 1 to 1000.',
@@ -1207,6 +1215,8 @@ const en: CliMessages = {
   caseOpenRecorded: (action, seq) => `The opening is now in the log of the encrypted case (event ${seq}: ${action}, signed).`,
   caseOpenNoCopy: (target) => `But the open copy could not be made (reason below): ${target}`,
   caseOpenStoppedNoCopy: (target) => `Stopped. The open copy was not made: ${target}`,
+  caseStopIncomplete: (target) => `Stopped. Taking back did not fully work; the marker .incomplete stays, and every command refuses the folder until you clean it up: ${target}`,
+  caseStorageMissing: (folder) => `The storage folder is missing: ${folder}`,
   caseStopLeft: (target, left) => `Stopped. What the tool had made was taken back. It did not make these entries in ${target} (or they were changed since), so they stay where they are: ${left.join(', ')}`,
   caseOpenMaybeRecorded: (source) => `Stopped. The opening may already be in the log of the encrypted case; no open copy was made. Check with: case check ${source}`,
   chainLeftoversSetAside: (files) => `Not taken into the case: time-stamps or signatures that belong to no line of the chain of custody (left by a run that was stopped). They stay where they are: ${files.join(', ')}`,

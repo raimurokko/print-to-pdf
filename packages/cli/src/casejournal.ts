@@ -256,7 +256,9 @@ async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>): Promise<
     const info = await lstat(lock).catch(() => undefined);
     if (info !== undefined && !info.isFile()) throw new CryptError('broken', `${LOCK_FILE} is not a plain file`);
     const age = info === undefined || (await heldByDeadProcess(lock)) ? STALE_LOCK_MS : Date.now() - info.mtimeMs;
-    if (age < STALE_LOCK_MS) throw new CryptError('broken', 'another run is changing this case right now; please try again in a moment');
+    // A lock another run may still hold is no fault of the case: its own
+    // reason lets the message say so plainly instead of blaming the case.
+    if (age < STALE_LOCK_MS) throw new CryptError('locked', LOCK_FILE);
     await rm(lock, { force: true });
     await writeFile(lock, body, { flag: 'wx', mode: 0o644 });
   }

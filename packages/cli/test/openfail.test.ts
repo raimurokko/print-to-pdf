@@ -17,12 +17,12 @@ import { spawn } from 'node:child_process';
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
 import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, custodyFileName, custodyStampFolder, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { cliMessages } from '../src/messages.ts';
 import type { MoveFs } from '../src/ocflcase.ts';
-import { run, type RunHooks } from '../src/run.ts';
+import { moveFailedError, run, type RunHooks } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
 
 let root = '';
@@ -94,17 +94,20 @@ async function withTemp<T>(body: (temp: string) => Promise<T>): Promise<T> {
 
 /** The real file system steps, with every placement into the target failing with ENOSPC (test helper). */
 function placementFails(): MoveFs {
-  const full = (path: string): never => {
-    const e: NodeJS.ErrnoException = new Error(`ENOSPC: injected, ${path}`);
+  // As Node reports a failed link or rename: the source as path, the
+  // new name as dest.
+  const full = (path: string, dest: string): never => {
+    const e: NodeJS.ErrnoException & { dest?: string } = new Error(`ENOSPC: injected, ${path} -> ${dest}`);
     e.code = 'ENOSPC';
     e.path = path;
+    e.dest = dest;
     throw e;
   };
   return {
     mkdir: async (p, o) => mkdir(p, o),
     writeFile: async (p, d, o) => writeFile(p, d, o),
-    rename: async (a) => full(a),
-    link: async (a) => full(a),
+    rename: async (a, b) => full(a, b),
+    link: async (a, b) => full(a, b),
     rm: async (p, o) => rm(p, o),
     rmdir: async (p) => rmdir(p),
     unlink: async (p) => unlink(p),
@@ -159,7 +162,11 @@ describe('an opening that fails after it was recorded', () => {
       assert.equal(await events(locked), before + 1);
       assert.match(r.text, /The opening is now in the log of the encrypted case/u, r.text);
       assert.ok(r.text.includes(`But the open copy could not be made (reason below): ${target}`), r.text);
-      assert.match(r.text, /The move or opening failed .*: \/\S+ \(ENOSPC\)/u, `move-failed with a path: ${r.text}`);
+      // The place in the target that could not be written is named (any
+      // system's spelling of the path), not the working folder.
+      assert.match(r.text, /The move or opening failed/u, r.text);
+      assert.ok(r.text.includes(`${resolve(target)}${sep}`) && r.text.includes('(ENOSPC)'), `move-failed names the target: ${r.text}`);
+      assert.doesNotMatch(r.text, /\.ptp-move-/u, 'not the working folder');
       assert.equal(await exists(join(target, '.incomplete')), false, 'no marker left');
       assert.deepEqual(await readdir(temp), []);
     });
@@ -279,5 +286,15 @@ describe('the JSON output of case add', () => {
     const added = json.find((e) => e.event === 'case');
     assert.ok(added !== undefined, r.out);
     assert.deepEqual(added.setAside, [`${custodyStampFolder(basename(loose))}/${lines + 1}.dsig`]);
+  });
+});
+
+describe('a system error without a file name', () => {
+  it('names the folder being written instead', () => {
+    const e: NodeJS.ErrnoException = new Error('ENOSPC: no space left');
+    e.code = 'ENOSPC';
+    const named = moveFailedError(e, '/some/folder') as Error & { reason?: string };
+    assert.equal(named.reason, 'move-failed');
+    assert.equal(named.message, '/some/folder (ENOSPC)');
   });
 });

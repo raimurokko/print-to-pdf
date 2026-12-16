@@ -214,9 +214,10 @@ const LINE_WRITING_SUBS: ReadonlySet<string> = new Set(['init', 'add', 'remove',
  *   when the cause is the disk the copy goes to, and a reason without a
  *   place does not tell the user which disk to look at.
  * Security/quality: The tool's own errors pass unchanged; only a path the
- *   tool chose itself is added, nothing from the case's contents.
+ *   tool chose itself is added, nothing from the case's contents. Exported
+ *   for its tests only.
  */
-function moveFailedError(error: unknown, where: string): unknown {
+export function moveFailedError(error: unknown, where: string): unknown {
   const e = error as NodeJS.ErrnoException;
   if (error instanceof CaseError || error instanceof CryptError || typeof e?.code !== 'string') return error;
   return new CaseError('move-failed', `${e.path ?? where} (${e.code})`);
@@ -293,12 +294,14 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   };
   if (options.json) io = { out: streams.err, err: streams.err };
   // What: Names the entries a move or an opening left in its target when it
-  //   was stopped by a signal (it did not make them, or they changed).
+  //   was stopped by a signal (it did not make them, or they changed), and
+  //   says so when taking back could not finish (the marker stays).
   // Why: Taking back on Ctrl+C never removes them, so the user must learn
   //   what stays; the process ends right after, so it writes at once.
   // Security/quality: Written straight to the error output, nothing else.
-  const stopLeft = (target: string, left: readonly string[]): void => {
-    writeSync(2, `${m.caseStopLeft(target, left)}\n`);
+  const stopLeft = (target: string, left: readonly string[], incomplete: boolean): void => {
+    if (incomplete) writeSync(2, `${m.caseStopIncomplete(target)}\n`);
+    if (left.length > 0) writeSync(2, `${m.caseStopLeft(target, left)}\n`);
   };
   if (options.help) {
     io.out(m.usage);
@@ -765,8 +768,18 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         });
         let opened: Awaited<ReturnType<typeof openAndRecord>>;
         try {
-          const claim = await claimCaseTarget(resolve(finalTarget), hooks.moveFs);
-          let forgetClaim = onSignal(() => releaseCaseTargetSync(claim, hooks.moveFs));
+          // The signal step is in place before the marker is written and
+          // learns of the claim the moment the marker exists.
+          let claimed: Awaited<ReturnType<typeof claimCaseTarget>> | undefined;
+          let forgetClaim = onSignal(() => {
+            if (claimed !== undefined) releaseCaseTargetSync(claimed, hooks.moveFs);
+          });
+          const claim = await claimCaseTarget(resolve(finalTarget), hooks.moveFs, (c) => {
+            claimed = c;
+          }).catch((error: unknown) => {
+            forgetClaim();
+            throw error;
+          });
           const openTmp = await mkdtemp(join(tmpdir(), 'ptp-case-'));
           const forgetOpen = removeOnSignal(openTmp);
           try {
@@ -852,7 +865,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // An older case (folder layout) is copied into a new case stored in
         // OCFL; the old folder stays until the user removes it.
         const passphrase = c.signingPassphrase === undefined ? undefined : (await readSecret(c.signingPassphrase, env)).value;
-        const r = await importLegacyCase(c.target, c.args[0] as string, { ...(lists === undefined ? {} : { lists }), ...(passphrase === undefined ? {} : { signingPassphrase: passphrase }), env, note: 'Moved into OCFL storage (case migrate)', onStopLeft: stopLeft });
+        const r = await importLegacyCase(c.target, c.args[0] as string, { ...(lists === undefined ? {} : { lists }), ...(passphrase === undefined ? {} : { signingPassphrase: passphrase }), env, note: 'Moved into OCFL storage (case migrate)', onStopLeft: stopLeft, ...(hooks.moveFs === undefined ? {} : { fs: hooks.moveFs }) });
         io.out(m.caseMigrated(c.target, c.args[0] as string, r.members, r.events));
         if (r.setAside.length > 0) io.err(m.chainLeftoversSetAside(r.setAside));
         if (r.fingerprint !== undefined) io.out(m.plainSigned(r.fingerprint, r.events, false));
@@ -865,6 +878,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         else {
           io.err(m.caseCheckBad);
           if (r.incomplete === true) io.err(`        ${m.caseProblem('incomplete', c.target)}`);
+          else if (r.storageMissing !== undefined) io.err(m.caseCheckDetail('storage', m.caseStorageMissing(r.storageMissing)));
           else if (r.problem !== undefined) io.err(m.caseCheckDetail('log', r.problem));
           for (const f of r.missing) io.err(m.caseCheckDetail('missing', f));
           for (const f of r.unlisted) io.err(m.caseCheckDetail('unlisted', f));
@@ -898,6 +912,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           ok: r.ok,
           ...(r.incomplete === true ? { incomplete: true } : {}),
           ...(r.problem === undefined ? {} : { problem: r.problem }),
+          ...(r.storageMissing === undefined ? {} : { storageMissing: r.storageMissing }),
           members: r.members,
           events: r.events,
           ...(r.root === undefined ? {} : { root: r.root }),

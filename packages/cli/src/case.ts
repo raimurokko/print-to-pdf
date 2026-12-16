@@ -623,6 +623,8 @@ export interface CaseCheck {
   readonly members: number;
   readonly root?: string;
   readonly problem?: string;
+  /** The storage folder of a case stored in OCFL, if it is gone. */
+  readonly storageMissing?: string;
   /** Members whose folder is missing (removed without an event). */
   readonly missing: readonly string[];
   /** Capture folders in the case that the log does not list. */

@@ -4,7 +4,8 @@
  *   signal only while it is still this run's own, a lock of a process that
  *   no longer runs on this computer is taken over at once, and any other
  *   lock (a live process, also one of another user; another computer; an
- *   unreadable lock) is taken over only after 15 minutes.
+ *   unreadable lock) is taken over only after 15 minutes. The refusal
+ *   says so in plain words (German and English) without blaming the case.
  * Why: A lock left behind made every later step say "another run is
  *   changing this case" for 15 minutes, which was not true; a garbled lock
  *   even blocked the case for good; and giving free or taking over a lock
@@ -20,6 +21,8 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { withCaseLock } from '../src/casejournal.ts';
+import { CryptError } from '../src/caseformat.ts';
+import { cliMessages } from '../src/messages.ts';
 
 let root = '';
 const CHILD = join(import.meta.dirname, 'support', 'lock-child.ts');
@@ -110,7 +113,15 @@ async function stop(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signal
   });
 }
 
-const refused = (e: unknown): boolean => /another run is changing this case right now/u.test((e as Error).message);
+/**
+ * What: Tells whether an error is the refusal for a lock another run may
+ *   still hold (test helper).
+ * Why: The refusal has its own reason, so the message never blames the
+ *   case for a lock.
+ * Security/quality: Checks the reason, not the wording, so a change of the
+ *   text cannot hide a wrong reason.
+ */
+const refused = (e: unknown): boolean => e instanceof CryptError && e.reason === 'locked';
 
 /** Sets the change time of the lock to 20 minutes ago, past the 15-minute limit (test helper). */
 async function makeOld(dir: string): Promise<void> {
@@ -119,6 +130,27 @@ async function makeOld(dir: string): Promise<void> {
 }
 
 describe('the lock of an encrypted case', () => {
+  it('is refused with a message in plain words that does not blame the case', async () => {
+    const dir = await folder('message');
+    await lockOf(dir, 1, `${hostname()}-elsewhere`);
+    const error = await withCaseLock(dir, async () => 'ok').then(() => undefined, (e: unknown) => e);
+    assert.ok(refused(error), 'refused because of the lock');
+    const { reason, message } = error as CryptError;
+    const de = cliMessages('de').cryptProblem(reason, message);
+    const en = cliMessages('en').cryptProblem(reason, message);
+    for (const text of [de, en]) {
+      assert.doesNotMatch(text, /nicht unversehrt|not intact|another run is changing/u, text);
+      assert.match(text, /\.lock/u, text);
+      assert.match(text, /15/u, text);
+    }
+    assert.match(de, /anderer Lauf ändert die Akte gerade/u);
+    assert.match(de, /gleich noch einmal/u);
+    assert.match(de, /sofort, wenn sie von diesem Rechner und einem beendeten Prozess stammt/u);
+    assert.match(en, /Another run is changing the case right now/u);
+    assert.match(en, /try again in a moment/u);
+    assert.match(en, /at once if it comes from this computer and a process that has ended/u);
+  });
+
   it('is given free when its run is stopped by a signal', { ...CHILD_TEST, skip: NO_SIGNALS }, async () => {
     const dir = await folder('signal');
     const child = await holdLock(dir);

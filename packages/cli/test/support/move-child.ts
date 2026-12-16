@@ -18,8 +18,8 @@ import { stepFs } from './stepfs.ts';
 const [source, target, stopAt, failSyncAt, after] = process.argv.slice(2) as [string, string, string, string | undefined, string | undefined];
 
 await importLegacyCase(source, target, {
-  fs: stepFs(Number(stopAt), failSyncAt === undefined ? 0 : Number(failSyncAt), after === 'after'),
+  fs: stepFs(/^\d+$/u.test(stopAt) ? Number(stopAt) : stopAt, failSyncAt === undefined ? 0 : Number(failSyncAt), after === 'after'),
   // Entries left on a stop signal are written out, so the parent sees them.
-  onStopLeft: (t, left) => writeSync(2, `left in ${t}: ${left.join(', ')}\n`),
+  onStopLeft: (t, left, incomplete) => writeSync(2, `${incomplete ? `incomplete ${t}\n` : ''}${left.length > 0 ? `left in ${t}: ${left.join(', ')}\n` : ''}`),
 });
 process.stdout.write('done\n');
