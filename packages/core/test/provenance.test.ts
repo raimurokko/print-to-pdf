@@ -199,6 +199,10 @@ describe('role check (recorded, not enforced)', () => {
       ev(5, 'note'),
       ev(6, 'role-revoked', 'A', 'investigator'),
       ev(7, 'added', 'A', 'investigator'),
+      // Written by the tool or for a key holder: never a role hint.
+      ev(8, 'opened-read'),
+      ev(9, 'rekeyed'),
+      ev(10, 'device-added'),
     ];
     const hints = roleHints(events);
     assert.deepEqual(hints.map((h) => [h.seq, h.kind]), [[4, 'not-assigned'], [5, 'no-actor'], [7, 'not-assigned']]);

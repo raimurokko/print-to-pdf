@@ -553,7 +553,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
         if (r.unlisted !== undefined) io.err(m.unlistedFiles(r.unlisted.join(', ')));
         if (ok && k.given !== undefined && sig?.state === 'valid' && sig.fingerprint === k.given) await remember(c.target, k.given, options.replacePin);
-        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid } });
+        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }) } });
         return ok ? EXIT.ok : EXIT.someFailed;
       }
       // Secrets are read once, from references only, and never printed.
@@ -722,7 +722,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (r.stamps.invalid > 0) io.err(m.caseCheckDetail('stamps', String(r.stamps.invalid)));
           for (const f of r.custodyMismatch ?? []) io.err(m.caseCheckDetail('custody', f));
         }
-        if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.custodyExtraInvalid(r.stamps.extraInvalid ?? 0));
+        if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
         if ((r.openHandovers ?? []).length > 0) io.out(m.caseOpenHandovers(r.openHandovers ?? []));
         for (const h of r.roleHints ?? []) io.out(m.caseRoleHint(h.source === 'case' ? undefined : h.captureId, h.seq, h.kind, h.actor ?? '', h.performerRole ?? ''));
         if ((r.roleHints ?? []).length > 0) io.out(m.caseRolesNote);

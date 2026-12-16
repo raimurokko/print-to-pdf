@@ -656,6 +656,9 @@ interface RoleEvent {
   readonly performerRole?: PerformerRole;
 }
 
+/** Case-log actions written by the tool or for a key holder, not by a person acting in a role. */
+const AUTOMATIC_ACTIONS: ReadonlySet<string> = new Set(['opened-read', 'shares-created', 'shares-combined', 'rekeyed', 'device-added', 'device-revoked']);
+
 /**
  * What: Compares the roles named in events with the roles assigned in the
  *   case ("role-assigned"/"role-revoked") at the time of each event.
@@ -692,6 +695,9 @@ export function roleHints(caseEvents: readonly RoleEvent[], chains: readonly { r
     // Role changes are the reference; "custody" only mirrors a chain event,
     // which is checked itself in its chain.
     if (e.action === 'role-assigned' || e.action === 'role-revoked' || e.action === 'custody') return;
+    // Lines the tool writes by itself or for a key holder (opening, key
+    // shares, a new key, the device register) are not acts in a role.
+    if (AUTOMATIC_ACTIONS.has(e.action)) return;
     const when = Date.parse(e.at);
     if (source === 'case' ? e.seq < (changes[0]?.seq ?? 0) : when < firstAt) return;
     const where = { source, ...(captureId === undefined ? {} : { captureId }), seq: e.seq };
