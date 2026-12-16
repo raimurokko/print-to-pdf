@@ -8,16 +8,26 @@
  *   code, never through an option or environment variable of the tool.
  */
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
-import { lstat, mkdir, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import type { MoveFs } from '../../src/ocflcase.ts';
 
-/** Steps that stop at step number "stop" (0: never) and fail synchronous removal number "failSync" (0: never). */
-export function stepFs(stop: number, failSync: number): MoveFs {
+/**
+ * Steps that stop at step number "stop" (0: never) and fail synchronous
+ * removal number "failSync" (0: never). With "after", the step is done on
+ * disk first and then holds before it returns: the moment between a move
+ * that went through and the run learning so. "stop" may also name a kind
+ * of step: the first step of that kind holds.
+ */
+export function stepFs(stop: number | string, failSync: number, after = false): MoveFs {
   let n = 0;
   let syncSteps = 0;
   const step = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
     n += 1;
-    if (n === stop) {
+    // A number is the step's place in the run; a name is the first step of
+    // that kind (for example "rm": the working folder, once all is placed).
+    if (n === stop || name === stop) {
+      stop = -1;
+      if (after) await run();
       process.stdout.write(`at ${n} ${name}\n`);
       // Keep the process alive until the parent sends a signal.
       setInterval(() => undefined, 1000);
@@ -34,6 +44,7 @@ export function stepFs(stop: number, failSync: number): MoveFs {
     mkdir: async (p, o) => step('mkdir', () => mkdir(p, o)),
     writeFile: async (p, d, o) => step('writeFile', () => writeFile(p, d, o)),
     rename: async (a, b) => step('rename', () => rename(a, b)),
+    link: async (a, b) => step('link', () => link(a, b)),
     rm: async (p, o) => step('rm', () => rm(p, o)),
     rmdir: async (p) => step('rmdir', () => rmdir(p)),
     unlink: async (p) => step('unlink', () => unlink(p)),

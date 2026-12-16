@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
-import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
+import { cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -317,6 +317,7 @@ describe('the claim on a target', () => {
         return writeFile(p, d, o);
       },
       rename: async (a, c) => rename(a, c),
+      link: async (a, c) => link(a, c),
       rm: async (p, o) => rm(p, o),
       rmdir: async (p) => rmdir(p),
       unlink: async (p) => unlink(p),

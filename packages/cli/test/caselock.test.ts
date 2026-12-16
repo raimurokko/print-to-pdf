@@ -1,15 +1,21 @@
 /**
  * What: Tests that the lock of an encrypted case never blocks a new try for
- *   long: it goes on a stop signal, and a lock of a process that no longer
- *   runs on this computer is taken over at once; any other lock refuses.
+ *   long and never goes while another run holds it: it goes on a stop
+ *   signal only while it is still this run's own, a lock of a process that
+ *   no longer runs on this computer is taken over at once, and any other
+ *   lock (a live process, also one of another user; another computer; an
+ *   unreadable lock) is taken over only after 15 minutes.
  * Why: A lock left behind made every later step say "another run is
- *   changing this case" for 15 minutes, which was not true.
- * Security/quality: Temporary folders only; child processes for signals;
- *   a lock of a live process, or of another computer, is never taken over.
+ *   changing this case" for 15 minutes, which was not true; a garbled lock
+ *   even blocked the case for good; and giving free or taking over a lock
+ *   that another run holds would let two runs change the case at once.
+ * Security/quality: Temporary folders only; child processes for signals,
+ *   each with a time limit and always ended, so a fault makes a test fail
+ *   instead of hang.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { lstat, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -17,6 +23,12 @@ import { withCaseLock } from '../src/casejournal.ts';
 
 let root = '';
 const CHILD = join(import.meta.dirname, 'support', 'lock-child.ts');
+
+/** Time limit for each test with a child process, so a fault fails it. */
+const CHILD_TEST = { timeout: 60_000 } as const;
+/** Time limit for one wait on a child process (below the test's limit). */
+const CHILD_WAIT_MS = 30_000;
+const NO_SIGNALS = process.platform === 'win32' ? 'no catchable stop signals on Windows' : false;
 
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ptp-lock-'));
@@ -46,14 +58,26 @@ async function lockOf(dir: string, pid: number, host: string): Promise<void> {
   await writeFile(join(dir, '.lock'), `${JSON.stringify({ pid, host, at: new Date().toISOString() })}\n`);
 }
 
-const refused = (e: unknown): boolean => /another run is changing this case/u.test((e as Error).message);
+/** Whether the case folder holds a lock file (test helper). */
+const hasLock = (dir: string): Promise<boolean> => lstat(join(dir, '.lock')).then(() => true, () => false);
 
-describe('the lock of an encrypted case', () => {
-  it('is given free when its run is stopped by a signal', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
-    const dir = await folder('signal');
-    const child = spawn(process.execPath, [CHILD, dir], { stdio: ['ignore', 'pipe', 'pipe'] });
+/**
+ * What: Starts a child process that takes the lock of a case folder and
+ *   waits until it says it holds it (test helper).
+ * Why: Stop signals can only be tested in a process of their own.
+ * Security/quality: The wait has a time limit and also ends when the child
+ *   ends early, so a fault fails the test instead of hanging it; callers
+ *   kill the child in `finally`.
+ */
+async function holdLock(dir: string): Promise<ChildProcessWithoutNullStreams> {
+  const child = spawn(process.execPath, [CHILD, dir], { stdio: ['pipe', 'pipe', 'pipe'] });
+  try {
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('the child did not take the lock')), 60_000);
+      const timer = setTimeout(() => reject(new Error('the child did not take the lock in time')), CHILD_WAIT_MS);
+      child.once('exit', (c) => {
+        clearTimeout(timer);
+        reject(new Error(`the child ended early (exit code ${String(c)})`));
+      });
       child.stdout.on('data', (d: Buffer) => {
         if (d.toString().includes('at lock')) {
           clearTimeout(timer);
@@ -61,23 +85,75 @@ describe('the lock of an encrypted case', () => {
         }
       });
     });
-    assert.ok(await lstat(join(dir, '.lock')).then(() => true, () => false), 'the child holds the lock');
-    const code = await new Promise<number | null>((resolve) => {
-      child.on('exit', (c) => resolve(c));
-      child.kill('SIGINT');
+  } catch (error) {
+    child.kill('SIGKILL');
+    throw error;
+  }
+  return child;
+}
+
+/**
+ * What: Sends a stop signal to a child and returns its exit code (test
+ *   helper).
+ * Why: The lock must be handled before the child ends.
+ * Security/quality: Gives up after a time limit, so a child that ignores
+ *   the signal fails the test instead of hanging it.
+ */
+async function stop(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): Promise<number | null> {
+  return new Promise<number | null>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`the child did not end after ${signal}`)), CHILD_WAIT_MS);
+    child.once('exit', (c) => {
+      clearTimeout(timer);
+      resolve(c);
     });
-    assert.equal(code, 130);
-    assert.equal(await lstat(join(dir, '.lock')).then(() => true, () => false), false, 'no lock left');
-    assert.equal(await withCaseLock(dir, async () => 'ok'), 'ok');
+    child.kill(signal);
+  });
+}
+
+const refused = (e: unknown): boolean => /another run is changing this case right now/u.test((e as Error).message);
+
+/** Sets the change time of the lock to 20 minutes ago, past the 15-minute limit (test helper). */
+async function makeOld(dir: string): Promise<void> {
+  const old = new Date(Date.now() - 20 * 60 * 1000);
+  await utimes(join(dir, '.lock'), old, old);
+}
+
+describe('the lock of an encrypted case', () => {
+  it('is given free when its run is stopped by a signal', { ...CHILD_TEST, skip: NO_SIGNALS }, async () => {
+    const dir = await folder('signal');
+    const child = await holdLock(dir);
+    try {
+      assert.ok(await hasLock(dir), 'the child holds the lock');
+      assert.equal(await stop(child, 'SIGINT'), 130);
+      assert.equal(await hasLock(dir), false, 'no lock left');
+      assert.equal(await withCaseLock(dir, async () => 'ok'), 'ok');
+    } finally {
+      child.kill('SIGKILL');
+    }
   });
 
-  it('is taken over at once when it names this computer and a process that has ended', async () => {
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+    it(`is not given free on ${signal} once another run has taken it over`, { ...CHILD_TEST, skip: NO_SIGNALS }, async () => {
+      const dir = await folder(`taken-over-${signal}`);
+      const child = await holdLock(dir);
+      try {
+        const foreign = `${JSON.stringify({ pid: 424242, host: `${hostname()}-other-run`, at: new Date().toISOString() })}\n`;
+        await writeFile(join(dir, '.lock'), foreign);
+        assert.equal(await stop(child, signal), code);
+        assert.equal(await readFile(join(dir, '.lock'), 'utf8').catch(() => 'gone'), foreign, 'the other run keeps its lock');
+      } finally {
+        child.kill('SIGKILL');
+      }
+    });
+  }
+
+  it('is taken over at once when it names this computer and a process that has ended', CHILD_TEST, async () => {
     const dir = await folder('dead');
     await lockOf(dir, await deadPid(), hostname());
     assert.equal(await withCaseLock(dir, async () => 'ok'), 'ok');
   });
 
-  it('refuses a lock of a running process, of another computer, or without a computer name', async () => {
+  it('refuses a lock of a running process, of another computer, or without a computer name', CHILD_TEST, async () => {
     const live = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
     try {
       const running = await folder('running');
@@ -93,4 +169,32 @@ describe('the lock of an encrypted case', () => {
       live.kill('SIGKILL');
     }
   });
+
+  // PID 1 (launchd or init) runs as root, so asking it as a normal user
+  // fails with EPERM: it exists, it is only not ours to ask.
+  it('refuses a fresh lock of a running process of another user', { skip: process.platform === 'win32' ? 'no process 1 owned by root on Windows' : process.getuid?.() === 0 ? 'root may ask every process' : false }, async () => {
+    const dir = await folder('other-user');
+    await lockOf(dir, 1, hostname());
+    await assert.rejects(withCaseLock(dir, async () => 'ok'), refused);
+    assert.ok(await hasLock(dir), 'the lock stays');
+  });
+
+  // A crash while the lock was written can leave it empty, cut short or
+  // garbled; such a lock must neither block the case for good nor blame it.
+  for (const [name, text] of [['empty', ''], ['cut short', '{"pid":123'], ['garbled', 'not json']] as const) {
+    it(`refuses a fresh lock that is ${name}, with the usual message`, async () => {
+      const dir = await folder(`fresh-${name}`);
+      await writeFile(join(dir, '.lock'), text);
+      await assert.rejects(withCaseLock(dir, async () => 'ok'), refused);
+      assert.equal(await readFile(join(dir, '.lock'), 'utf8'), text, 'the lock stays as it was');
+    });
+
+    it(`takes over a lock that is ${name} once it is older than 15 minutes`, async () => {
+      const dir = await folder(`old-${name}`);
+      await writeFile(join(dir, '.lock'), text);
+      await makeOld(dir);
+      assert.equal(await withCaseLock(dir, async () => 'ok'), 'ok');
+      assert.equal(await hasLock(dir), false, 'no lock left');
+    });
+  }
 });

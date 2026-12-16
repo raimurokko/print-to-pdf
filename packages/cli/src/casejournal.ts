@@ -284,8 +284,20 @@ async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>): Promise<
  *   a process that exists (or cannot be asked) is not taken over early.
  */
 async function heldByDeadProcess(lock: string): Promise<boolean> {
-  const held = await readFile(lock, 'utf8').then((t) => JSON.parse(t) as { pid?: unknown; host?: unknown }, () => undefined);
-  if (held === undefined || held.host !== hostname() || typeof held.pid !== 'number' || !Number.isInteger(held.pid) || held.pid <= 0 || held.pid === process.pid) return false;
+  // An empty, cut-short or garbled lock (a crash while it was written) is
+  // treated like one without a computer name: taken over after 15 minutes,
+  // never blamed on the case.
+  const held = await readFile(lock, 'utf8').then(
+    (t) => {
+      try {
+        return JSON.parse(t) as { pid?: unknown; host?: unknown } | null;
+      } catch {
+        return undefined;
+      }
+    },
+    () => undefined,
+  );
+  if (held === undefined || held === null || typeof held !== 'object' || held.host !== hostname() || typeof held.pid !== 'number' || !Number.isInteger(held.pid) || held.pid <= 0 || held.pid === process.pid) return false;
   try {
     process.kill(held.pid, 0);
     return false;

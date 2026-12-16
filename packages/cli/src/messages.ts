@@ -178,7 +178,12 @@ export interface CliMessages {
   readonly caseDeviceNeedsPassphrase: string;
   /** An event "case open" wrote into the encrypted case before opening it. */
   readonly caseOpenRecorded: (action: string, seq: number) => string;
+  /** After a recorded opening failed: no copy; the reason follows on the next line. */
   readonly caseOpenNoCopy: (target: string) => string;
+  /** After a recorded opening was stopped by a signal: no copy, and no reason follows. */
+  readonly caseOpenStoppedNoCopy: (target: string) => string;
+  /** On a stop signal: entries in the target the tool did not make (or that changed) stay and are named. */
+  readonly caseStopLeft: (target: string, left: readonly string[]) => string;
   readonly caseOpenMaybeRecorded: (source: string) => string;
   readonly chainLeftoversSetAside: (files: readonly string[]) => string;
   /** "case open" could not write its event (why: reason and detail, not translated). */
@@ -683,6 +688,8 @@ const de: CliMessages = {
   caseDeviceNeedsPassphrase: 'Für eine unverschlüsselte Akte braucht case device den Signaturschlüssel der Akte: --signing-passphrase keychain:<Name>. Eine verschlüsselte Akte öffnen Sie wie bei case sign (--passphrase, --identity, --share …).',
   caseOpenRecorded: (action, seq) => `Das Öffnen steht jetzt im Protokoll der verschlüsselten Akte (Ereignis ${seq}: ${action}, signiert).`,
   caseOpenNoCopy: (target) => `Die offene Kopie konnte aber nicht angelegt werden (Grund folgt): ${target}`,
+  caseOpenStoppedNoCopy: (target) => `Abgebrochen. Die offene Kopie wurde nicht angelegt: ${target}`,
+  caseStopLeft: (target, left) => `Abgebrochen. Was das Werkzeug angelegt hatte, wurde zurückgenommen. Diese Einträge in ${target} hat es nicht angelegt (oder sie wurden seitdem geändert); sie bleiben deshalb liegen: ${left.join(', ')}`,
   caseOpenMaybeRecorded: (source) => `Abgebrochen. Das Öffnen steht womöglich schon im Protokoll der verschlüsselten Akte; eine offene Kopie wurde nicht angelegt. Prüfen mit: case check ${source}`,
   chainLeftoversSetAside: (files) => `Nicht in die Akte übernommen: Zeitstempel bzw. Signaturen, die zu keiner Zeile der Verwahrkette gehören (Rest eines abgebrochenen Laufs). Sie bleiben, wo sie sind: ${files.join(', ')}`,
   caseOpenNotRecorded: (why) => `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
@@ -1199,6 +1206,8 @@ const en: CliMessages = {
   caseDeviceNeedsPassphrase: 'For an unencrypted case, case device needs the case signing key: --signing-passphrase keychain:<name>. For an encrypted case, give the keys as for case sign (--passphrase, --identity, --share …).',
   caseOpenRecorded: (action, seq) => `The opening is now in the log of the encrypted case (event ${seq}: ${action}, signed).`,
   caseOpenNoCopy: (target) => `But the open copy could not be made (reason below): ${target}`,
+  caseOpenStoppedNoCopy: (target) => `Stopped. The open copy was not made: ${target}`,
+  caseStopLeft: (target, left) => `Stopped. What the tool had made was taken back. It did not make these entries in ${target} (or they were changed since), so they stay where they are: ${left.join(', ')}`,
   caseOpenMaybeRecorded: (source) => `Stopped. The opening may already be in the log of the encrypted case; no open copy was made. Check with: case check ${source}`,
   chainLeftoversSetAside: (files) => `Not taken into the case: time-stamps or signatures that belong to no line of the chain of custody (left by a run that was stopped). They stay where they are: ${files.join(', ')}`,
   caseOpenNotRecorded: (why) => `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,

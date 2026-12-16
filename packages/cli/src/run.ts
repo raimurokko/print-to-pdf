@@ -208,27 +208,33 @@ const LINE_WRITING_SUBS: ReadonlySet<string> = new Set(['init', 'add', 'remove',
 
 /**
  * What: Turns a system error (no space, no permission) during an opening
- *   into the case error "move-failed", naming the file and the code.
+ *   into the case error "move-failed", naming the file and the code; where
+ *   the error names no file, the folder being written is named instead.
  * Why: The generic text would blame the encrypted case ("cannot read")
- *   when the cause is the disk the copy goes to.
- * Security/quality: The tool's own errors pass unchanged.
+ *   when the cause is the disk the copy goes to, and a reason without a
+ *   place does not tell the user which disk to look at.
+ * Security/quality: The tool's own errors pass unchanged; only a path the
+ *   tool chose itself is added, nothing from the case's contents.
  */
-function moveFailedError(error: unknown): unknown {
+function moveFailedError(error: unknown, where: string): unknown {
   const e = error as NodeJS.ErrnoException;
   if (error instanceof CaseError || error instanceof CryptError || typeof e?.code !== 'string') return error;
-  return new CaseError('move-failed', `${e.path ?? ''} (${e.code})`);
+  return new CaseError('move-failed', `${e.path ?? where} (${e.code})`);
 }
 
 /**
  * What: Points where a test can hold a run, and the file system steps of a
  *   case move it can replace.
  * Why: Stop signals during "case open" must be tested on the real command,
- *   at a known step (before and after the opening is recorded).
+ *   at a known step: after the target is claimed, while the opening is
+ *   being recorded and decrypted ("open-recording", right before that step
+ *   starts, so the notice for an unknown outcome is in force), and after
+ *   the opening is recorded.
  * Security/quality: Only code can pass these (run's last argument); the
  *   command line and the environment never reach them.
  */
 export interface RunHooks {
-  readonly pause?: (point: 'open-claimed' | 'open-recorded') => Promise<void>;
+  readonly pause?: (point: 'open-claimed' | 'open-recording' | 'open-recorded') => Promise<void>;
   readonly moveFs?: MoveFs;
 }
 
@@ -286,6 +292,14 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     if (options.json) streams.out(JSON.stringify(event(type, fields)));
   };
   if (options.json) io = { out: streams.err, err: streams.err };
+  // What: Names the entries a move or an opening left in its target when it
+  //   was stopped by a signal (it did not make them, or they changed).
+  // Why: Taking back on Ctrl+C never removes them, so the user must learn
+  //   what stays; the process ends right after, so it writes at once.
+  // Security/quality: Written straight to the error output, nothing else.
+  const stopLeft = (target: string, left: readonly string[]): void => {
+    writeSync(2, `${m.caseStopLeft(target, left)}\n`);
+  };
   if (options.help) {
     io.out(m.usage);
     return EXIT.ok;
@@ -741,11 +755,13 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         let recording = false;
         let recordedEvents: readonly CaseEvent[] | undefined;
         let copied = false;
-        const noCopyLines = (): string[] => (recordedEvents === undefined ? [m.caseOpenMaybeRecorded(c.target)] : [...recordedEvents.map((e) => m.caseOpenRecorded(e.action, e.seq)), m.caseOpenNoCopy(finalTarget)]);
+        // On a stop signal no reason follows, so the last line says only
+        // that the run was stopped; on a failure the reason is printed next.
+        const noCopyLines = (stopped = false): string[] => (recordedEvents === undefined ? [m.caseOpenMaybeRecorded(c.target)] : [...recordedEvents.map((e) => m.caseOpenRecorded(e.action, e.seq)), stopped ? m.caseOpenStoppedNoCopy(finalTarget) : m.caseOpenNoCopy(finalTarget)]);
         // Registered first, so it runs first on a signal: written straight
         // to the error output, as the process ends right after.
         const forgetNotice = onSignal(() => {
-          if (recording && !copied) writeSync(2, `${noCopyLines().join('\n')}\n`);
+          if (recording && !copied) writeSync(2, `${noCopyLines(true).join('\n')}\n`);
         });
         let opened: Awaited<ReturnType<typeof openAndRecord>>;
         try {
@@ -757,6 +773,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             await hooks.pause?.('open-claimed');
             try {
               recording = true;
+              await hooks.pause?.('open-recording');
               opened = await openAndRecord(
                 c.target,
                 join(openTmp, 'case'),
@@ -796,7 +813,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
               await releaseCaseTarget(claim, hooks.moveFs).catch(() => undefined);
               if (recordedEvents === undefined) throw error;
               for (const line of noCopyLines()) io.err(line);
-              throw moveFailedError(error);
+              throw moveFailedError(error, openTmp);
             }
             // The move owns the claim from here and gives it back on
             // failure and on a stop signal; its own signal step releases
@@ -804,7 +821,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             forgetClaim();
             forgetClaim = () => undefined;
             try {
-              await importLegacyCase(join(openTmp, 'case'), finalTarget, { ...(lists === undefined ? {} : { lists }), env, claimed: claim, ...(hooks.moveFs === undefined ? {} : { fs: hooks.moveFs }) });
+              await importLegacyCase(join(openTmp, 'case'), finalTarget, { ...(lists === undefined ? {} : { lists }), env, claimed: claim, onStopLeft: stopLeft, ...(hooks.moveFs === undefined ? {} : { fs: hooks.moveFs }) });
               copied = true;
             } catch (error) {
               // The opening stays recorded (the case was decrypted, if only
@@ -835,7 +852,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // An older case (folder layout) is copied into a new case stored in
         // OCFL; the old folder stays until the user removes it.
         const passphrase = c.signingPassphrase === undefined ? undefined : (await readSecret(c.signingPassphrase, env)).value;
-        const r = await importLegacyCase(c.target, c.args[0] as string, { ...(lists === undefined ? {} : { lists }), ...(passphrase === undefined ? {} : { signingPassphrase: passphrase }), env, note: 'Moved into OCFL storage (case migrate)' });
+        const r = await importLegacyCase(c.target, c.args[0] as string, { ...(lists === undefined ? {} : { lists }), ...(passphrase === undefined ? {} : { signingPassphrase: passphrase }), env, note: 'Moved into OCFL storage (case migrate)', onStopLeft: stopLeft });
         io.out(m.caseMigrated(c.target, c.args[0] as string, r.members, r.events));
         if (r.setAside.length > 0) io.err(m.chainLeftoversSetAside(r.setAside));
         if (r.fingerprint !== undefined) io.out(m.plainSigned(r.fingerprint, r.events, false));
