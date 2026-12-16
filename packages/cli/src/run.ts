@@ -31,7 +31,7 @@ import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.
 import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase } from './case.ts';
 import { checkAnyCase, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
 import { isOcflCase, type CaseStore } from './casestore.ts';
-import { importCapture, importLegacyCase, initOcflCase, materialiseCase, prepareCaseTarget, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
+import { importCapture, importLegacyCase, initOcflCase, materialiseCase, checkCaseTarget, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { removeOnSignal } from './cleanup.ts';
@@ -705,7 +705,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // temporary folder and then taken into a new case stored in OCFL at
         // the target; the temporary folder is removed afterwards.
         // The target must be new or empty before the opening is recorded.
-        await prepareCaseTarget(resolve(c.args[0] as string));
+        await checkCaseTarget(resolve(c.args[0] as string));
         const openTmp = await mkdtemp(join(tmpdir(), 'ptp-case-'));
         const forgetOpen = removeOnSignal(openTmp);
         let opened: Awaited<ReturnType<typeof openAndRecord>>;
@@ -764,14 +764,20 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (r.ok) io.out(m.caseCheckOk(r.members, r.events, r.root ?? '', r.stamps.valid));
         else {
           io.err(m.caseCheckBad);
-          if (r.problem !== undefined) io.err(m.caseCheckDetail('log', r.problem));
+          if (r.incomplete === true) io.err(m.caseProblem('incomplete', c.target));
+          else if (r.problem !== undefined) io.err(m.caseCheckDetail('log', r.problem));
           for (const f of r.missing) io.err(m.caseCheckDetail('missing', f));
           for (const f of r.unlisted) io.err(m.caseCheckDetail('unlisted', f));
           for (const f of r.changed) io.err(m.caseCheckDetail('changed', f));
           for (const f of r.invalid) io.err(m.caseCheckDetail('invalid', f));
           if (r.stamps.invalid > 0) io.err(m.caseCheckDetail('stamps', String(r.stamps.invalid)));
           for (const f of r.custodyMismatch ?? []) io.err(m.caseCheckDetail('custody', f));
-          for (const p of r.storage?.problems ?? []) io.err(m.caseCheckDetail('storage', p));
+          // Root findings first; files this tool would not have written and
+          // files for lines that do not exist get their own words.
+          const named = (r.storage?.strange?.length ?? 0) + (r.storage?.orphans?.length ?? 0);
+          for (const p of (r.storage?.problems ?? []).slice(0, Math.max(0, (r.storage?.problems.length ?? 0) - named))) io.err(m.caseCheckDetail('storage', p));
+          for (const p of r.storage?.strange ?? []) io.err(m.caseCheckDetail('strange', p));
+          for (const p of r.storage?.orphans ?? []) io.err(m.caseCheckDetail('orphan', p));
         }
         if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
         if ((r.openHandovers ?? []).length > 0) io.out(m.caseOpenHandovers(r.openHandovers ?? []));

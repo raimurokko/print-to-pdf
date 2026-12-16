@@ -217,11 +217,16 @@ describe('case stored in OCFL', () => {
   });
 
   it('reports files this tool does not write, and reads members only as taken in', async () => {
-    const store = (await readOcflCase(dir())).store;
-    const state = await readOcflCase(dir());
+    // A case of its own: the planted file stays (nothing is ever removed),
+    // and writing into that case is refused from then on.
+    const own = join(root, 'planted');
+    await initOcflCase(own, {});
+    await importCapture(own, await capture(join(root, 'loose-planted'), 8), { copied: false });
+    const store = (await readOcflCase(own)).store;
+    const state = await readOcflCase(own);
     const member = state.members[0] as NonNullable<(typeof state.members)[0]>;
     await store.commitCapture(member.captureId, new Map([[`${member.folder}/sub/evil.pdf`, t('x')]]), new Date());
-    const check = await checkOcflCase(dir());
+    const check = await checkOcflCase(own);
     assert.match(check.storage?.problems.join('\n') ?? '', /not a file this tool writes: .*sub\/evil\.pdf/u);
     await assert.rejects(store.commitLog(new Map([['log/1.jsonl.orig', t('x')]]), new Date()), /not a case log file/u);
     await assert.rejects(store.captureSource({ ...member, manifestSha256: 'a'.repeat(64) }), /manifest differs/u);

@@ -64,7 +64,7 @@ import type { TrustedLists } from './trustedlist.ts';
 
 /** Why a case operation failed; the message names files, never content. */
 export class CaseError extends Error {
-  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact';
+  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'storage-findings';
   constructor(reason: CaseError['reason'], message: string) {
     super(message);
     this.name = 'CaseError';
@@ -641,7 +641,14 @@ export interface CaseCheck {
   /** Device signatures against the device register, if any device is involved. */
   readonly devices?: CaseDeviceReport;
   /** For a case stored in OCFL: what the check of the storage root found. */
-  readonly storage?: { readonly objects: number; readonly problems: readonly string[] };
+  /**
+   * Storage root findings (OCFL): all problems (English, for JSON), and
+   * among them files this tool would not have written (strange) and files
+   * for lines that do not exist (orphans), named for localised output.
+   */
+  readonly storage?: { readonly objects: number; readonly problems: readonly string[]; readonly strange?: readonly string[]; readonly orphans?: readonly string[] };
+  /** Set when the case carries the ".incomplete" marker (not written completely). */
+  readonly incomplete?: true;
   /** Signing key and statements of the case, if it has a key (or problems). */
   readonly signatures?: PlainSignatureCheck;
   /** Set when a fingerprint was given and the case's does not match. */

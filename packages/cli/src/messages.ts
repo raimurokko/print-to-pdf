@@ -169,7 +169,7 @@ export interface CliMessages {
   readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
-  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact', detail: string) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'storage-findings', detail: string) => string;
   readonly plainSignProblem: (reason: 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase', detail: string) => string;
   readonly plainSigned: (fingerprint: string, seq: number, created: boolean) => string;
   readonly caseDeviceAdded: (seq: number, fingerprint: string) => string;
@@ -191,7 +191,7 @@ export interface CliMessages {
   readonly caseFingerprintMismatch: (expected: string, found: string) => string;
   readonly caseCheckOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseCheckBad: string;
-  readonly caseCheckDetail: (kind: 'missing' | 'unlisted' | 'changed' | 'invalid' | 'stamps' | 'log' | 'custody' | 'storage', detail: string) => string;
+  readonly caseCheckDetail: (kind: 'missing' | 'unlisted' | 'changed' | 'invalid' | 'stamps' | 'log' | 'custody' | 'storage' | 'strange' | 'orphan', detail: string) => string;
   readonly proofOk: (captureId: string, size: number, time: string | undefined, manifest: 'matches' | 'differs' | undefined) => string;
   readonly proofBad: (problem: CaseProofProblem | undefined, detail?: string) => string;
   readonly syncedFolder: (service: string, where: string, refused: boolean) => string;
@@ -646,6 +646,7 @@ const de: CliMessages = {
       'which-handover': `Mehrere Übergaben sind offen (Ereignis ${detail}). Geben Sie mit --event an, welche Sie empfangen.`,
       'bad-device': `Gerät nicht möglich: ${detail}`,
       incomplete: `Diese Akte wurde nicht fertig geschrieben (Markierung .incomplete, z. B. nach einem Abbruch). Sie zählt nicht als Akte; bitte den Umzug bzw. das Öffnen in einen neuen Ordner wiederholen: ${detail}`,
+      'storage-findings': `In der Ablage der Akte liegen Dateien, die dieses Werkzeug dort nicht geschrieben hätte; solange das so ist, wird nichts hinzugefügt (Einzelheiten: case check): ${detail}`,
       'not-intact': `Die Akte ist nicht unversehrt (case check fehlgeschlagen); nichts wurde verschlüsselt: ${detail}`,
       encrypted: `Diese Akte ist verschlüsselt. Dieser Schritt geht nur in einer geöffneten Kopie (case open) oder, wo vorgesehen, mit dem Schlüssel der Akte: ${detail}`,
       legacy: `Diese Akte hat noch das ältere Ordner-Format. Sie lässt sich prüfen, aber nicht mehr ergänzen. Bitte zuerst in das neue Format umziehen: print-to-pdf case migrate ${detail} <neuer Ordner>`,
@@ -676,7 +677,7 @@ const de: CliMessages = {
   caseCheckOk: (members, events, root, stamped) => `OK      Akte vollständig und unverändert: ${members} Beleg(e), ${events} Ereignis(se), ${stamped} mit Zeitstempel. Wurzel ${root}`,
   caseCheckBad: 'FEHLER  Die Akte ist nicht vollständig oder nicht unverändert:',
   caseCheckDetail: (kind, detail) =>
-    `        ${{ missing: 'fehlt (ohne Austragen):', unlisted: 'nicht im Protokoll (ohne Aufnahme):', changed: 'geändert seit der Aufnahme:', invalid: 'besteht die Beleg-Prüfung nicht:', stamps: 'Zeitstempel ungültig:', log: 'Protokoll:', custody: 'Verwahrkette passt nicht zum Stand im Akten-Protokoll (gekürzt oder umgeschrieben):', storage: 'Ablage (OCFL):' }[kind]} ${detail}`,
+    `        ${{ missing: 'fehlt (ohne Austragen):', unlisted: 'nicht im Protokoll (ohne Aufnahme):', changed: 'geändert seit der Aufnahme:', invalid: 'besteht die Beleg-Prüfung nicht:', stamps: 'Zeitstempel ungültig:', log: 'Protokoll:', custody: 'Verwahrkette passt nicht zum Stand im Akten-Protokoll (gekürzt oder umgeschrieben):', storage: 'Ablage (OCFL):', strange: 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt:', orphan: 'Ablage (OCFL), Datei zu einer Zeile, die es nicht gibt:' }[kind]} ${detail}`,
   proofOk: (id, size, time, manifest) =>
     `OK      Der Beleg ${id} gehört zur Akte (einer von ${size})${time === undefined ? ', ohne Zeitstempel' : `, Zeitstempel vom ${time}`}${manifest === undefined ? '' : manifest === 'matches' ? '; der Beleg-Ordner passt' : ''}.`,
   proofBad: (problem, detail) =>
@@ -1156,6 +1157,7 @@ const en: CliMessages = {
       'which-handover': `Several hand-overs are open (event ${detail}). Use --event to say which one you receive.`,
       'bad-device': `Device not possible: ${detail}`,
       incomplete: `This case was not written completely (marker .incomplete, e.g. after a run was cut short). It does not count as a case; please repeat the move or the opening into a new folder: ${detail}`,
+      'storage-findings': `The case's storage holds files this tool would not have written there; while it does, nothing is added (details: case check): ${detail}`,
       'not-intact': `The case is not intact (case check failed); nothing was encrypted: ${detail}`,
       encrypted: `This case is encrypted. This step works only in an opened copy (case open) or, where provided, with the case's key: ${detail}`,
       legacy: `This case still has the older folder layout. It can be checked but no longer extended. Please move it to the new layout first: print-to-pdf case migrate ${detail} <new folder>`,
@@ -1186,7 +1188,7 @@ const en: CliMessages = {
   caseCheckOk: (members, events, root, stamped) => `OK      Case complete and unchanged: ${members} capture(s), ${events} event(s), ${stamped} time-stamped. Root ${root}`,
   caseCheckBad: 'ERROR   The case is not complete or not unchanged:',
   caseCheckDetail: (kind, detail) =>
-    `        ${{ missing: 'missing (no removal recorded):', unlisted: 'not in the log (never taken in):', changed: 'changed since it was taken in:', invalid: 'fails the capture check:', stamps: 'invalid time-stamps:', log: 'log:', custody: 'chain of custody does not match the state in the case log (cut back or rewritten):', storage: 'storage (OCFL):' }[kind]} ${detail}`,
+    `        ${{ missing: 'missing (no removal recorded):', unlisted: 'not in the log (never taken in):', changed: 'changed since it was taken in:', invalid: 'fails the capture check:', stamps: 'invalid time-stamps:', log: 'log:', custody: 'chain of custody does not match the state in the case log (cut back or rewritten):', storage: 'storage (OCFL):', strange: 'storage (OCFL), a file this tool does not write there:', orphan: 'storage (OCFL), a file for a line that does not exist:' }[kind]} ${detail}`,
   proofOk: (id, size, time, manifest) =>
     `OK      Capture ${id} belongs to the case (one of ${size})${time === undefined ? ', without time-stamp' : `, time-stamped at ${time}`}${manifest === undefined ? '' : manifest === 'matches' ? '; the capture folder matches' : ''}.`,
   proofBad: (problem, detail) =>

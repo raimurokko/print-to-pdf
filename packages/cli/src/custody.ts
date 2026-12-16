@@ -41,6 +41,7 @@ import {
 } from '@print-to-pdf/core';
 import { openCapture } from './check.ts';
 import { CaseStore, chainLinePath, deviceFiles, isOcflCase, stampFiles } from './casestore.ts';
+import { assertNoStorageOddities, readOcflCase } from './ocflcase.ts';
 import { activeDevice, withLineSignature } from './device.ts';
 
 /**
@@ -181,7 +182,9 @@ async function readChain(capturePath: string): Promise<Chain> {
 async function readCaseChain(capturePath: string): Promise<Chain | undefined> {
   const side = dirname(capturePath);
   if (!(await isOcflCase(side))) return undefined;
-  const store = await CaseStore.open(side);
+  // Read like any case: one still being written (or a working folder of a
+  // move) is refused, also for listing.
+  const store = (await readOcflCase(side)).store;
   const log = await store.log();
   const members = (await checkCaseLog(log.lines.join('\n'), store.info.caseId)).members;
   const member = members.find((m) => m.folder === basename(capturePath));
@@ -246,6 +249,9 @@ async function chainFile(chain: Chain, name: string): Promise<Uint8Array | undef
  */
 async function writeChainLine(chain: Chain, seq: number, line: string, got: Awaited<ReturnType<LineStamper>>, now: Date): Promise<boolean> {
   if (chain.inCase !== undefined) {
+    // Never into a case whose storage holds files this tool would not have
+    // written: the new line could make one look as if it belonged to it.
+    await assertNoStorageOddities(await readOcflCase(chain.inCase.store.dir));
     const files = new Map<string, Uint8Array>([[chainLinePath(seq), new TextEncoder().encode(`${line}\n`)]]);
     for (const [k, v] of deviceFiles('custody/', seq, line)) files.set(k, v);
     for (const [k, v] of stampFiles('custody/', seq, got)) files.set(k, v);
@@ -270,6 +276,7 @@ async function writeChainLine(chain: Chain, seq: number, line: string, got: Awai
 async function addChainFile(chain: Chain, name: string, data: Uint8Array, now: Date): Promise<boolean> {
   if (chain.inCase !== undefined) {
     if ((await chainFile(chain, name)) !== undefined) return false;
+    await assertNoStorageOddities(await readOcflCase(chain.inCase.store.dir));
     const inCase = chain.inCase;
     return inCase.store.commitCapture(inCase.captureId, new Map([[`custody/${name}`, data]]), now, inCase.cursor.head).then(
       () => {

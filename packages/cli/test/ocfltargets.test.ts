@@ -65,7 +65,9 @@ describe('targets of moving and opening', () => {
     await mkdir(join(hidden, '.fseventsd'), { recursive: true });
     await writeFile(join(hidden, '.DS_Store'), 'x');
     // A working folder left by a run that was cut short is cleared.
-    await mkdir(join(hidden, '.ptp-move-left'));
+    const left = join(hidden, '.ptp-move-00000000-0000-4000-8000-000000000000');
+    await mkdir(left);
+    await writeFile(join(left, '.incomplete'), '');
     const r = await cli(['case', 'migrate', old, hidden]);
     assert.equal(r.code, 0, r.text);
     assert.equal((await checkAnyCase(hidden)).ok, true);
@@ -120,14 +122,14 @@ describe('findings and refusals', () => {
     await state.store.commitLog(new Map([['stamps/99.tsr', Uint8Array.of(0x30)], ['signatures/99.json', new TextEncoder().encode('{}\n')]]), new Date());
     const check = await checkAnyCase(d);
     assert.equal(check.ok, false);
-    assert.ok(check.storage?.problems.some((p) => p.includes('stamps/99.tsr belongs to no line')), JSON.stringify(check.storage));
+    assert.ok(check.storage?.orphans?.includes('case log: stamps/99.tsr'), JSON.stringify(check.storage));
     const r = await cli(['case', 'check', d, '--json']);
     assert.notEqual(r.code, 0);
     const event = r.out.split('\n').map((l) => JSON.parse(l) as { event: string; storage?: { problems: string[] } }).find((e) => e.event === 'case');
     assert.ok((event?.storage?.problems.length ?? 0) >= 2);
-    assert.match(r.text, /storage \(OCFL\):/u);
+    assert.match(r.text, /a file for a line that does not exist: case log: stamps\/99\.tsr/u);
     const report = await caseReportInput(d, { locale: 'en' });
-    assert.ok(report.check.problems.some((p) => p.startsWith('storage (OCFL):')));
+    assert.ok(report.check.problems.some((p) => p.startsWith('storage (OCFL), a file for a line that does not exist:')));
   });
 
   it('checks a stamp added later to the case log', async () => {

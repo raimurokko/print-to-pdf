@@ -65,10 +65,13 @@ export async function requireOcflCase(dir: string): Promise<void> {
 }
 
 /**
- * What: The older-layout case a capture folder lies in, if any.
+ * What: The older-layout case a capture folder lies in, if any; for a
+ *   capture in an encrypted case it refuses with "encrypted".
  * Why: Steps on a capture (such as adding missing stamps) must not extend
- *   an older case either; it is moved first.
- * Security/quality: Looks only at the folder above the capture.
+ *   an older case either (it is moved first), and an encrypted case has its
+ *   own steps, so it is never pointed to "migrate".
+ * Security/quality: Looks only at the folder above the capture; an
+ *   encrypted case is recognised by its seal.
  */
 export async function legacyCaseAround(capture: string): Promise<string | undefined> {
   const parent = dirname(capture);

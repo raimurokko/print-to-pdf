@@ -17,7 +17,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { removeOnSignal } from './cleanup.ts';
 import {
@@ -95,10 +95,14 @@ export interface OcflCaseState {
 
 /**
  * What: Reads a case stored in OCFL: case.json, the case log (checked) and
- *   the members.
- * Why: Every command starts from a known-good state.
+ *   the members. A case marked ".incomplete", or a working folder of a
+ *   move or an opening, is refused ("incomplete"); only the run that builds
+ *   it passes `building` to read it on the way.
+ * Why: Every command starts from a known-good state, and a case that was
+ *   not written completely must never be taken for a whole one.
  * Security/quality: A damaged log refuses the command (nothing is added to
- *   it); every file read is digest-checked by the store.
+ *   it); every file read is digest-checked by the store; the refusal of
+ *   incomplete cases applies to reading and writing alike.
  */
 export async function readOcflCase(dir: string, options: { readonly building?: boolean } = {}): Promise<OcflCaseState> {
   // A case still being written (or left by a run cut short, also its
@@ -139,6 +143,7 @@ export async function readOcflCase(dir: string, options: { readonly building?: b
 export async function appendOcflLine(state: OcflCaseState, input: CaseFields, now: Date, stamp?: LineStamper, sign?: { readonly secretKey: string; readonly purpose: 'keyholder-line' | 'state' }): Promise<LineAdded> {
   const device = activeDevice()?.record.deviceId;
   if (device !== undefined && deviceRegister(state.events).devices.get(device)?.revoked !== undefined) throw new CaseError('bad-device', `${device} is revoked in this case`);
+  await assertNoStorageOddities(state);
   const next = await nextCaseLine(state.lines[state.lines.length - 1], state.members, {
     ...input,
     ...(device === undefined ? {} : { device }),
@@ -337,6 +342,7 @@ export async function importCapture(dir: string, capture: string, options: { cop
       }
     }
   }
+  await assertNoStorageOddities(state);
   await state.store.commitCapture(member.captureId, files, now, null);
   const added = await appendOcflLine(state, { action: 'added', member, ...who(options), ...(options.note === undefined ? {} : { note: options.note }), ...(head === undefined ? {} : { custodyHead: head }) }, now, options.stamp);
   return {
@@ -442,6 +448,7 @@ export async function ocflSign(dir: string, passphrase: string, now: Date = new 
   }
   const signing = plainSigningOf(state.caseJson) as NonNullable<ReturnType<typeof plainSigningOf>>;
   if (!(await hasStatementFor(statementSource(state), state.store.info.caseId, state.lines, signing.publicKey))) {
+    await assertNoStorageOddities(state);
     await state.store.commitLog(new Map([[`signatures/${state.lines.length}.json`, statementBytes(state.store.info.caseId, state.lines, state.caseJson, secretKey, iso(now), 'state')]]), now, state.cursor.head);
   }
   const fingerprint = fingerprintOf(state.store.info.caseId, signing);
@@ -488,6 +495,53 @@ export async function guardOcflCase(dir: string, options: { expectedFingerprint?
 }
 
 /**
+ * What: Files in the case's objects that this tool would not have written
+ *   there: paths outside the allow-lists ("strange"), and stamps,
+ *   signatures, statements or chain files for a line that does not exist
+ *   ("orphans": case log lines, or lines of a capture's chain).
+ * Why: Such a file would otherwise travel along unchecked, and once later
+ *   lines are written it could look as if it belonged to one of them.
+ * Security/quality: Read-only, from the heads' inventories; no file
+ *   content is read, so it is cheap enough to run before every write.
+ */
+export async function storageOddities(state: OcflCaseState): Promise<{ strange: string[]; orphans: string[] }> {
+  const strange: string[] = [];
+  const orphans: string[] = [];
+  for (const name of state.logNames) if (!isLogObjectPath(name)) strange.push(`case log: ${name}`);
+  for (const name of state.logNames) {
+    const n = /^(?:log|stamps|device-signatures|signatures)\/([1-9][0-9]{0,8})[.]/u.exec(name)?.[1];
+    if (n !== undefined && Number(n) > state.lines.length) orphans.push(`case log: ${name}`);
+  }
+  const folderOf = new Map<string, string>();
+  for (const e of state.events) if (e.action === 'added' && e.captureId !== undefined && e.folder !== undefined) folderOf.set(e.captureId, e.folder);
+  for (const [captureId, folder] of folderOf) {
+    const names = await state.store.captureNames(captureId).catch(() => [] as string[]);
+    for (const name of names) if (!isCaptureObjectPath(name, folder)) strange.push(`${folder}: ${name}`);
+    // Chain lines are custody/<n>.json; their stamps and signatures must
+    // name a line the chain has.
+    const lines = names.filter((n) => /^custody\/[1-9][0-9]{0,8}\.json$/u.test(n)).length;
+    for (const name of names) {
+      const n = /^custody\/([1-9][0-9]{0,8})\.(?:[2-9]\.tsr|late\.tsr|tsr|dsig|json)$/u.exec(name)?.[1];
+      if (n !== undefined && Number(n) > lines) orphans.push(`${folder}: ${name}`);
+    }
+  }
+  return { strange, orphans };
+}
+
+/**
+ * What: Refuses to write into a case while its storage has files this tool
+ *   would not have written (see storageOddities).
+ * Why: A later line could otherwise make a planted file look as if it
+ *   belonged to it, and the case would then check as intact.
+ * Security/quality: Called before every write to the log or a capture's
+ *   chain; the user sees the finding with "case check".
+ */
+export async function assertNoStorageOddities(state: OcflCaseState): Promise<void> {
+  const { strange, orphans } = await storageOddities(state);
+  if (strange.length + orphans.length > 0) throw new CaseError('storage-findings', [...strange, ...orphans].join(', '));
+}
+
+/**
  * What: Checks a whole case stored in OCFL: the storage root as OCFL, the
  *   case log (chain, members, root), its stamps and device signatures,
  *   every member with the full capture check, the chains against the heads
@@ -504,8 +558,8 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
   try {
     state = await readOcflCase(dir);
   } catch (error) {
-    const problem = error instanceof CaseError && error.reason === 'incomplete' ? `not written completely (marker .incomplete); it does not count as a case: ${error.message}` : error instanceof CaseError ? `${error.reason}: ${error.message}` : (error as Error).message;
-    return { ...empty, ok: false, problem };
+    if (error instanceof CaseError && error.reason === 'incomplete') return { ...empty, ok: false, incomplete: true, problem: `not written completely (marker .incomplete): ${error.message}` };
+    return { ...empty, ok: false, problem: error instanceof CaseError ? `${error.reason}: ${error.message}` : (error as Error).message };
   }
   const storage = await checkStorageRoot(state.store.root);
   const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
@@ -556,19 +610,7 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
   const invalid: string[] = [];
   const custodyMismatch = new Set<string>();
   const chains: { captureId: string; events: readonly CustodyEvent[] }[] = [];
-  // Only the files this tool writes may be in an object; anything else is
-  // reported (it would otherwise travel along unchecked).
-  const strange: string[] = [];
-  for (const name of state.logNames) if (!isLogObjectPath(name)) strange.push(`case log: ${name}`);
-  // Stamps, signatures and statements belong to a line; one for a line the
-  // log does not have (cut off, or put there) is reported.
-  for (const name of state.logNames) {
-    const n = /^(?:log|stamps|device-signatures|signatures)\/([1-9][0-9]{0,8})[.]/u.exec(name)?.[1];
-    if (n !== undefined && Number(n) > state.lines.length) strange.push(`case log: ${name} belongs to no line`);
-  }
-  const folderOf = new Map<string, string>();
-  for (const e of state.events) if (e.action === 'added' && e.captureId !== undefined && e.folder !== undefined) folderOf.set(e.captureId, e.folder);
-  for (const [captureId, folder] of folderOf) for (const name of await state.store.captureNames(captureId).catch(() => [] as string[])) if (!isCaptureObjectPath(name, folder)) strange.push(`${folder}: ${name}`);
+  const { strange, orphans } = await storageOddities(state);
   for (const m of state.members) {
     if ((await state.store.captureInventory(m.captureId).catch(() => undefined)) === undefined) {
       missing.push(m.folder);
@@ -605,7 +647,7 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
   const signatures = await checkPlainSignatures(statementSource(state), state.store.info.caseId, state.lines, state.caseJson, registerSeqs(state.events));
   const fingerprintProblem = expectedFingerprint !== undefined && signatures.fingerprint !== normaliseFingerprint(expectedFingerprint);
   const lastEvent = state.events[state.events.length - 1];
-  const storageProblems = [...storage.problems, ...strange.map((x) => `not a file this tool writes: ${x}`)];
+  const storageProblems = [...storage.problems, ...strange.map((x) => `not a file this tool writes: ${x}`), ...orphans.map((x) => `belongs to no line: ${x}`)];
   const ok =
     storageProblems.length === 0 && missing.length === 0 && unlisted.length === 0 && changed.length === 0 && invalid.length === 0 && bad === 0 && custodyMismatch.size === 0 &&
     devices.problems.length === 0 && signatures.problems.length === 0 && !fingerprintProblem;
@@ -620,7 +662,7 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
     changed,
     invalid,
     stamps: { valid, invalid: bad, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }) },
-    storage: { objects: storage.objects.length, problems: storageProblems },
+    storage: { objects: storage.objects.length, problems: storageProblems, ...(strange.length === 0 ? {} : { strange }), ...(orphans.length === 0 ? {} : { orphans }) },
     ...(custodyMismatch.size === 0 ? {} : { custodyMismatch: [...custodyMismatch] }),
     ...((pairs.openHandovers ?? []).length === 0 ? {} : { openHandovers: pairs.openHandovers }),
     ...(hints.length === 0 ? {} : { roleHints: hints }),
@@ -717,29 +759,71 @@ export const INCOMPLETE_MARK = '.incomplete';
 const MOVE_PREFIX = '.ptp-move-';
 
 /**
- * What: Checks (and makes) the target of a move or an opening: a new
- *   folder, or an existing empty one. Entries the system makes by itself
- *   (".DS_Store", ".fseventsd", ".Spotlight-V100", ".Trashes" and the like)
- *   do not count; working folders of an earlier run that was cut short are
- *   removed.
- * Why: One rule, checked before anything is written or recorded (an
- *   opening is recorded in the encrypted case first), so a run is never
- *   refused halfway; the root of a volume (a disk image for an opened
- *   copy) is a valid target.
- * Security/quality: A file, or any entry that is not hidden, refuses the
- *   target with "exists"; nothing of the user's is ever removed, only this
- *   tool's own working folders.
+ * Entries an operating system or a volume makes by itself; only these may
+ * already be in the target of a move or an opening.
  */
-export async function prepareCaseTarget(target: string): Promise<void> {
-  const info = await stat(target).catch(() => undefined);
-  if (info !== undefined && !info.isDirectory()) throw new CaseError('exists', target);
-  if (info === undefined) {
-    await mkdir(target, { recursive: true });
-    return;
+const SYSTEM_ENTRIES = new Set(['.DS_Store', '.fseventsd', '.Spotlight-V100', '.Trashes', '.TemporaryItems', '.DocumentRevisions-V100', '.apdisk', '.VolumeIcon.icns', '.com.apple.timemachine.donotpresent', 'lost+found', 'System Volume Information', '$RECYCLE.BIN', 'desktop.ini', 'Thumbs.db']);
+/** Working folder of a move or an opening: the prefix and a random UUID. */
+const WORK_FOLDER = /^\.ptp-move-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+/**
+ * What: Checks the target of a move or an opening without changing it: a
+ *   new folder, or an existing one that holds only entries the system makes
+ *   by itself (SYSTEM_ENTRIES, AppleDouble "._" files) or working folders
+ *   this tool left after a run was cut short.
+ * Why: One rule, checked before anything is written or recorded (an
+ *   opening is recorded in the encrypted case first), so a run is not
+ *   refused halfway; the root of a volume (a disk image for an opened copy)
+ *   is a valid target.
+ * Security/quality: A file, a target named like a working folder, a
+ *   marker of another run, or any other entry (hidden ones such as ".env"
+ *   or ".git" included, which must not end up in an evidence folder) refuse
+ *   the target with "exists".
+ */
+export async function checkCaseTarget(target: string): Promise<void> {
+  if (basename(target).startsWith(MOVE_PREFIX)) throw new CaseError('exists', target);
+  const info = await lstat(target).catch(() => undefined);
+  if (info === undefined) return;
+  if (!info.isDirectory()) throw new CaseError('exists', target);
+  for (const n of await readdir(target)) {
+    if (SYSTEM_ENTRIES.has(n) || n.startsWith('._')) continue;
+    if (WORK_FOLDER.test(n) && (await isLeftWorkFolder(join(target, n)))) continue;
+    throw new CaseError('exists', target);
   }
-  const entries = await readdir(target);
-  if (entries.some((n) => !n.startsWith('.') || n === INCOMPLETE_MARK)) throw new CaseError('exists', target);
-  for (const n of entries.filter((x) => x.startsWith(MOVE_PREFIX))) await rm(join(target, n), { recursive: true, force: true });
+}
+
+/**
+ * What: Tells whether an entry is a working folder this tool left: a real
+ *   folder (not a link) with the UUID name and its ".incomplete" marker.
+ * Why: Only such folders may be cleared; anything else could be the user's.
+ * Security/quality: lstat, so a link is never followed or taken for one.
+ */
+async function isLeftWorkFolder(path: string): Promise<boolean> {
+  const info = await lstat(path).catch(() => undefined);
+  if (info?.isDirectory() !== true) return false;
+  return (await lstat(join(path, INCOMPLETE_MARK)).catch(() => undefined))?.isFile() === true;
+}
+
+/**
+ * What: Claims the target of a move or an opening for this run: checks it
+ *   (checkCaseTarget), makes it if needed, and creates its ".incomplete"
+ *   marker only if no other run did; then clears working folders left by
+ *   earlier runs.
+ * Why: Two runs into the same target must never mix; the marker, made with
+ *   "wx", is the lock, and it also marks the case as incomplete until the
+ *   run is done.
+ * Security/quality: Returns whether the target folder was made here, so a
+ *   failed run can remove what it made and nothing else.
+ */
+async function claimCaseTarget(target: string): Promise<{ made: boolean }> {
+  await checkCaseTarget(target);
+  const made = (await lstat(target).catch(() => undefined)) === undefined;
+  await mkdir(target, { recursive: true });
+  await writeFile(join(target, INCOMPLETE_MARK), '', { flag: 'wx', mode: 0o644 }).catch(() => {
+    throw new CaseError('exists', target);
+  });
+  for (const n of await readdir(target)) if (WORK_FOLDER.test(n) && (await isLeftWorkFolder(join(target, n)))) await rm(join(target, n), { recursive: true, force: true });
+  return { made };
 }
 
 /**
@@ -775,23 +859,26 @@ export async function importLegacyCase(source: string, target: string, options: 
     secretKey = await openPlainSigningKey(source, legacy.info.caseId, sourceJson, options.signingPassphrase);
   }
   const finalTarget = resolve(target);
-  await prepareCaseTarget(finalTarget);
+  const claim = await claimCaseTarget(finalTarget);
   const work = join(finalTarget, `${MOVE_PREFIX}${randomUUID()}`);
-  await mkdir(work, { mode: 0o700 });
-  await writeFile(join(work, INCOMPLETE_MARK), '', { flag: 'wx', mode: 0o644 });
+  const placed: string[] = [];
+  let done = false;
   const forget = removeOnSignal(work);
   try {
+    await mkdir(work, { mode: 0o700 });
+    await writeFile(join(work, INCOMPLETE_MARK), '', { flag: 'wx', mode: 0o644 });
     const moved = await moveInto(work);
-    // The target is marked first, then the entries move up (one rename
-    // each, same file system), then the marker goes.
-    await writeFile(join(finalTarget, INCOMPLETE_MARK), '', { mode: 0o644 });
+    // The entries move up one by one (one rename each, same file system);
+    // the target's marker goes last.
     for (const name of await readdir(work)) {
       if (name === INCOMPLETE_MARK) continue;
       await rename(join(work, name), join(finalTarget, name)).catch((error: unknown) => {
         throw new CaseError('exists', `${join(finalTarget, name)} (${(error as Error).message})`);
       });
+      placed.push(name);
     }
     await rm(join(finalTarget, INCOMPLETE_MARK), { force: true });
+    done = true;
     if (moved.fingerprint !== undefined) {
       const lines = (await readOcflCase(finalTarget)).lines;
       await writePin(plainPinId(legacy.info.caseId), await pinLocations(finalTarget), pinAt(moved.fingerprint, lines, true), options.env ?? process.env, true);
@@ -800,6 +887,13 @@ export async function importLegacyCase(source: string, target: string, options: 
   } finally {
     forget();
     await rm(work, { recursive: true, force: true });
+    // A run that failed takes back what it placed and its marker, and the
+    // target folder if it made it; nothing else in the target is touched.
+    if (!done) {
+      for (const name of placed) await rm(join(finalTarget, name), { recursive: true, force: true });
+      await rm(join(finalTarget, INCOMPLETE_MARK), { force: true });
+      if (claim.made) await rmdir(finalTarget).catch(() => undefined);
+    }
   }
 
   async function moveInto(target: string): Promise<{ events: number; fingerprint?: string }> {
