@@ -169,7 +169,7 @@ export interface CliMessages {
   readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
-  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted', detail: string) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact', detail: string) => string;
   readonly plainSignProblem: (reason: 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase', detail: string) => string;
   readonly plainSigned: (fingerprint: string, seq: number, created: boolean) => string;
   readonly caseDeviceAdded: (seq: number, fingerprint: string) => string;
@@ -645,6 +645,8 @@ const de: CliMessages = {
       'no-handover': `Es gibt keine offene Übergabe der Akte, auf die dieser Empfang antworten kann${detail === '' ? '' : ` (${detail})`}.`,
       'which-handover': `Mehrere Übergaben sind offen (Ereignis ${detail}). Geben Sie mit --event an, welche Sie empfangen.`,
       'bad-device': `Gerät nicht möglich: ${detail}`,
+      incomplete: `Diese Akte wurde nicht fertig geschrieben (Markierung .incomplete, z. B. nach einem Abbruch). Sie zählt nicht als Akte; bitte den Umzug bzw. das Öffnen in einen neuen Ordner wiederholen: ${detail}`,
+      'not-intact': `Die Akte ist nicht unversehrt (case check fehlgeschlagen); nichts wurde verschlüsselt: ${detail}`,
       encrypted: `Diese Akte ist verschlüsselt. Dieser Schritt geht nur in einer geöffneten Kopie (case open) oder, wo vorgesehen, mit dem Schlüssel der Akte: ${detail}`,
       legacy: `Diese Akte hat noch das ältere Ordner-Format. Sie lässt sich prüfen, aber nicht mehr ergänzen. Bitte zuerst in das neue Format umziehen: print-to-pdf case migrate ${detail} <neuer Ordner>`,
       'confirm-device': `Bitte den Fingerabdruck des Geräts mit --confirm bestätigen. Vergleichen Sie ihn vorher auf einem anderen Weg (vorlesen, Papier): ${detail}`,
@@ -1153,6 +1155,8 @@ const en: CliMessages = {
       'no-handover': `There is no open hand-over of the case that this "received" event can answer${detail === '' ? '' : ` (${detail})`}.`,
       'which-handover': `Several hand-overs are open (event ${detail}). Use --event to say which one you receive.`,
       'bad-device': `Device not possible: ${detail}`,
+      incomplete: `This case was not written completely (marker .incomplete, e.g. after a run was cut short). It does not count as a case; please repeat the move or the opening into a new folder: ${detail}`,
+      'not-intact': `The case is not intact (case check failed); nothing was encrypted: ${detail}`,
       encrypted: `This case is encrypted. This step works only in an opened copy (case open) or, where provided, with the case's key: ${detail}`,
       legacy: `This case still has the older folder layout. It can be checked but no longer extended. Please move it to the new layout first: print-to-pdf case migrate ${detail} <new folder>`,
       'confirm-device': `Please confirm the device's fingerprint with --confirm. Compare it another way first (read it out, on paper): ${detail}`,

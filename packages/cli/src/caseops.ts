@@ -73,7 +73,10 @@ export async function requireOcflCase(dir: string): Promise<void> {
 export async function legacyCaseAround(capture: string): Promise<string | undefined> {
   const parent = dirname(capture);
   if (!(await stat(join(parent, CASE_FILE)).then((s) => s.isFile(), () => false))) return undefined;
-  return (await isOcflCase(parent)) ? undefined : parent;
+  if (await isOcflCase(parent)) return undefined;
+  // An encrypted case is never sent to "migrate"; it has its own steps.
+  if (await stat(join(parent, 'seal.jsonl')).then((s) => s.isFile(), () => false)) throw new CaseError('encrypted', parent);
+  return parent;
 }
 
 /**

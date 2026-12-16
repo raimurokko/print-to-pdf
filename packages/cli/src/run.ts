@@ -31,7 +31,7 @@ import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.
 import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase } from './case.ts';
 import { checkAnyCase, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
 import { isOcflCase, type CaseStore } from './casestore.ts';
-import { importCapture, importLegacyCase, initOcflCase, materialiseCase, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
+import { importCapture, importLegacyCase, initOcflCase, materialiseCase, prepareCaseTarget, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { removeOnSignal } from './cleanup.ts';
@@ -665,7 +665,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (await isOcflCase(c.target)) {
             await guardAnyCase(c.target, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, env });
             const pre = await checkAnyCase(c.target, lists, options.caseFingerprint);
-            if (!pre.ok && !onlyDeviceFindings(pre)) throw new CaseError('broken', pre.problem ?? pre.storage?.problems[0] ?? pre.signatures?.problems[0] ?? (pre.fingerprintMismatch === undefined ? undefined : `fingerprint ${pre.fingerprintMismatch.found}`) ?? 'the case does not pass its check (see case check)');
+            if (!pre.ok && !onlyDeviceFindings(pre)) throw new CaseError('not-intact', pre.problem ?? pre.storage?.problems[0] ?? pre.signatures?.problems[0] ?? (pre.fingerprintMismatch === undefined ? undefined : `fingerprint ${pre.fingerprintMismatch.found}`) ?? 'the case does not pass its check (see case check)');
           }
           const source = (await isOcflCase(c.target)) ? await mkdtemp(join(tmpdir(), 'ptp-case-')) : undefined;
           const forgetSource = source === undefined ? () => undefined : removeOnSignal(source);
@@ -705,7 +705,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // temporary folder and then taken into a new case stored in OCFL at
         // the target; the temporary folder is removed afterwards.
         // The target must be new or empty before the opening is recorded.
-        if ((await readdir(c.args[0] as string).catch(() => [] as string[])).some((n) => !n.startsWith('.'))) throw new CaseError('exists', c.args[0] as string);
+        await prepareCaseTarget(resolve(c.args[0] as string));
         const openTmp = await mkdtemp(join(tmpdir(), 'ptp-case-'));
         const forgetOpen = removeOnSignal(openTmp);
         let opened: Awaited<ReturnType<typeof openAndRecord>>;
@@ -1024,16 +1024,16 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       if (typeof made === 'number') return made;
       const stamper = made.stamper;
       if (request.mode === 'stamp-missing') {
-        if (stamper === undefined) {
-          io.err(m.stampOff);
-          return EXIT.usage;
-        }
         // A capture in an older case is not extended; the case is moved first.
         const older = await legacyCaseAround(target);
         if (older !== undefined) {
           const text = m.caseProblem('legacy', older);
           io.err(text);
           emit('error', { code: 'usage', message: text });
+          return EXIT.usage;
+        }
+        if (stamper === undefined) {
+          io.err(m.stampOff);
           return EXIT.usage;
         }
         const r = await stampMissing(target, stamper);
@@ -1093,7 +1093,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       });
       return EXIT.ok;
     } catch (error) {
-      const text = error instanceof CustodyError ? m.custodyProblem(error.reason, error.message) : error instanceof TypeError ? m.badAction : m.cannotRead(target, reason(error, ''));
+      const text = error instanceof CustodyError ? m.custodyProblem(error.reason, error.message) : error instanceof CaseError ? m.caseProblem(error.reason, error.message) : error instanceof TypeError ? m.badAction : m.cannotRead(target, reason(error, ''));
       io.err(text);
       emit('error', { code: 'usage', message: text });
       return EXIT.usage;
