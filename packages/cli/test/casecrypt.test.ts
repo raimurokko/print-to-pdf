@@ -529,7 +529,9 @@ describe('encrypted case files (format 2)', () => {
     const stripped = JSON.parse(caseJson) as { encrypted: Record<string, unknown> };
     delete stripped.encrypted['signing'];
     await plantRecipient(JSON.stringify(stripped));
-    assert.equal((await checkSeal(locked)).signature?.state, 'none');
+    // The seal and the statements still show the case was signed: never
+    // "not signed", also without a fingerprint.
+    assert.equal((await checkSeal(locked)).signature?.problem, 'signing-removed');
     assert.equal((await checkSeal(locked, undefined, made.fingerprint)).signature?.problem, 'no-signing');
     // The case's own key still names the signing key: the downgrade is found
     // at once (before anything about adding a key is considered).
@@ -623,9 +625,15 @@ describe('encrypted case files (format 2)', () => {
   it('gives cases made before signatures a key only with the case key, and checks fingerprints on the command line', async () => {
     const pass = 'long enough passphrase for the case key';
     const locked = join(root, 'locked-upgrade');
-    await encryptCase(await plainCase(), locked, { recipients: [], passphrase: pass });
+    const old = await encryptCase(await plainCase(), locked, { recipients: [], passphrase: pass });
     await makeOld(locked, pass);
     assert.equal((await checkSeal(locked)).signature?.state, 'none');
+    // A statement left by a run cut short while adding a key, for a line
+    // that exists by now, makes the check say the key was removed; a key
+    // holder may still add one (the case's own key record decides).
+    await mkdir(join(locked, 'signatures'), { recursive: true });
+    await writeFile(join(locked, 'signatures', '2.json'), `${JSON.stringify({ signed: JSON.stringify({ schema: 'print-to-pdf/case-statement', schemaVersion: 1, caseId: old.caseId, seq: 2 }) })}\n`);
+    assert.equal((await checkSeal(locked)).signature?.problem, 'signing-removed');
     await assert.rejects(signCase(locked, { passphrase: pass }), (e: unknown) => e instanceof CryptError && e.reason === 'not-anchored');
     const signed = await signCase(locked, { passphrase: pass }, undefined, process.env, undefined, true);
     assert.equal(signed.newKey, true);
@@ -784,13 +792,16 @@ describe('encrypted case files (format 2)', () => {
     const io = { out: (t: string) => lines.push(t), err: (t: string) => lines.push(t) };
     const list = join(root, 'links.txt');
     await writeFile(list, 'https://example.org/\n');
-    assert.equal(await run(['--profile', 'high-risk', '--out', join(root, 'hr-out'), '--no-time-sync', '--no-adblock', '--lang', 'en', list], {}, io), 2);
+    // Pins go to a configuration folder of this test, never to the user's own.
+    const cfg = { PRINT_TO_PDF_CONFIG_DIR: join(root, 'init-cfg') };
+    assert.equal(await run(['--profile', 'high-risk', '--out', join(root, 'hr-out'), '--no-time-sync', '--no-adblock', '--lang', 'en', list], cfg, io), 2);
     assert.match(lines.join('\n'), /only straight into an encrypted case file/u);
     const pub = join(root, 'init.pub');
     await writeFile(pub, `${await identityToRecipient(await generateHybridIdentity())}\n`);
     const target = join(root, 'new-locked');
     lines.length = 0;
-    assert.equal(await run(['case', 'init', target, '--title', TITLE, '--recipient', pub, '--no-timestamp', '--lang', 'en'], {}, io), 0, lines.join('\n'));
+    assert.equal(await run(['case', 'init', target, '--title', TITLE, '--recipient', pub, '--no-timestamp', '--lang', 'en'], cfg, io), 0, lines.join('\n'));
+    assert.ok(await readFile(join(root, 'init-cfg', 'case-pins.json'), 'utf8').then(() => true, () => false), 'the pin is in the test configuration');
     assert.ok(!(await allBytes(target)).includes(TITLE), 'the title is locked');
     assert.equal((await checkSeal(target)).ok, true);
   });

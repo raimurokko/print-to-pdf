@@ -40,7 +40,7 @@ import { appendToPlainLog, CaseError, checkCase, deviceInput, onlyDeviceFindings
 import { activeDevice, CASE_SIGNATURE_FOLDER, deviceRecordName, lineSignatureName, signLine, type DeviceKey } from './device.ts';
 import { fileKeyOf, KeyError, lockFile, lockWithKey, makeKey, newKey, openWithKey, parseRecipient, publicFileOf, recipientId, type Envelope, type OpeningKeys, type PublicRecipient } from './casekeys.ts';
 import { removeOnSignal } from './cleanup.ts';
-import { continuesPin, fingerprintOf, newSigningKey, pinAt, recipientHashes, sameSnapshot, signState, SIGNING_ALG, stampHashes, statementOf, takeSnapshot, type Pin, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
+import { continuesPin, fingerprintOf, newSigningKey, pinAt, recipientHashes, sameSnapshot, sealSigningTrace, signState, SIGNING_ALG, stampHashes, statementOf, takeSnapshot, type Pin, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
 import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, LOG_SIGNATURES_AGE, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, SELECTORS_PLAIN, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
@@ -208,7 +208,27 @@ function publicRecipients(snapshot: Snapshot, info: CaseInfo): PublicRecipient[]
  *   - Plain share files are written new with mode 0600 into the folder the
  *     user named; nothing is overwritten. The plain case stays as it is.
  */
-export async function encryptCase(plain: string, target: string, options: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<{ caseId: string; members: number; root: string; files: number; plainShares?: readonly string[]; caseRecipientKind?: PublicRecipient['kind']; fingerprint: string }> {
+export async function encryptCase(plain: string, target: string, options: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env): Promise<EncryptResult> {
+  return encryptChecked(plain, target, options, lists, env, undefined);
+}
+
+/** What encrypting a case gives back. */
+type EncryptResult = { caseId: string; members: number; root: string; files: number; plainShares?: readonly string[]; caseRecipientKind?: PublicRecipient['kind']; fingerprint: string };
+
+/**
+ * What: Does the work of encryptCase; "origin" says where a plain copy
+ *   with device register lines but no signing key provably came from.
+ * Why: Register lines (device added or revoked) are key-holder steps. In a
+ *   plain case without a signing key nobody can confirm them, so anyone who
+ *   can write to the storage could have added one; a new encrypted case
+ *   would then sign it under its own new key. Only "case rekey", which
+ *   opened the copy itself from an encrypted case whose signature holds
+ *   (and which covers every log line), can vouch for them.
+ * Security/quality: "origin" is never taken from the command line or the
+ *   environment; only rekeyCase passes it, and only for a signed source.
+ *   A copy without a key is never let through just because it has none.
+ */
+async function encryptChecked(plain: string, target: string, options: EncryptOptions, lists: TrustedLists | undefined, env: NodeJS.ProcessEnv, origin: 'signed-encrypted-case' | undefined): Promise<EncryptResult> {
   if (options.passphrase !== undefined && options.passphrase.length < MIN_PASSPHRASE) throw new CryptError('weak-passphrase', String(MIN_PASSPHRASE));
   const sh = options.shares;
   const n = sh === undefined ? 0 : sh.holders.length + (sh.plainCount ?? 0);
@@ -223,6 +243,14 @@ export async function encryptCase(plain: string, target: string, options: Encryp
   const deviceFindings = !check.ok && onlyDeviceFindings(check) ? (check.devices?.problems.length ?? 0) : 0;
   if (!check.ok && deviceFindings === 0) throw new CryptError('broken', check.problem ?? 'case check failed');
   if (deviceFindings > 0 && options.acceptDeviceFindings !== true) throw new CryptError('device-findings', (check.devices?.problems ?? []).join('; '));
+  // Register lines no signature of this case confirms are never blessed by
+  // the new case's key (see encryptChecked), whatever else is accepted.
+  const unconfirmed = check.signatures?.unconfirmedRegister ?? [];
+  if (unconfirmed.length > 0 && origin !== 'signed-encrypted-case') throw new CryptError('register-unconfirmed', unconfirmed.join(', '));
+  // Stamps in chains of custody that do not fit their line do not stop
+  // encrypting (the main stamps decide), but inside the encrypted case they
+  // could only be seen with a key: their number goes into the seal too.
+  const chainInvalid = check.stamps.chainInvalid ?? 0;
   const state = await readCase(plain);
   // The case log as it is locked: the plain log, and with key shares one
   // more key-holder line that records how many shares were made (never
@@ -385,7 +413,7 @@ export async function encryptCase(plain: string, target: string, options: Encryp
   const last = logEvents[logEvents.length - 1] as CaseEvent;
   const allFiles: Record<string, string> = {};
   for (const [name, data] of Object.entries(written)) allFiles[name] = sha(data);
-  add({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: last.caseId, at: last.at, action: 'locked', members: last.members, root: last.root, ...(deviceFindings === 0 ? {} : { deviceFindings }), files: allFiles });
+  add({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: last.caseId, at: last.at, action: 'locked', members: last.members, root: last.root, ...(deviceFindings === 0 ? {} : { deviceFindings }), ...(chainInvalid === 0 ? {} : { chainInvalid }), files: allFiles });
   // case.json and the signature come before the seal: a case is complete
   // only once its seal is there, and then it is already signed.
   await writeFile(join(target, CASE_FILE), caseJson, { flag: 'wx', mode: 0o644 });
@@ -1202,7 +1230,7 @@ async function resealUnlocked(dir: string, keys: CaseKeys, lists?: TrustedLists,
  *   or a stop signal, but not after a crash or power loss); the guide asks
  *   for disk encryption.
  */
-export async function rekeyCase(dir: string, target: string, keys: CaseKeys, next: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env, fingerprint?: string): Promise<Awaited<ReturnType<typeof encryptCase>> & { oldRecorded: boolean }> {
+export async function rekeyCase(dir: string, target: string, keys: CaseKeys, next: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env, fingerprint?: string): Promise<EncryptResult & { oldRecorded: boolean }> {
   // The same rule as for signing: a new case (with a fresh signature) is
   // made only from a case whose signature holds and whose captures added
   // without a key were confirmed; otherwise forged lines would be blessed.
@@ -1232,7 +1260,9 @@ export async function rekeyCase(dir: string, target: string, keys: CaseKeys, nex
     await appendToPlainLog(join(staging, 'case'), { action: 'rekeyed', otherCase: { caseId: info.caseId, root: opened.root }, nonce: nonce() });
     // Rekeying must stay possible whatever the devices did (key holders are
     // never locked out); device findings are counted in the new seal.
-    const made = await encryptCase(join(staging, 'case'), target, { ...next, acceptDeviceFindings: true }, lists, env);
+    // Its register lines were covered by the old case's signature only if
+    // that signature holds; otherwise they stay unconfirmed and stop it.
+    const made = await encryptChecked(join(staging, 'case'), target, { ...next, acceptDeviceFindings: true }, lists, env, seal.signature?.state === 'valid' ? 'signed-encrypted-case' : undefined);
     // Only once the new case exists does the old one record where its
     // content went (signed, as a key holder's step): a failed rekey never
     // leaves a "rekeyed" line without a new case. If this last step fails,
@@ -1502,7 +1532,11 @@ async function signUnlocked(
   const now = new Date();
   const at = formatIsoWithOffset(now, localOffsetMinutes(now));
   const recipientNames = [...snapshot.recipients.keys()].sort();
-  if (sig?.state !== 'none') {
+  // A case whose only sign of an earlier key is a statement file may still
+  // be given one: a run cut short while adding a key leaves such a file.
+  // The case's own key record below decides then.
+  const upgradeable = sig?.state === 'none' || (sig?.problem === 'signing-removed' && sealSigningTrace(lines) === undefined);
+  if (!upgradeable) {
     // Only a case whose signature holds is signed again; nothing is
     // "repaired", as that would bless what someone else changed.
     if (sig?.problem !== undefined) throw new CryptError('signature', sig.problem);
@@ -1529,10 +1563,10 @@ async function signUnlocked(
     throw new CryptError('wrong-key', 'case key');
   })));
   if (ownRecord.signingPublicKey !== undefined) throw new CryptError('state-changed', 'signing key removed from case.json');
-  // The own key above is the real guard; a "signing-key" line or a listed
-  // key file in the seal also means a key existed. Signature files alone
-  // prove nothing (they may be left over from a run cut short).
-  if (seals.some((x) => x.reason === 'signing-key' || x.files?.[SIGNING_AGE] !== undefined)) throw new CryptError('state-changed', 'signing key removed from case.json');
+  // The own key above is the real guard; a seal line only a signed case
+  // writes also means a key existed (see sealSigningTrace). Signature
+  // files alone prove nothing (they may be left over from a run cut short).
+  if (sealSigningTrace(lines) !== undefined) throw new CryptError('state-changed', 'signing key removed from case.json');
   await verifyByOpening(dir, keys, snapshot, lists);
   const made = newSigningKey();
   const signing: SigningInfo = { alg: SIGNING_ALG, publicKey: made.publicKey };

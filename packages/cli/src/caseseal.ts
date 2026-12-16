@@ -22,7 +22,7 @@ export interface SealCheck {
   readonly events: number;
   readonly members: number;
   readonly root?: string;
-  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date; readonly extraInvalid?: number };
+  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date; readonly extraInvalid?: number; /** Chain stamps that did not fit their line when the case was encrypted (from the first "locked" line). */ readonly chainInvalid?: number };
   readonly problem?: string;
   /** Set if the case was destroyed by destroying its keys. */
   readonly destroyed?: { readonly at: string; readonly stampedAt?: Date; readonly unfinished?: true };
@@ -217,8 +217,13 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
   // fingerprint, when one is given).
   const signature = await checkSignatures(dir, locked.caseId, snapshot, lines, fingerprint);
   const structural = invalid === 0 && unfinished === undefined;
-  const firstLocked = seals.find((x) => x.action === 'locked')?.deviceFindings;
-  const accepted = typeof firstLocked === 'number' && Number.isInteger(firstLocked) && firstLocked > 0 ? firstLocked : undefined;
+  // Counts in the first "locked" line, covered by the hash chain and the
+  // signature: device findings accepted on purpose, and chain stamps that
+  // did not fit their line (a warning; it never changes "ok").
+  const first = seals.find((x) => x.action === 'locked');
+  const count = (n: unknown): number | undefined => (typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : undefined);
+  const accepted = count(first?.deviceFindings);
+  const chainInvalid = count(first?.chainInvalid);
   const problem = unfinished !== undefined ? `destruction unfinished; still present: ${unfinished}` : signature.problem === undefined ? undefined : `signature: ${signature.problem}${signature.detail === undefined ? '' : ` (${signature.detail})`}`;
   return {
     ok: structural && signature.problem === undefined,
@@ -229,7 +234,7 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
     events: events.length,
     members: locked.members,
     root: locked.root,
-    stamps: { valid, invalid, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }) },
+    stamps: { valid, invalid, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }), ...(chainInvalid === undefined ? {} : { chainInvalid }) },
     ...(destroyedLine === undefined ? {} : { destroyed: { at: destroyedLine.at, ...(destroyedStampedAt === undefined ? {} : { stampedAt: destroyedStampedAt }), ...(unfinished === undefined ? {} : { unfinished: true as const }) } }),
     ...(unlisted.length === 0 || destroyedLine !== undefined ? {} : { unlisted }),
     ...(accepted === undefined ? {} : { acceptedDeviceFindings: accepted }),

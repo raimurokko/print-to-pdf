@@ -23,7 +23,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, checkCase, initCase } from '../src/case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, openAndRecord, openCase, rekeyCase } from '../src/casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, openAndRecord, openCase, rekeyCase, signCase } from '../src/casecrypt.ts';
 import { createDevice, deviceFingerprint, setActiveDevice, unlockDevice, type DeviceKey } from '../src/device.ts';
 import { run } from '../src/run.ts';
 import { readAnyCase } from '../src/caseops.ts';
@@ -210,14 +210,21 @@ describe('device signatures and key-holder events in encrypted cases', () => {
     const check = await checkCase(opened);
     assert.equal(check.ok, false);
     assert.equal(check.missing.length + check.changed.length + check.invalid.length, 0);
-    // Encrypting it again is refused while it has device findings, unless
-    // they are accepted on purpose; their number is then in the seal, so
-    // the check without a key shows them, and they travel with the case.
+    // Encrypting the opened copy again is refused while it has device
+    // findings; accepting them does not help either, because the copy
+    // holds register lines no signature of its own confirms.
     const again = join(root, 'locked-again');
     await assert.rejects(encryptCase(opened, again, { recipients: [], passphrase: PASS }), (e: unknown) => e instanceof CryptError && e.reason === 'device-findings');
-    await encryptCase(opened, again, { recipients: [], passphrase: PASS, acceptDeviceFindings: true });
-    assert.ok(((await checkSeal(again)).acceptedDeviceFindings ?? 0) >= 1);
-    const reopened = await openCase(again, join(root, 'opened-again'), keys);
+    await assert.rejects(encryptCase(opened, again, { recipients: [], passphrase: PASS, acceptDeviceFindings: true }), (e: unknown) => e instanceof CryptError && e.reason === 'register-unconfirmed');
+    // Rekeying the encrypted case works: its signature confirms the
+    // register, and the findings are counted in the new seal, so the
+    // check without a key shows them, and they travel with the case.
+    await signCase(locked, keys);
+    const count = check.devices?.problems.length ?? 0;
+    assert.ok(count >= 1);
+    await rekeyCase(locked, again, keys, { recipients: [], passphrase: PASS });
+    assert.equal((await checkSeal(again)).acceptedDeviceFindings, count);
+    const reopened = await openCase(again, join(root, 'opened-again'), { passphrase: PASS });
     assert.match((reopened.deviceProblems ?? []).join(' '), /signed by a revoked device/u);
   });
 

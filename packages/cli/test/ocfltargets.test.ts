@@ -16,6 +16,7 @@ import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase, signPlainCase } from '../src/case.ts';
 import { checkAnyCase } from '../src/caseops.ts';
+import { readPin } from '../src/casesign.ts';
 import { caseReportInput } from '../src/casereport.ts';
 import { readOcflCase } from '../src/ocflcase.ts';
 import { run } from '../src/run.ts';
@@ -159,8 +160,10 @@ describe('findings and refusals', () => {
 
   it('asks for the passphrase when a signed older case is moved without it', async () => {
     const old = join(root, 'older-signed');
-    await initCase(old, { signingPassphrase: SP });
-    await signPlainCase(old, SP);
+    // Pins go to the test configuration, never to the user's own.
+    const made = await initCase(old, { signingPassphrase: SP, env });
+    assert.equal((await readPin(`plain:${made.caseId}`, [], env)).pin?.fingerprint, made.fingerprint);
+    await signPlainCase(old, SP, new Date(), env);
     const r = await cli(['case', 'migrate', old, join(root, 'older-signed-moved')]);
     assert.notEqual(r.code, 0);
     assert.match(r.text, /To move it, please give the passphrase of its signing key/u);

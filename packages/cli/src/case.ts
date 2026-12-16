@@ -186,9 +186,11 @@ export function who(options: { readonly actor?: string; readonly performerRole?:
  * What: Opens a new case in an empty or new folder.
  * Why: The first event fixes the case's identity and time.
  * Security/quality: Refuses a folder that already holds files, so an
- *   existing case or collection is never overwritten.
+ *   existing case or collection is never overwritten. The pin of a signed
+ *   case goes to the configuration "env" names (the process environment
+ *   when none is given), so callers and tests choose where it is kept.
  */
-export async function initCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper; signingPassphrase?: string } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true; fingerprint?: string }> {
+export async function initCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper; signingPassphrase?: string; env?: NodeJS.ProcessEnv } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true; fingerprint?: string }> {
   await mkdir(dir, { recursive: true });
   if ((await readdir(dir)).some((n) => !n.startsWith('.'))) throw new CaseError('exists', dir);
   const now = options.now ?? new Date();
@@ -210,7 +212,7 @@ export async function initCase(dir: string, options: { title?: string; actor?: s
   if (key !== undefined) {
     const state = await readCase(dir);
     await signLogState(dir, info.caseId, state.lines, await readFile(join(dir, CASE_FILE)), key.secretKey, iso(now), 'state');
-    await writePin(plainPinId(info.caseId), await pinLocations(dir), pinAt(key.fingerprint, state.lines, true), process.env, true);
+    await writePin(plainPinId(info.caseId), await pinLocations(dir), pinAt(key.fingerprint, state.lines, true), options.env ?? process.env, true);
   }
   return { caseId: info.caseId, ...done, ...(key === undefined ? {} : { fingerprint: key.fingerprint }) };
 }
@@ -680,6 +682,7 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
   const signed: Array<SignedLine & { readonly where: string; readonly publicKey?: string }> = [];
   const logStampAt = new Map<number, Date>();
   const deviceProblems: string[] = [];
+  let chainInvalid = 0;
   for (const m of state.members) {
     if (missing.includes(m.folder)) continue;
     const now = await memberOf(join(dir, m.folder)).catch(() => undefined);
@@ -689,6 +692,10 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
     }
     const folderCheck = await checkFolder(join(dir, m.folder), undefined, lists);
     if (!folderCheck.ok) invalid.push(m.folder);
+    // Further and later stamps of chain lines that do not fit their line,
+    // counted as in a case stored in OCFL (encrypting writes the number
+    // into the seal, so it must be known in this layout too).
+    chainInvalid += (folderCheck.custody?.extraInvalid ?? 0) + (folderCheck.custody?.lateInvalid ?? 0);
     for (const l of folderCheck.custody?.signedLines ?? []) signed.push({ ...l, where: m.folder });
   }
   let valid = 0;
@@ -759,7 +766,7 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
     unlisted,
     changed,
     invalid,
-    stamps: { valid, invalid: bad, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }) },
+    stamps: { valid, invalid: bad, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }), ...(chainInvalid === 0 ? {} : { chainInvalid }) },
     ...(custodyMismatch.size === 0 ? {} : { custodyMismatch: [...custodyMismatch] }),
     ...((pairs.openHandovers ?? []).length === 0 ? {} : { openHandovers: pairs.openHandovers }),
     ...(hints.length === 0 ? {} : { roleHints: hints }),

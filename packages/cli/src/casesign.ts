@@ -29,6 +29,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/p
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { slh_dsa_sha2_128s as slh } from '@noble/post-quantum/slh-dsa.js';
+import { envelopeName, SIGNING_AGE } from './caseformat.ts';
 
 /** Name of the signature method, as written into case.json. */
 export const SIGNING_ALG = 'slh-dsa-sha2-128s';
@@ -296,12 +297,14 @@ export type SignatureProblem =
   | 'recipients-changed'
   | 'stamps-changed'
   | 'unsigned-line'
-  | 'signing-key-swapped';
+  | 'signing-key-swapped'
+  | 'signing-removed';
 
 /** Result of checking the signatures of a case. */
 export interface SignatureCheck {
   /**
-   * "none": no signing key in case.json (older case); "valid": the newest
+   * "none": no signing key in case.json and no sign there ever was one
+   * (older case); "valid": the newest
    * signature covers this state; "invalid": see problem.
    */
   readonly state: 'none' | 'valid' | 'invalid';
@@ -367,6 +370,72 @@ function keylessTail(signed: Line, eventsBefore: number, tail: readonly Line[]):
 }
 
 /**
+ * What: Looks in the seal for signs that an encrypted case once had a
+ *   signing key: a line with a reason only a signed case writes
+ *   ("signing-key", "confirmed", "event"), a line that lists the encrypted
+ *   signing key or its envelope, or a line with a device findings or chain
+ *   stamp count. Returns the first sign found, or undefined.
+ * Why: None of these exists in a case made before signing keys existed;
+ *   each was written under a signature (the two counts are written only
+ *   when a case is encrypted, and every case encrypted since they exist
+ *   gets a signing key). Used by the signature check and
+ *   before an older case is given a signing key.
+ * Security/quality: Pure; lines that do not parse are left to the hash
+ *   chain check.
+ */
+export function sealSigningTrace(sealLines: readonly string[]): string | undefined {
+  for (const [i, text] of sealLines.entries()) {
+    let line: { reason?: unknown; files?: unknown; deviceFindings?: unknown; chainInvalid?: unknown } | null;
+    try {
+      line = JSON.parse(text) as typeof line;
+    } catch {
+      continue;
+    }
+    if (line === null || typeof line !== 'object') continue;
+    if (line.reason === 'signing-key' || line.reason === 'confirmed' || line.reason === 'event') return `seal line ${i + 1}: reason ${line.reason}`;
+    if (line.deviceFindings !== undefined) return `seal line ${i + 1}: deviceFindings`;
+    if (line.chainInvalid !== undefined) return `seal line ${i + 1}: chainInvalid`;
+    const files = line.files !== null && typeof line.files === 'object' ? (line.files as Record<string, unknown>) : {};
+    for (const name of [SIGNING_AGE, envelopeName(SIGNING_AGE)]) if (Object.hasOwn(files, name)) return `seal line ${i + 1}: ${name}`;
+  }
+  return undefined;
+}
+
+/**
+ * What: Looks for signs that an encrypted case once had a signing key,
+ *   although its case.json names none: the signs in the seal (see
+ *   sealSigningTrace), or a signature statement of this case for a seal
+ *   line that exists. Returns the first sign found, or undefined.
+ * Why: Without this, anyone who can write to the storage could take the
+ *   key out of case.json, rewrite the hash chain (it needs no secret) and
+ *   have the case pass as an older, unsigned one, hiding for example the
+ *   accepted device findings.
+ * Security/quality: Read-only; statement files are only parsed, not
+ *   verified (there is no key to verify them with), and they count even
+ *   when the line they name was rewritten since. A statement for a line
+ *   that is not in the seal is ignored: a run cut short may leave one.
+ *   Only when the statements are the sole sign may a key holder still add
+ *   a key (signCase), where the case's own key record, readable only with
+ *   the case key, decides.
+ */
+export async function signingTrace(dir: string, caseId: string, sealLines: readonly string[]): Promise<string | undefined> {
+  const inSeal = sealSigningTrace(sealLines);
+  if (inSeal !== undefined) return inSeal;
+  for (const name of (await readdir(join(dir, SIGNATURES)).catch(() => [] as string[])).sort()) {
+    const n = Number(/^([1-9][0-9]{0,8})\.json$/u.exec(name)?.[1] ?? 0);
+    if (n < 1 || n > sealLines.length) continue;
+    const statement = await readFile(join(dir, SIGNATURES, name), 'utf8')
+      .then((t) => {
+        const record = JSON.parse(t) as { signed?: unknown };
+        return typeof record.signed === 'string' ? (JSON.parse(record.signed) as Partial<CaseStatement>) : undefined;
+      })
+      .catch(() => undefined);
+    if (statement?.schema === 'print-to-pdf/case-statement' && statement.caseId === caseId && statement.seq === n) return `${SIGNATURES}/${name}`;
+  }
+  return undefined;
+}
+
+/**
  * What: Checks the newest signature of a case against a snapshot of its
  *   public part and the time-stamp files on disk.
  * Why: Used by the seal check, before every capture without a key and
@@ -385,7 +454,13 @@ function keylessTail(signed: Line, eventsBefore: number, tail: readonly Line[]):
 export async function checkSignatures(dir: string, caseId: string, snapshot: Snapshot, sealLines: readonly string[], expected?: string): Promise<SignatureCheck> {
   const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { encrypted?: { signing?: SigningInfo } };
   const signing = info.encrypted?.signing;
-  if (signing === undefined) return expected === undefined ? { state: 'none' } : { state: 'invalid', matches: false, problem: 'no-signing' };
+  if (signing === undefined) {
+    if (expected !== undefined) return { state: 'invalid', matches: false, problem: 'no-signing' };
+    // An older case simply has no key; a case that had one and lost it
+    // from case.json is never "not signed" (see signingTrace).
+    const trace = await signingTrace(dir, caseId, sealLines);
+    return trace === undefined ? { state: 'none' } : { state: 'invalid', problem: 'signing-removed', detail: trace };
+  }
   if (signing.alg !== SIGNING_ALG || typeof signing.publicKey !== 'string' || unb64(signing.publicKey).length !== 32) return { state: 'invalid', problem: 'bad-key' };
   const fingerprint = fingerprintOf(caseId, signing);
   const matches = expected === undefined ? undefined : normaliseFingerprint(expected) === fingerprint;

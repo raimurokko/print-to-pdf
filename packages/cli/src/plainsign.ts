@@ -298,12 +298,17 @@ export function hasSigningField(caseJson: Uint8Array): boolean {
  *     of an encrypted case, whose own signature was checked when it was
  *     opened) register lines cannot be confirmed here; they are listed as
  *     unconfirmed.
+ *   - In a case stored in OCFL ("stored"), a statement for an existing
+ *     line that does not fit it is not a leftover: there no stopped run
+ *     can leave one (the leftover tolerance is for the folder layout only,
+ *     where a statement is written before its line). The storage check
+ *     reports it (storageOddities).
  *   - Statements without a signing key in case.json mean the key was taken
  *     out (a case without a key never gets statements): that is a problem,
  *     never a mere hint, so removing the key cannot turn a forged
  *     key-holder line into an "unconfirmed" one.
  */
-export async function checkPlainSignatures(dir: StatementSource, caseId: string, lines: readonly string[], caseJson: Uint8Array, keyholderSeqs: readonly number[]): Promise<PlainSignatureCheck> {
+export async function checkPlainSignatures(dir: StatementSource, caseId: string, lines: readonly string[], caseJson: Uint8Array, keyholderSeqs: readonly number[], options: { readonly stored?: boolean } = {}): Promise<PlainSignatureCheck> {
   const signing = plainSigningOf(caseJson);
   const problems: string[] = [];
   if (signing === undefined) {
@@ -322,7 +327,12 @@ export async function checkPlainSignatures(dir: StatementSource, caseId: string,
     const statement = await readStatement(await access.read(name), signing.publicKey);
     const fits = statement !== undefined && statement.caseId === caseId && statement.seq === n && n <= lines.length && sha(lines[n - 1] as string) === statement.lineSha256;
     if (fits) valid.set(n, statement);
-    else leftovers += 1;
+    // In OCFL storage a statement is written in the same version as its
+    // line (or by the sign step), never before it: one for an existing
+    // line that does not fit was put there, not left by a stopped run. The
+    // storage check reports it as a file that belongs to no line (which
+    // also stops every write); it is not counted as a leftover here.
+    else if (!(options.stored === true && n <= lines.length)) leftovers += 1;
   }
   const newest = Math.max(0, ...valid.keys());
   if (newest > 0 && valid.get(newest)?.caseJsonSha256 !== sha(caseJson)) problems.push('case.json changed after the last signature');
@@ -351,6 +361,19 @@ async function readStatement(bytes: Uint8Array | undefined, publicKey: string): 
   } catch {
     return undefined;
   }
+}
+
+/**
+ * What: Tells whether a statement file is a valid statement for line seq
+ *   of this case.
+ * Why: Moving a case from the folder layout into OCFL storage takes only
+ *   statements that fit their line; leftovers stay behind, because in
+ *   OCFL storage a statement that does not fit counts as a problem.
+ * Security/quality: Uses the same reading as the check.
+ */
+export async function statementFits(bytes: Uint8Array | undefined, caseId: string, seq: number, line: string, publicKey: string): Promise<boolean> {
+  const statement = await readStatement(bytes, publicKey);
+  return statement !== undefined && statement.caseId === caseId && statement.seq === seq && statement.lineSha256 === sha(line);
 }
 
 /**

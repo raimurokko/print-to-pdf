@@ -49,7 +49,7 @@ export const MIN_PASSPHRASE = 20;
 
 /** Why an encryption step failed; messages name files or kinds, never secrets. */
 export class CryptError extends Error {
-  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'device-findings';
+  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'device-findings' | 'register-unconfirmed' | 'changed-meanwhile';
   constructor(reason: CryptError['reason'], message: string) {
     super(message);
     this.name = 'CryptError';
@@ -110,6 +110,12 @@ export interface SealLine {
    * when it was encrypted on purpose despite them (absent when none).
    */
   readonly deviceFindings?: number;
+  /**
+   * For the first "locked" line: number of further or later stamps in the
+   * chains of custody that did not fit their line when the case was
+   * encrypted (absent when none). A warning only, as in a plain case.
+   */
+  readonly chainInvalid?: number;
   /** For "destroyed": the key files that were destroyed (the files listed stay). */
   readonly destroyed?: readonly string[];
   /** For "destroyed": the reason the user gave. */

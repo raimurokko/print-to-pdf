@@ -25,6 +25,7 @@ const SIGNATURE_DE: Readonly<Record<string, string>> = {
   'recipients-changed': 'Die Empfänger wurden nach der letzten Signatur geändert. Erfassungen könnten an fremde Schlüssel gehen.',
   'stamps-changed': 'Zeitstempel wurden nach der letzten Signatur entfernt oder ausgetauscht.',
   'signing-key-swapped': 'Der Signaturschlüssel in case.json ist nicht der, mit dem die Akte angelegt wurde. Jemand hat ihn ausgetauscht oder entfernt.',
+  'signing-removed': 'case.json nennt keinen Signaturschlüssel, aber die Akte war signiert. Jemand hat den Schlüssel entfernt. Die Akte ist keine ältere, unsignierte Akte. Bitte mit einer vertrauenswürdigen Kopie vergleichen.',
   unconfirmed: 'Die Akte enthält Erfassungen ohne Schlüssel, die noch nicht bestätigt sind. Bitte zuerst „case sign“ ausführen und die Liste prüfen.',
   'unsigned-line': 'Nach der letzten Signatur steht eine Zeile, die kein Erfassen ohne Schlüssel ist (z. B. eine Löschung oder geänderte Dateiliste). Sie ist nicht signiert.',
 };
@@ -39,6 +40,7 @@ const SIGNATURE_EN: Readonly<Record<string, string>> = {
   'recipients-changed': 'The recipients were changed after the last signature. Captures could go to someone else\'s keys.',
   'stamps-changed': 'Time-stamps were removed or swapped after the last signature.',
   'signing-key-swapped': 'The signing key in case.json is not the one the case was made with. Someone swapped or removed it.',
+  'signing-removed': 'case.json names no signing key, but the case was signed. Someone removed the key. This is not an older, unsigned case. Please compare it with a trusted copy.',
   unconfirmed: 'The case holds captures without a key that are not confirmed yet. Please run "case sign" first and check the list.',
   'unsigned-line': 'After the last signature there is a line that is not a capture without a key (for example a destruction or a changed file list). It is not signed.',
 };
@@ -157,7 +159,7 @@ export interface CliMessages {
   readonly caseOpenedPlain: (target: string, members: number) => string;
   readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseKeyWritten: (file: string, recipient: string) => string;
-  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'device-findings', detail: string) => string;
+  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'device-findings' | 'register-unconfirmed' | 'changed-meanwhile', detail: string) => string;
   readonly destroyStamped: (time: string) => string;
   readonly destroyStampFailed: string;
   readonly destroyUnfinished: string;
@@ -194,6 +196,11 @@ export interface CliMessages {
   readonly rekeyOldNotRecorded: string;
   readonly caseSignatures: (fingerprint: string, signedUpTo: number, unsignedAfter: number) => string;
   readonly caseSignatureProblem: (text: string) => string;
+  /** A storage file finding with its kind, without indentation (for refusals). */
+  readonly storageFinding: (kind: 'strange' | 'orphan', file: string) => string;
+  /** A signature finding of a plain case, in this language where known. */
+  readonly signatureFinding: (text: string) => string;
+  readonly caseCheckFailedHint: string;
   readonly caseRegisterUnconfirmed: (seqs: readonly number[]) => string;
   readonly caseSignatureLeftovers: (n: number) => string;
   readonly caseFingerprintMismatch: (expected: string, found: string) => string;
@@ -309,6 +316,21 @@ function deLabels(detail: string): string {
   return detail.replace(/(^|, )case log: /gu, '$1Akten-Protokoll: ');
 }
 
+/**
+ * What: German words for the signature finding of a plain case that
+ *   points to its signing key being taken out.
+ * Why: The findings are recorded in English (also for the JSON output);
+ *   this one tells the user something was tampered with, so it must be
+ *   readable in German.
+ * Security/quality: Numbers and file names are kept as found; any other
+ *   finding is passed on unchanged rather than guessed at.
+ */
+function deSignatureFinding(text: string): string {
+  const removed = /^case\.json names no signing key, but ([0-9]+) signature statement\(s\) exist \(was the key removed\?\)$/u.exec(text);
+  if (removed !== null) return `case.json nennt keinen Signaturschlüssel, aber es gibt ${removed[1]} Signatur-Erklärung${removed[1] === '1' ? '' : 'en'}. Wurde der Schlüssel entfernt?`;
+  return text;
+}
+
 const de: CliMessages = {
   usage: [
     'Aufruf: print-to-pdf [Optionen] <linkliste.txt>',
@@ -375,6 +397,8 @@ const de: CliMessages = {
     '  --replace-pin         gemerkten Fingerabdruck durch den angegebenen ersetzen (z. B. nach rekey)',
     '  --add-signing-key     case sign: einer Akte von vor 0.22 einen Signaturschlüssel geben',
     '  --force-unsigned      case destroy: im Notfall auch ohne gültige Signatur löschen',
+    '  --despite-device-findings  case encrypt: trotz Gerätebefunden verschlüsseln;',
+    '                        ihre Zahl steht dann sichtbar im Siegel',
     '  --out, -o <Ordner>    Zielordner (Standard: ~/Downloads;',
     '                        auch über die Variable PRINT_TO_PDF_OUT)',
     '  --no-adblock          Werbung nicht herausfiltern (Seite wie geliefert)',
@@ -634,6 +658,8 @@ const de: CliMessages = {
       'old-format': `Das geht nur mit Akten im neuen Format. Bitte vorher „case rekey“ nutzen: ${detail}`,
       'needs-shares': `Diese Akte hat Teilschlüssel. Zum Löschen braucht es ${detail} davon (--share).`,
       'not-anchored': detail.startsWith('this case has no signing key') ? 'Diese Akte hat keinen Signaturschlüssel. Nachrüsten mit „case sign --add-signing-key“ und dem Akten-Schlüssel.' : `Dem Signaturschlüssel der Akte kann nicht vertraut werden (${detail}). Bitte den Fingerabdruck angeben, den Sie auf anderem Weg bekommen haben: --case-fingerprint …`,
+      'register-unconfirmed': `Die Akte hat Zeilen im Geräte-Register (Ereignis ${detail}), die keine Signatur der Akte bestätigt. Jeder mit Schreibzugriff könnte sie eingefügt haben. Ein neuer Schlüssel darf sie nicht bestätigen, darum wird nichts verschlüsselt. Nur die Akte, aus der sie stammen, kann sie bestätigen: Ist das eine verschlüsselte Akte, diese mit „case rekey“ neu verschlüsseln.`,
+      'changed-meanwhile': 'Die Akte wurde während des Prüfens geändert. Nichts wurde verschlüsselt. Bitte erneut versuchen.',
       'device-findings': `Die Akte hat Gerätebefunde und wird darum nicht verschlüsselt (in der verschlüsselten Akte wären sie nur mit Schlüssel zu sehen): ${detail}. Lassen sich die Befunde nicht beheben (z. B. Zeilen eines gestohlenen Geräts nach seiner Sperre), mit --despite-device-findings verschlüsseln: Dann steht ihre Zahl sichtbar im Siegel.`,
       'pin-store': `Die Datei mit den gemerkten Fingerabdrücken ist beschädigt: ${detail}. Bitte prüfen oder löschen (dann gilt jede Akte wieder als erster Kontakt).`,
       'signing-key-swapped': `Der Signaturschlüssel in case.json passt nicht zum verschlüsselten Schlüssel der Akte. Jemand hat ihn ausgetauscht. Nichts wurde signiert.`,
@@ -699,7 +725,10 @@ const de: CliMessages = {
   caseEventNotStamped: 'HINWEIS Dieses Ereignis einer verschlüsselten Akte hat keinen eigenen Zeitstempel. Es ist durch die Signatur der Akte geschützt; der Zeitstempel des nächsten Belegs liegt danach.',
   rekeyOldNotRecorded: 'HINWEIS Die alte Akte ist älter oder hat keinen Signaturschlüssel; dort steht die Neu-Verschlüsselung nicht im Protokoll. Die neue Akte vermerkt sie.',
   caseSignatures: (fp, upTo, after) => `Signatur der Akte: gültig bis Ereignis ${upTo}${after > 0 ? `; danach ${after} Ereignis(se) ohne Signatur (bestätigen mit case sign)` : ''}. Fingerabdruck ${fp}`,
-  caseSignatureProblem: (text) => `FEHLER  Signatur der Akte: ${text}`,
+  caseSignatureProblem: (text) => `FEHLER  Signatur der Akte: ${deSignatureFinding(text)}`,
+  storageFinding: (kind, file) => `${kind === 'strange' ? 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt' : 'Ablage (OCFL), Datei, die zu keiner Zeile gehört'}: ${deLabels(file)}`,
+  signatureFinding: (text) => deSignatureFinding(text),
+  caseCheckFailedHint: 'die Akte besteht ihre Prüfung nicht (siehe case check)',
   caseSignatureLeftovers: (n) => `HINWEIS ${n} Signaturdatei(en) passen zu keiner Zeile (z. B. Rest eines abgebrochenen Laufs) und werden nicht berücksichtigt.`,
   caseRegisterUnconfirmed: (seqs) => `HINWEIS Geräte-Register (Ereignis ${seqs.join(', ')}) ist hier nicht signiert bestätigbar: Die Akte hat keinen eigenen Signaturschlüssel (z. B. geöffnete Arbeitskopie). Es ist nur eine Angabe; maßgeblich ist die verschlüsselte Akte.`,
   caseFingerprintMismatch: (expected, found) => `FEHLER  Der Fingerabdruck der Akte passt nicht: erwartet ${expected}, gefunden ${found}.`,
@@ -772,7 +801,10 @@ const de: CliMessages = {
   custodyUnlinked: (seqs) => `        Empfang ohne Bezug auf eine Übergabe (ältere Version): Ereignis ${seqs.join(', ')}`,
   custodyExtraInvalid: (count) => `        Achtung: ${count} weitere(r) Zeitstempel in der Verwahrkette passt nicht zu seiner Zeile.`,
   caseExtraInvalid: (count) => `        Achtung: ${count} weitere(r) Zeitstempel im Akten-Protokoll passt nicht zu seinem Ereignis.`,
-  caseChainStampsInvalid: (count) => `        Achtung: ${count} weitere(r) oder nachträgliche(r) Zeitstempel in den Verwahrketten passt nicht zu seiner Zeile.`,
+  caseChainStampsInvalid: (count) =>
+    count === 1
+      ? '        Achtung: 1 weiterer oder nachträglicher Zeitstempel in den Verwahrketten passt nicht zu seiner Zeile.'
+      : `        Achtung: ${count} weitere oder nachträgliche Zeitstempel in den Verwahrketten passen nicht zu ihrer Zeile.`,
   sealDeviceFindings: (count) => `ACHTUNG Diese Akte wurde trotz ${count} Gerätebefund(en) verschlüsselt (bewusst, --despite-device-findings). Welche es sind, zeigt case check der geöffneten Akte.`,
   caseAddEncrypted: 'Diese Akte ist verschlüsselt. Fertige Belege lassen sich nicht hineinkopieren. Neue Belege beim Speichern mit --case <Akte> erfassen, oder die Akte öffnen (case open), dort case add ausführen und wieder verschlüsseln.',
   stampMissingDone: (stamped, failed) =>
@@ -897,6 +929,8 @@ const en: CliMessages = {
     '  --replace-pin         replace the stored fingerprint with the one given (e.g. after rekey)',
     '  --add-signing-key     case sign: give a case from before 0.22 a signing key',
     '  --force-unsigned      case destroy: in an emergency destroy even without a valid signature',
+    '  --despite-device-findings  case encrypt: encrypt despite device findings;',
+    '                        their number is then shown in the seal',
     '  --out, -o <folder>    Output folder (default: ~/Downloads;',
     '                        also set by the variable PRINT_TO_PDF_OUT)',
     '  --no-adblock          Do not filter out adverts (page as delivered)',
@@ -1155,6 +1189,8 @@ const en: CliMessages = {
       'old-format': `This needs a case in the new format. Please run "case rekey" first: ${detail}`,
       'needs-shares': `This case has key shares. Destroying it needs ${detail} of them (--share).`,
       'not-anchored': detail.startsWith('this case has no signing key') ? 'This case has no signing key. Add one with "case sign --add-signing-key" and the case key.' : `The signing key of the case cannot be trusted (${detail}). Please give the fingerprint you got on another channel: --case-fingerprint …`,
+      'register-unconfirmed': `The case has device register lines (event ${detail}) that no signature of the case confirms. Anyone with write access could have put them there. A new key must not confirm them, so nothing was encrypted. Only the case they came from can confirm them: if that is an encrypted case, encrypt it again with "case rekey".`,
+      'changed-meanwhile': 'The case changed while it was being checked. Nothing was encrypted. Please try again.',
       'device-findings': `The case has device findings and is therefore not encrypted (inside the encrypted case they could only be seen with a key): ${detail}. If they cannot be fixed (e.g. lines a stolen device signed after its revocation), encrypt with --despite-device-findings: their number is then shown in the seal.`,
       'pin-store': `The file with the stored fingerprints is damaged: ${detail}. Please check or delete it (then every case counts as a first contact again).`,
       'signing-key-swapped': `The signing key in case.json does not match the encrypted key of the case. Someone swapped it. Nothing was signed.`,
@@ -1221,6 +1257,9 @@ const en: CliMessages = {
   rekeyOldNotRecorded: 'NOTE    The old case is older or has no signing key, so the rekeying is not in its log. The new case records it.',
   caseSignatures: (fp, upTo, after) => `Case signature: valid up to event ${upTo}${after > 0 ? `; after that ${after} event(s) without signature (confirm with case sign)` : ''}. Fingerprint ${fp}`,
   caseSignatureProblem: (text) => `ERROR   Case signature: ${text}`,
+  storageFinding: (kind, file) => `${kind === 'strange' ? 'storage (OCFL), a file this tool does not write there' : 'storage (OCFL), a file that belongs to no line'}: ${file}`,
+  signatureFinding: (text) => text,
+  caseCheckFailedHint: 'the case does not pass its check (see case check)',
   caseSignatureLeftovers: (n) => `NOTE    ${n} signature file(s) fit no line (for example left over from a stopped run) and are not taken into account.`,
   caseRegisterUnconfirmed: (seqs) => `NOTE    Device register (event ${seqs.join(', ')}) cannot be confirmed by a signature here: the case has no signing key of its own (for example an opened working copy). It is a statement only; the encrypted case is what counts.`,
   caseFingerprintMismatch: (expected, found) => `ERROR   The case fingerprint does not match: expected ${expected}, found ${found}.`,
@@ -1293,7 +1332,10 @@ const en: CliMessages = {
   custodyUnlinked: (seqs) => `        "received" not linked to a hand-over (older version): event ${seqs.join(', ')}`,
   custodyExtraInvalid: (count) => `        Warning: ${count} extra time-stamp(s) in the chain of custody do not fit their line.`,
   caseExtraInvalid: (count) => `        Warning: ${count} extra time-stamp(s) in the case log do not fit their event.`,
-  caseChainStampsInvalid: (count) => `        Warning: ${count} extra or later time-stamp(s) in the chains of custody do not fit their line.`,
+  caseChainStampsInvalid: (count) =>
+    count === 1
+      ? '        Warning: 1 extra or later time-stamp in the chains of custody does not fit its line.'
+      : `        Warning: ${count} extra or later time-stamps in the chains of custody do not fit their line.`,
   sealDeviceFindings: (count) => `WARNING This case was encrypted despite ${count} device finding(s) (on purpose, --despite-device-findings). case check of the opened case shows which.`,
   caseAddEncrypted: 'This case is encrypted. Finished captures cannot be copied into it. Capture new ones with --case <case> when saving, or open the case (case open), run case add there and encrypt it again.',
   stampMissingDone: (stamped, failed) =>

@@ -99,6 +99,11 @@
       "minimum": 1,
       "description": "For the first 'locked' line (from 0.25): number of device findings the case had when it was encrypted on purpose despite them (--despite-device-findings); shown by every check, also without a key."
     },
+    "chainInvalid": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "For the first 'locked' line (from 0.25): number of further or later time-stamps in the chains of custody that did not fit their line when the case was encrypted; a warning shown by every check, also without a key (it does not fail the check)."
+    },
     "destroyed": {
       "type": "array",
       "items": {

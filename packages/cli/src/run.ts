@@ -29,7 +29,7 @@ import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts'
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
-import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase } from './case.ts';
+import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase, type CaseCheck } from './case.ts';
 import { checkAnyCase, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
 import { isOcflCase, type CaseStore } from './casestore.ts';
 import { importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, releaseCaseTarget, releaseCaseTargetSync, type MoveFs, ocflCaseHeads, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
@@ -42,7 +42,7 @@ import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
 import { addCustodyEvent, CustodyError, isPlainCase, listCustody, stampMissing, writeReceipt, type LineStamper } from './custody.ts';
-import { cliMessages } from './messages.ts';
+import { cliMessages, type CliMessages } from './messages.ts';
 import { PlainSignError } from './plainsign.ts';
 import { createDevice, DeviceError, deviceFingerprint, devicePaths, readDeviceRecord, setActiveDevice, unlockDevice } from './device.ts';
 import { collectionMessages } from './collectionmessages.ts';
@@ -205,6 +205,26 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
  * case with key shares record events too).
  */
 const LINE_WRITING_SUBS: ReadonlySet<string> = new Set(['init', 'add', 'remove', 'note', 'hand-over', 'receive', 'role', 'device', 'open', 'rekey', 'encrypt']);
+
+/**
+ * What: The first reason a case fails its check, as the refusal to encrypt
+ *   names it, in the user's language where the tool has words for it.
+ * Why: Storage files and signature findings are recorded in English (also
+ *   for the JSON output); a German refusal must not show English labels.
+ * Security/quality: Only labels are translated; file names and numbers
+ *   stay exactly as found, so the user can look them up.
+ */
+function notIntactDetail(pre: CaseCheck, m: CliMessages): string {
+  if (pre.problem !== undefined) return pre.problem;
+  const named = (pre.storage?.strange?.length ?? 0) + (pre.storage?.orphans?.length ?? 0);
+  const raw = (pre.storage?.problems ?? []).slice(0, Math.max(0, (pre.storage?.problems.length ?? 0) - named));
+  if (raw[0] !== undefined) return raw[0];
+  if (pre.storage?.strange?.[0] !== undefined) return m.storageFinding('strange', pre.storage.strange[0]);
+  if (pre.storage?.orphans?.[0] !== undefined) return m.storageFinding('orphan', pre.storage.orphans[0]);
+  if (pre.signatures?.problems[0] !== undefined) return m.signatureFinding(pre.signatures.problems[0]);
+  if (pre.fingerprintMismatch !== undefined) return `fingerprint ${pre.fingerprintMismatch.found}`;
+  return m.caseCheckFailedHint;
+}
 
 /**
  * What: Turns a system error (no space, no permission) during an opening
@@ -597,10 +617,11 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (r.destroyed?.unfinished === true) io.err(m.destroyUnfinished);
         }
         if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
+        if ((r.stamps.chainInvalid ?? 0) > 0) io.err(m.caseChainStampsInvalid(r.stamps.chainInvalid ?? 0));
         if (r.acceptedDeviceFindings !== undefined) io.err(m.sealDeviceFindings(r.acceptedDeviceFindings));
         if (r.unlisted !== undefined) io.err(m.unlistedFiles(r.unlisted.join(', ')));
         if (ok && k.given !== undefined && sig?.state === 'valid' && sig.fingerprint === k.given) await remember(c.target, k.given, options.replacePin);
-        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }) }, ...(r.acceptedDeviceFindings === undefined ? {} : { acceptedDeviceFindings: r.acceptedDeviceFindings }) });
+        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }), ...(r.stamps.chainInvalid === undefined ? {} : { chainInvalid: r.stamps.chainInvalid }) }, ...(r.acceptedDeviceFindings === undefined ? {} : { acceptedDeviceFindings: r.acceptedDeviceFindings }) });
         return ok ? EXIT.ok : EXIT.someFailed;
       }
       // Secrets are read once, from references only, and never printed.
@@ -704,8 +725,11 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           // The stored case is checked in full first (storage, case log,
           // signatures and statements, fingerprint): the exchange layout
           // leaves the signing key and statements out, so what is wrong
-          // must be found here. Device findings alone do not stop it, so
-          // key holders are never locked out of their own evidence.
+          // must be found here. Device findings stop it unless the user
+          // accepts them on purpose (their number then goes into the seal);
+          // device register lines no signature confirms always stop it (see
+          // encryptCase). Key holders who must move a case anyway use
+          // "case rekey", which counts the findings in the new seal.
           // The state checked is the state written out: the stored case's
           // heads are taken before the check and compared after writing.
           let headsBefore: string | undefined;
@@ -716,7 +740,11 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             // Device findings stop it too, unless accepted on purpose; they
             // are then counted in the seal (see encryptCase).
             if (!pre.ok && onlyDeviceFindings(pre) && c.despiteDeviceFindings !== true) throw new CryptError('device-findings', (pre.devices?.problems ?? []).join('; '));
-            if (!pre.ok && !onlyDeviceFindings(pre)) throw new CaseError('not-intact', pre.problem ?? pre.storage?.problems[0] ?? pre.signatures?.problems[0] ?? (pre.fingerprintMismatch === undefined ? undefined : `fingerprint ${pre.fingerprintMismatch.found}`) ?? 'the case does not pass its check (see case check)');
+            if (!pre.ok && !onlyDeviceFindings(pre)) throw new CaseError('not-intact', notIntactDetail(pre, m));
+            // Checked here too, before anything is written out: the case
+            // itself, not only the copy, must not carry unconfirmed register
+            // lines into a new key.
+            if ((pre.signatures?.unconfirmedRegister ?? []).length > 0) throw new CryptError('register-unconfirmed', (pre.signatures?.unconfirmedRegister ?? []).join(', '));
           }
           await hooks.pause?.('encrypt-checked');
           const source = (await isOcflCase(c.target)) ? await mkdtemp(join(tmpdir(), 'ptp-case-')) : undefined;
@@ -725,7 +753,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           try {
             if (source !== undefined) {
               await materialiseCase(c.target, join(source, 'case'));
-              if ((await ocflCaseHeads(c.target)) !== headsBefore) throw new CryptError('state-changed', 'the case changed while it was being checked and written out; nothing was encrypted');
+              if ((await ocflCaseHeads(c.target)) !== headsBefore) throw new CryptError('changed-meanwhile', 'the case changed while it was being checked and written out');
             }
             made = await encryptCase(
             source === undefined ? c.target : join(source, 'case'),

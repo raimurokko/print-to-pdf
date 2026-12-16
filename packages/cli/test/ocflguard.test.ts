@@ -17,6 +17,7 @@ import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, custodyFileName, custodyStampFolder, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase } from '../src/case.ts';
 import { checkAnyCase } from '../src/caseops.ts';
+import { caseReportInput } from '../src/casereport.ts';
 import { stampMissing } from '../src/custody.ts';
 import { importCapture, importLegacyCase, readOcflCase, type MoveFs } from '../src/ocflcase.ts';
 import { run } from '../src/run.ts';
@@ -429,7 +430,24 @@ describe('files that belong to no line', () => {
     // Reported like further stamps in the case log; the main stamps decide.
     const check = await checkAnyCase(d);
     assert.equal(check.stamps.chainInvalid, 1, 'the stamp that does not fit is counted');
+    assert.equal(check.ok, true);
     const r = await cli(['case', 'check', d]);
-    assert.match(r.text, /1 extra or later time-stamp\(s\) in the chains of custody do not fit their line/u);
+    assert.match(r.text, /1 extra or later time-stamp in the chains of custody does not fit its line\./u);
+    assert.match((await cli(['case', 'check', d], 'de')).text, /1 weiterer oder nachträglicher Zeitstempel in den Verwahrketten passt nicht zu seiner Zeile\./u);
+    // A further authority's stamp counts too: both kinds add up, in the
+    // text (plural), the JSON output and the case report, in both languages.
+    await (await readOcflCase(d)).store.commitCapture(m.captureId, new Map([['custody/1.2.tsr', Uint8Array.of(0x30)]]), new Date());
+    const both = await checkAnyCase(d);
+    assert.equal(both.stamps.chainInvalid, 2);
+    assert.equal(both.ok, true, 'the main stamps still decide');
+    const en = await cli(['case', 'check', d, '--json']);
+    assert.equal(en.code, 0, en.text);
+    assert.match(en.text, /2 extra or later time-stamps in the chains of custody do not fit their line\./u);
+    const event = en.out.split('\n').map((l) => JSON.parse(l) as { event: string; ok?: boolean; stamps?: { chainInvalid?: number } }).find((e) => e.event === 'case');
+    assert.equal(event?.stamps?.chainInvalid, 2);
+    assert.equal(event?.ok, true);
+    assert.match((await cli(['case', 'check', d], 'de')).text, /2 weitere oder nachträgliche Zeitstempel in den Verwahrketten passen nicht zu ihrer Zeile\./u);
+    assert.ok((await caseReportInput(d, { locale: 'en' })).check.problems.includes('2 extra or later time-stamps in chains of custody do not fit their line'));
+    assert.ok((await caseReportInput(d, { locale: 'de' })).check.problems.includes('2 weitere oder nachträgliche Zeitstempel in Verwahrketten passen nicht zu ihrer Zeile'));
   });
 });
