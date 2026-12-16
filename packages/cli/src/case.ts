@@ -631,7 +631,7 @@ export interface CaseCheck {
   readonly changed: readonly string[];
   /** Members whose own folder check failed. */
   readonly invalid: readonly string[];
-  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date; readonly extraInvalid?: number };
+  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date; readonly extraInvalid?: number; /** Further or later stamps of chain lines that do not fit their line. */ readonly chainInvalid?: number };
   /** Members whose chain no longer holds the line the case log names. */
   readonly custodyMismatch?: readonly string[];
   /** Case-wide hand-overs without a receipt. */

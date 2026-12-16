@@ -210,10 +210,13 @@ describe('device signatures and key-holder events in encrypted cases', () => {
     const check = await checkCase(opened);
     assert.equal(check.ok, false);
     assert.equal(check.missing.length + check.changed.length + check.invalid.length, 0);
-    // Device findings alone do not stop encrypting it again (the step
-    // after a lost device), and they travel with the case.
+    // Encrypting it again is refused while it has device findings, unless
+    // they are accepted on purpose; their number is then in the seal, so
+    // the check without a key shows them, and they travel with the case.
     const again = join(root, 'locked-again');
-    await encryptCase(opened, again, { recipients: [], passphrase: PASS });
+    await assert.rejects(encryptCase(opened, again, { recipients: [], passphrase: PASS }), (e: unknown) => e instanceof CryptError && e.reason === 'device-findings');
+    await encryptCase(opened, again, { recipients: [], passphrase: PASS, acceptDeviceFindings: true });
+    assert.ok(((await checkSeal(again)).acceptedDeviceFindings ?? 0) >= 1);
     const reopened = await openCase(again, join(root, 'opened-again'), keys);
     assert.match((reopened.deviceProblems ?? []).join(' '), /signed by a revoked device/u);
   });

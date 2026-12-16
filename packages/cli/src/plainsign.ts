@@ -298,12 +298,18 @@ export function hasSigningField(caseJson: Uint8Array): boolean {
  *     of an encrypted case, whose own signature was checked when it was
  *     opened) register lines cannot be confirmed here; they are listed as
  *     unconfirmed.
+ *   - Statements without a signing key in case.json mean the key was taken
+ *     out (a case without a key never gets statements): that is a problem,
+ *     never a mere hint, so removing the key cannot turn a forged
+ *     key-holder line into an "unconfirmed" one.
  */
 export async function checkPlainSignatures(dir: StatementSource, caseId: string, lines: readonly string[], caseJson: Uint8Array, keyholderSeqs: readonly number[]): Promise<PlainSignatureCheck> {
   const signing = plainSigningOf(caseJson);
   const problems: string[] = [];
   if (signing === undefined) {
     if (hasSigningField(caseJson)) problems.push('case.json names a signing key of the wrong form');
+    const statements = (await statementAccess(dir).names()).filter((n) => /^[1-9][0-9]{0,8}\.json$/u.test(n));
+    if (statements.length > 0) problems.push(`case.json names no signing key, but ${statements.length} signature statement(s) exist (was the key removed?)`);
     return { signedUpTo: 0, unsignedAfter: lines.length, problems, ...(keyholderSeqs.length === 0 ? {} : { unconfirmedRegister: keyholderSeqs }) };
   }
   const valid = new Map<number, LogStatement>();

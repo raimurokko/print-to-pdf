@@ -217,10 +217,12 @@ export async function encryptCase(plain: string, target: string, options: Encryp
     throw new CryptError('no-key', sh?.variant === 'B' ? 'variant B allows no personal keys' : 'no way to open');
   }
   const check = await checkCase(plain, lists);
-  // Device findings alone do not stop encrypting (or rekeying): that is
-  // the step needed after a device was lost. They travel with the case
-  // and its check shows them.
-  if (!check.ok && !onlyDeviceFindings(check)) throw new CryptError('broken', check.problem ?? 'case check failed');
+  // Device findings stop encrypting unless the user accepts them on
+  // purpose: inside the encrypted case they could only be seen with a key.
+  // When accepted, their number goes into the seal, which anyone can check.
+  const deviceFindings = !check.ok && onlyDeviceFindings(check) ? (check.devices?.problems.length ?? 0) : 0;
+  if (!check.ok && deviceFindings === 0) throw new CryptError('broken', check.problem ?? 'case check failed');
+  if (deviceFindings > 0 && options.acceptDeviceFindings !== true) throw new CryptError('device-findings', (check.devices?.problems ?? []).join('; '));
   const state = await readCase(plain);
   // The case log as it is locked: the plain log, and with key shares one
   // more key-holder line that records how many shares were made (never
@@ -383,7 +385,7 @@ export async function encryptCase(plain: string, target: string, options: Encryp
   const last = logEvents[logEvents.length - 1] as CaseEvent;
   const allFiles: Record<string, string> = {};
   for (const [name, data] of Object.entries(written)) allFiles[name] = sha(data);
-  add({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: last.caseId, at: last.at, action: 'locked', members: last.members, root: last.root, files: allFiles });
+  add({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: last.caseId, at: last.at, action: 'locked', members: last.members, root: last.root, ...(deviceFindings === 0 ? {} : { deviceFindings }), files: allFiles });
   // case.json and the signature come before the seal: a case is complete
   // only once its seal is there, and then it is already signed.
   await writeFile(join(target, CASE_FILE), caseJson, { flag: 'wx', mode: 0o644 });
@@ -1228,7 +1230,9 @@ export async function rekeyCase(dir: string, target: string, keys: CaseKeys, nex
     if (after === undefined || !sameSnapshot(checked, after)) throw new CryptError('state-changed', 'changed while it was being checked');
     // The new case's log records where it came from before it is locked.
     await appendToPlainLog(join(staging, 'case'), { action: 'rekeyed', otherCase: { caseId: info.caseId, root: opened.root }, nonce: nonce() });
-    const made = await encryptCase(join(staging, 'case'), target, next, lists, env);
+    // Rekeying must stay possible whatever the devices did (key holders are
+    // never locked out); device findings are counted in the new seal.
+    const made = await encryptCase(join(staging, 'case'), target, { ...next, acceptDeviceFindings: true }, lists, env);
     // Only once the new case exists does the old one record where its
     // content went (signed, as a key holder's step): a failed rekey never
     // leaves a "rekeyed" line without a new case. If this last step fails,

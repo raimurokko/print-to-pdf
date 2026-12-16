@@ -49,7 +49,7 @@ export const MIN_PASSPHRASE = 20;
 
 /** Why an encryption step failed; messages name files or kinds, never secrets. */
 export class CryptError extends Error {
-  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store';
+  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'device-findings';
   constructor(reason: CryptError['reason'], message: string) {
     super(message);
     this.name = 'CryptError';
@@ -105,6 +105,11 @@ export interface SealLine {
    * covered by a signature, never part of the unsigned tail.
    */
   readonly reason?: 'appended' | 'resealed' | 'signing-key' | 'confirmed' | 'event';
+  /**
+   * For the first "locked" line: number of device findings the case had
+   * when it was encrypted on purpose despite them (absent when none).
+   */
+  readonly deviceFindings?: number;
   /** For "destroyed": the key files that were destroyed (the files listed stay). */
   readonly destroyed?: readonly string[];
   /** For "destroyed": the reason the user gave. */
@@ -162,6 +167,13 @@ export interface EncryptOptions {
    * folder, to be passed on outside any public-key method (paper, stick).
    */
   readonly shares?: { readonly k: number; readonly holders: readonly PublicRecipient[]; readonly plainCount?: number; readonly plainOut?: string; readonly variant: 'A' | 'B' };
+  /**
+   * Encrypt although the case has device findings (for example lines a
+   * stolen device signed after its revocation, which can never be taken
+   * out). Their number is then written into the seal, so every check shows
+   * it, also without a key.
+   */
+  readonly acceptDeviceFindings?: boolean;
 }
 
 /** One share of the case key. */

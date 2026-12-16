@@ -125,6 +125,8 @@ export interface CliOptions {
     readonly location?: string;
     /** For role: take the role back instead of assigning it. */
     readonly revoke?: boolean;
+    /** For encrypt: encrypt although the case has device findings (their number goes into the seal). */
+    readonly despiteDeviceFindings?: boolean;
     /** For encrypt: recipients (strings or files holding them), passphrase reference, k of n. */
     readonly recipients?: readonly string[];
     readonly passphrase?: SecretRef;
@@ -408,6 +410,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       list: { type: 'boolean', default: false },
       'stamp-missing': { type: 'boolean', default: false },
       revoke: { type: 'boolean', default: false },
+      'despite-device-findings': { type: 'boolean', default: false },
       actor: { type: 'string' },
       role: { type: 'string' },
       note: { type: 'string' },
@@ -574,6 +577,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     if (to !== undefined && sub !== 'hand-over' && !(sub === 'device' && device?.action === 'add')) throw new OptionError('case');
     if (location !== undefined && sub !== 'hand-over' && sub !== 'receive' && sub !== 'open') throw new OptionError('case');
     if (values.revoke === true && sub !== 'role') throw new OptionError('case');
+    if (values['despite-device-findings'] === true && sub !== 'encrypt') throw new OptionError('case');
     if (event !== undefined && sub !== 'prove' && sub !== 'receive') throw new OptionError('case');
     caseCommand = {
       ...(selectorAction === undefined ? {} : { selectorAction }),
@@ -602,6 +606,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       ...(to === undefined ? {} : { to }),
       ...(location === undefined ? {} : { location }),
       ...(sub === 'role' && values.revoke === true ? { revoke: true } : {}),
+      ...(values['despite-device-findings'] === true ? { despiteDeviceFindings: true } : {}),
     };
   }
   // "search <input> [folders …]": the input is required; the places to

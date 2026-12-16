@@ -107,7 +107,7 @@ describe('no writing while the storage has findings', () => {
     assert.equal((await cli(['case', 'init', d])).code, 0);
     await (await readOcflCase(d)).store.commitLog(new Map([['stamps/7.tsr', Uint8Array.of(0x30)]]), new Date());
     const r = await cli(['case', 'check', d], 'de');
-    assert.match(r.text, /Datei zu einer Zeile, die es nicht gibt: Akten-Protokoll: stamps\/7\.tsr/u);
+    assert.match(r.text, /Datei, die zu keiner Zeile gehört: Akten-Protokoll: stamps\/7\.tsr/u);
     assert.doesNotMatch(r.text, /case log:/u, 'no English label in German text');
     assert.doesNotMatch(r.text, /not a file this tool writes/u);
     await writeFile(join(d, '.incomplete'), '');
@@ -362,5 +362,74 @@ describe('the claim on a target', () => {
     const r = await cli(['case', 'migrate', await olderCase(), link]);
     assert.equal(r.code, 0, r.text);
     assert.equal((await checkAnyCase(real)).ok, true);
+  });
+});
+
+describe('files that belong to no line', () => {
+  const uuid = '01234567-89ab-4cde-8f01-23456789abcd';
+  const t = (x: string): Uint8Array => new TextEncoder().encode(x);
+
+  it('reports device signatures, device records and statements in the case log that no line uses, and refuses notes', async () => {
+    for (const [name, data] of [['device-signatures/1.dsig', '{}'], [`device-signatures/device-${uuid}.json`, '{"x":1}'], ['signatures/1.json', '{}']] as const) {
+      const d = fresh('unused-log');
+      assert.equal((await cli(['case', 'init', d])).code, 0);
+      await (await readOcflCase(d)).store.commitLog(new Map([[name, t(data)]]), new Date());
+      const check = await checkAnyCase(d);
+      assert.equal(check.ok, false, name);
+      assert.deepEqual(check.storage?.orphans, [`case log: ${name}`]);
+      const r = await cli(['case', 'note', d, '--note', 'x']);
+      assert.notEqual(r.code, 0, name);
+      assert.match(r.text, /belong to no line/u);
+    }
+  });
+
+  it('reports a device signature for a chain line without a device and a device record no chain line names', async () => {
+    for (const name of ['custody/1.dsig', `custody/device-${uuid}.json`]) {
+      const d = fresh('unused-chain');
+      assert.equal((await cli(['case', 'init', d])).code, 0);
+      assert.equal((await cli(['case', 'add', d, await capture(fresh('loose'))])).code, 0);
+      const state = await readOcflCase(d);
+      const m = state.members[0] as NonNullable<(typeof state.members)[0]>;
+      await state.store.commitCapture(m.captureId, new Map([[name, t('{}')]]), new Date());
+      const check = await checkAnyCase(d);
+      assert.equal(check.ok, false, name);
+      assert.deepEqual(check.storage?.orphans, [`${m.folder}: ${name}`]);
+    }
+  });
+
+  it('does not take such files from a side folder when adding or moving, and names them', async () => {
+    const d = fresh('add-unused');
+    assert.equal((await cli(['case', 'init', d])).code, 0);
+    const loose = await capture(fresh('loose'));
+    await plantSide(loose, ['1.dsig', `device-${uuid}.json`]);
+    const r = await cli(['case', 'add', d, loose]);
+    assert.equal(r.code, 0, r.text);
+    assert.match(r.text, /Not taken into the case/u);
+    assert.match(r.text, /1\.dsig/u);
+    assert.match(r.text, new RegExp(`device-${uuid}\\.json`, 'u'));
+    assert.equal((await checkAnyCase(d)).ok, true);
+    const old = await olderCase();
+    const member = (await readdir(old)).find((x) => x.endsWith('__ptp')) as string;
+    await mkdir(join(old, custodyStampFolder(member)), { recursive: true });
+    await writeFile(join(old, custodyStampFolder(member), '1.dsig'), '{}');
+    const moved = fresh('moved-unused');
+    const m = await cli(['case', 'migrate', old, moved]);
+    assert.equal(m.code, 0, m.text);
+    assert.match(m.text, /Not taken into the case.*1\.dsig/u);
+    assert.equal((await checkAnyCase(moved)).ok, true);
+  });
+
+  it('reports a junk stamp named after an existing chain line', async () => {
+    const d = fresh('junk-stamp');
+    assert.equal((await cli(['case', 'init', d])).code, 0);
+    assert.equal((await cli(['case', 'add', d, await capture(fresh('loose'))])).code, 0);
+    const state = await readOcflCase(d);
+    const m = state.members[0] as NonNullable<(typeof state.members)[0]>;
+    await state.store.commitCapture(m.captureId, new Map([['custody/1.late.tsr', Uint8Array.of(0x30)]]), new Date());
+    // Reported like further stamps in the case log; the main stamps decide.
+    const check = await checkAnyCase(d);
+    assert.equal(check.stamps.chainInvalid, 1, 'the stamp that does not fit is counted');
+    const r = await cli(['case', 'check', d]);
+    assert.match(r.text, /1 extra or later time-stamp\(s\) in the chains of custody do not fit their line/u);
   });
 });

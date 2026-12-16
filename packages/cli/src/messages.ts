@@ -157,7 +157,7 @@ export interface CliMessages {
   readonly caseOpenedPlain: (target: string, members: number) => string;
   readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseKeyWritten: (file: string, recipient: string) => string;
-  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store', detail: string) => string;
+  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'device-findings', detail: string) => string;
   readonly destroyStamped: (time: string) => string;
   readonly destroyStampFailed: string;
   readonly destroyUnfinished: string;
@@ -224,6 +224,8 @@ export interface CliMessages {
   readonly custodyExtraInvalid: (count: number) => string;
   readonly caseAddEncrypted: string;
   readonly caseExtraInvalid: (count: number) => string;
+  readonly caseChainStampsInvalid: (count: number) => string;
+  readonly sealDeviceFindings: (count: number) => string;
   readonly stampMissingDone: (stamped: readonly number[], failed: readonly number[]) => string;
   readonly caseOpenHandovers: (seqs: readonly number[]) => string;
   readonly caseRoleHint: (captureId: string | undefined, seq: number, kind: 'not-assigned' | 'no-actor', actor: string, role: string) => string;
@@ -336,7 +338,7 @@ const de: CliMessages = {
     '        print-to-pdf case prove <Akte> <Beleg> [--event <n>] > beweis.json',
     '        print-to-pdf case verify-proof <beweis.json> [<Beleg-Ordner>]',
     '        print-to-pdf case keygen <Datei>                     (neuer Post-Quanten-Schlüssel)',
-    '        print-to-pdf case encrypt <Akte> <Ziel> --recipient <Empfänger|Datei> [--passphrase <Verweis>]',
+    '        print-to-pdf case encrypt <Akte> <Ziel> --recipient <Empfänger|Datei> [--passphrase <Verweis>] [--despite-device-findings]',
     '                        [--shares <k> --holder <Empfänger> … --variant A|B]',
     '        print-to-pdf case reseal <verschl. Akte> --passphrase <Verweis> | --share <Datei> …',
     '                        (angehängte Belege auch an den Akten-Schlüssel binden)',
@@ -632,6 +634,7 @@ const de: CliMessages = {
       'old-format': `Das geht nur mit Akten im neuen Format. Bitte vorher „case rekey“ nutzen: ${detail}`,
       'needs-shares': `Diese Akte hat Teilschlüssel. Zum Löschen braucht es ${detail} davon (--share).`,
       'not-anchored': detail.startsWith('this case has no signing key') ? 'Diese Akte hat keinen Signaturschlüssel. Nachrüsten mit „case sign --add-signing-key“ und dem Akten-Schlüssel.' : `Dem Signaturschlüssel der Akte kann nicht vertraut werden (${detail}). Bitte den Fingerabdruck angeben, den Sie auf anderem Weg bekommen haben: --case-fingerprint …`,
+      'device-findings': `Die Akte hat Gerätebefunde und wird darum nicht verschlüsselt (in der verschlüsselten Akte wären sie nur mit Schlüssel zu sehen): ${detail}. Lassen sich die Befunde nicht beheben (z. B. Zeilen eines gestohlenen Geräts nach seiner Sperre), mit --despite-device-findings verschlüsseln: Dann steht ihre Zahl sichtbar im Siegel.`,
       'pin-store': `Die Datei mit den gemerkten Fingerabdrücken ist beschädigt: ${detail}. Bitte prüfen oder löschen (dann gilt jede Akte wieder als erster Kontakt).`,
       'signing-key-swapped': `Der Signaturschlüssel in case.json passt nicht zum verschlüsselten Schlüssel der Akte. Jemand hat ihn ausgetauscht. Nichts wurde signiert.`,
       'state-changed': `Der öffentliche Teil der Akte wurde geändert (${detail}), verglichen mit dem, was der verschlüsselte Signaturschlüssel festhält. Nichts wurde signiert.`,
@@ -645,7 +648,7 @@ const de: CliMessages = {
   clockOffProxy: 'Zeit: nur Rechneruhr. Zeitserver nutzen UDP, und das geht nicht über den Proxy. Der Zeitstempel läuft über den Proxy und bestätigt die Zeit. Bitte die Rechneruhr prüfen. (Ausnahme: --direct-time-sync)',
   clockDirect: 'Achtung: Der Zeitserver wird direkt gefragt (--direct-time-sync). Er sieht Ihre IP zum Zeitpunkt der Erfassung, aber nicht die Seite.',
   directPathRisk: 'Achtung: Netzweg direkt. Die Seiten, Zeitserver und Zeitstempelstellen sehen Ihre IP. Für Hochrisiko: --proxy socks5://127.0.0.1:9050 (Tor).',
-  badCase: 'Für case: keygen, init, add, remove, note, hand-over, receive, role, device, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors, report oder migrate, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg; selectors add und remove mindestens einen Wert. hand-over braucht --to; role braucht --actor und --role (--revoke nur bei role). device braucht add <Datei> oder revoke <Geräte-Kennung>; --device-kind (capture, case-keeping, custody-store, review) und --label nur bei device add, --reason (lost, retired, compromised, other) nur bei device revoke. --to nur bei hand-over und device add, --location nur bei hand-over, receive und open. --signing-passphrase nur bei init, sign, device und migrate. --event ist eine Zahl ab 1 und nur bei prove und receive erlaubt. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
+  badCase: 'Für case: keygen, init, add, remove, note, hand-over, receive, role, device, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors, report oder migrate, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg; selectors add und remove mindestens einen Wert. hand-over braucht --to; role braucht --actor und --role (--revoke nur bei role). device braucht add <Datei> oder revoke <Geräte-Kennung>; --device-kind (capture, case-keeping, custody-store, review) und --label nur bei device add, --reason (lost, retired, compromised, other) nur bei device revoke. --to nur bei hand-over und device add, --location nur bei hand-over, receive und open. --signing-passphrase nur bei init, sign, device und migrate. --despite-device-findings nur bei encrypt. --event ist eine Zahl ab 1 und nur bei prove und receive erlaubt. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
     `Akte: ${({ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt', custody: 'Verwahrkette fortgesetzt', 'handed-over': 'Übergabe vermerkt', received: 'Empfang vermerkt', 'role-assigned': 'Rolle zugewiesen', 'role-revoked': 'Rolle entzogen', 'device-added': 'Gerät eingetragen', 'device-revoked': 'Gerät gesperrt' } as Record<string, string>)[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
@@ -703,7 +706,7 @@ const de: CliMessages = {
   caseCheckOk: (members, events, root, stamped) => `OK      Akte vollständig und unverändert: ${members} Beleg(e), ${events} Ereignis(se), ${stamped} mit Zeitstempel. Wurzel ${root}`,
   caseCheckBad: 'FEHLER  Die Akte ist nicht vollständig oder nicht unverändert:',
   caseCheckDetail: (kind, detail) =>
-    `        ${{ missing: 'fehlt (ohne Austragen):', unlisted: 'nicht im Protokoll (ohne Aufnahme):', changed: 'geändert seit der Aufnahme:', invalid: 'besteht die Beleg-Prüfung nicht:', stamps: 'Zeitstempel ungültig:', log: 'Protokoll:', custody: 'Verwahrkette passt nicht zum Stand im Akten-Protokoll (gekürzt oder umgeschrieben):', storage: 'Ablage (OCFL):', strange: 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt:', orphan: 'Ablage (OCFL), Datei zu einer Zeile, die es nicht gibt:' }[kind]} ${deLabels(detail)}`,
+    `        ${{ missing: 'fehlt (ohne Austragen):', unlisted: 'nicht im Protokoll (ohne Aufnahme):', changed: 'geändert seit der Aufnahme:', invalid: 'besteht die Beleg-Prüfung nicht:', stamps: 'Zeitstempel ungültig:', log: 'Protokoll:', custody: 'Verwahrkette passt nicht zum Stand im Akten-Protokoll (gekürzt oder umgeschrieben):', storage: 'Ablage (OCFL):', strange: 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt:', orphan: 'Ablage (OCFL), Datei, die zu keiner Zeile gehört:' }[kind]} ${deLabels(detail)}`,
   proofOk: (id, size, time, manifest) =>
     `OK      Der Beleg ${id} gehört zur Akte (einer von ${size})${time === undefined ? ', ohne Zeitstempel' : `, Zeitstempel vom ${time}`}${manifest === undefined ? '' : manifest === 'matches' ? '; der Beleg-Ordner passt' : ''}.`,
   proofBad: (problem, detail) =>
@@ -769,6 +772,8 @@ const de: CliMessages = {
   custodyUnlinked: (seqs) => `        Empfang ohne Bezug auf eine Übergabe (ältere Version): Ereignis ${seqs.join(', ')}`,
   custodyExtraInvalid: (count) => `        Achtung: ${count} weitere(r) Zeitstempel in der Verwahrkette passt nicht zu seiner Zeile.`,
   caseExtraInvalid: (count) => `        Achtung: ${count} weitere(r) Zeitstempel im Akten-Protokoll passt nicht zu seinem Ereignis.`,
+  caseChainStampsInvalid: (count) => `        Achtung: ${count} weitere(r) oder nachträgliche(r) Zeitstempel in den Verwahrketten passt nicht zu seiner Zeile.`,
+  sealDeviceFindings: (count) => `ACHTUNG Diese Akte wurde trotz ${count} Gerätebefund(en) verschlüsselt (bewusst, --despite-device-findings). Welche es sind, zeigt case check der geöffneten Akte.`,
   caseAddEncrypted: 'Diese Akte ist verschlüsselt. Fertige Belege lassen sich nicht hineinkopieren. Neue Belege beim Speichern mit --case <Akte> erfassen, oder die Akte öffnen (case open), dort case add ausführen und wieder verschlüsseln.',
   stampMissingDone: (stamped, failed) =>
     `${stamped.length === 0 ? 'Kein Ereignis ohne Zeitstempel nachgeholt.' : `Zeitstempel nachgeholt für Ereignis ${stamped.join(', ')}. Diese Zeitstempel belegen nur, dass die Zeile spätestens jetzt bestand – nicht die Zeit des Ereignisses.`}${failed.length === 0 ? '' : ` Nicht erhalten für Ereignis ${failed.join(', ')}.`}`,
@@ -855,7 +860,7 @@ const en: CliMessages = {
     '       print-to-pdf case prove <case> <capture> [--event <n>] > proof.json',
     '       print-to-pdf case verify-proof <proof.json> [<capture folder>]',
     '       print-to-pdf case keygen <file>                         (new post-quantum key)',
-    '       print-to-pdf case encrypt <case> <target> --recipient <recipient|file> [--passphrase <ref>]',
+    '       print-to-pdf case encrypt <case> <target> --recipient <recipient|file> [--passphrase <ref>] [--despite-device-findings]',
     '                        [--shares <k> --holder <recipient> … --variant A|B]',
     '       print-to-pdf case reseal <encrypted case> --passphrase <ref> | --share <file> …',
     '                        (also seal captures added later to the case key)',
@@ -1150,6 +1155,7 @@ const en: CliMessages = {
       'old-format': `This needs a case in the new format. Please run "case rekey" first: ${detail}`,
       'needs-shares': `This case has key shares. Destroying it needs ${detail} of them (--share).`,
       'not-anchored': detail.startsWith('this case has no signing key') ? 'This case has no signing key. Add one with "case sign --add-signing-key" and the case key.' : `The signing key of the case cannot be trusted (${detail}). Please give the fingerprint you got on another channel: --case-fingerprint …`,
+      'device-findings': `The case has device findings and is therefore not encrypted (inside the encrypted case they could only be seen with a key): ${detail}. If they cannot be fixed (e.g. lines a stolen device signed after its revocation), encrypt with --despite-device-findings: their number is then shown in the seal.`,
       'pin-store': `The file with the stored fingerprints is damaged: ${detail}. Please check or delete it (then every case counts as a first contact again).`,
       'signing-key-swapped': `The signing key in case.json does not match the encrypted key of the case. Someone swapped it. Nothing was signed.`,
       'state-changed': `The public part of the case was changed (${detail}), compared with what the encrypted signing key records. Nothing was signed.`,
@@ -1163,7 +1169,7 @@ const en: CliMessages = {
   clockOffProxy: 'Time: computer clock only. Time servers use UDP, which cannot pass the proxy. The time-stamp goes through the proxy and confirms the time. Please check the computer clock. (Exception: --direct-time-sync)',
   clockDirect: 'Warning: the time server is asked directly (--direct-time-sync). It sees your IP at the time of the capture, but not the page.',
   directPathRisk: 'Warning: direct network path. Pages, time servers and time-stamp authorities see your IP. For high risk: --proxy socks5://127.0.0.1:9050 (Tor).',
-  badCase: 'For case: keygen, init, add, remove, note, hand-over, receive, role, device, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors, report or migrate, then the case (or the proof file). add, remove and prove also need the capture; selectors add and remove at least one value. hand-over needs --to; role needs --actor and --role (--revoke only with role). device needs add <file> or revoke <device id>; --device-kind (capture, case-keeping, custody-store, review) and --label only with device add, --reason (lost, retired, compromised, other) only with device revoke. --to only with hand-over and device add, --location only with hand-over, receive and open. --signing-passphrase only with init, sign, device and migrate. --event is a number from 1, only with prove and receive. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
+  badCase: 'For case: keygen, init, add, remove, note, hand-over, receive, role, device, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors, report or migrate, then the case (or the proof file). add, remove and prove also need the capture; selectors add and remove at least one value. hand-over needs --to; role needs --actor and --role (--revoke only with role). device needs add <file> or revoke <device id>; --device-kind (capture, case-keeping, custody-store, review) and --label only with device add, --reason (lost, retired, compromised, other) only with device revoke. --to only with hand-over and device add, --location only with hand-over, receive and open. --signing-passphrase only with init, sign, device and migrate. --despite-device-findings only with encrypt. --event is a number from 1, only with prove and receive. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
     `Case: ${({ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded', custody: 'chain of custody continued', 'handed-over': 'hand-over recorded', received: 'receipt recorded', 'role-assigned': 'role assigned', 'role-revoked': 'role taken away', 'device-added': 'device registered', 'device-revoked': 'device revoked' } as Record<string, string>)[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,
@@ -1221,7 +1227,7 @@ const en: CliMessages = {
   caseCheckOk: (members, events, root, stamped) => `OK      Case complete and unchanged: ${members} capture(s), ${events} event(s), ${stamped} time-stamped. Root ${root}`,
   caseCheckBad: 'ERROR   The case is not complete or not unchanged:',
   caseCheckDetail: (kind, detail) =>
-    `        ${{ missing: 'missing (no removal recorded):', unlisted: 'not in the log (never taken in):', changed: 'changed since it was taken in:', invalid: 'fails the capture check:', stamps: 'invalid time-stamps:', log: 'log:', custody: 'chain of custody does not match the state in the case log (cut back or rewritten):', storage: 'storage (OCFL):', strange: 'storage (OCFL), a file this tool does not write there:', orphan: 'storage (OCFL), a file for a line that does not exist:' }[kind]} ${detail}`,
+    `        ${{ missing: 'missing (no removal recorded):', unlisted: 'not in the log (never taken in):', changed: 'changed since it was taken in:', invalid: 'fails the capture check:', stamps: 'invalid time-stamps:', log: 'log:', custody: 'chain of custody does not match the state in the case log (cut back or rewritten):', storage: 'storage (OCFL):', strange: 'storage (OCFL), a file this tool does not write there:', orphan: 'storage (OCFL), a file that belongs to no line:' }[kind]} ${detail}`,
   proofOk: (id, size, time, manifest) =>
     `OK      Capture ${id} belongs to the case (one of ${size})${time === undefined ? ', without time-stamp' : `, time-stamped at ${time}`}${manifest === undefined ? '' : manifest === 'matches' ? '; the capture folder matches' : ''}.`,
   proofBad: (problem, detail) =>
@@ -1287,6 +1293,8 @@ const en: CliMessages = {
   custodyUnlinked: (seqs) => `        "received" not linked to a hand-over (older version): event ${seqs.join(', ')}`,
   custodyExtraInvalid: (count) => `        Warning: ${count} extra time-stamp(s) in the chain of custody do not fit their line.`,
   caseExtraInvalid: (count) => `        Warning: ${count} extra time-stamp(s) in the case log do not fit their event.`,
+  caseChainStampsInvalid: (count) => `        Warning: ${count} extra or later time-stamp(s) in the chains of custody do not fit their line.`,
+  sealDeviceFindings: (count) => `WARNING This case was encrypted despite ${count} device finding(s) (on purpose, --despite-device-findings). case check of the opened case shows which.`,
   caseAddEncrypted: 'This case is encrypted. Finished captures cannot be copied into it. Capture new ones with --case <case> when saving, or open the case (case open), run case add there and encrypt it again.',
   stampMissingDone: (stamped, failed) =>
     `${stamped.length === 0 ? 'No time-stamp was added for an event.' : `Time-stamps added for event ${stamped.join(', ')}. These stamps only show that the line existed by now – not when the event happened.`}${failed.length === 0 ? '' : ` Not received for event ${failed.join(', ')}.`}`,

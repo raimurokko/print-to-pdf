@@ -144,9 +144,9 @@ describe('findings and refusals', () => {
     assert.notEqual(r.code, 0);
     const event = r.out.split('\n').map((l) => JSON.parse(l) as { event: string; storage?: { problems: string[] } }).find((e) => e.event === 'case');
     assert.ok((event?.storage?.problems.length ?? 0) >= 2);
-    assert.match(r.text, /a file for a line that does not exist: case log: stamps\/99\.tsr/u);
+    assert.match(r.text, /a file that belongs to no line: case log: stamps\/99\.tsr/u);
     const report = await caseReportInput(d, { locale: 'en' });
-    assert.ok(report.check.problems.some((p) => p.startsWith('storage (OCFL), a file for a line that does not exist:')));
+    assert.ok(report.check.problems.some((p) => p.startsWith('storage (OCFL), a file that belongs to no line:')));
   });
 
   it('checks a stamp added later to the case log', async () => {

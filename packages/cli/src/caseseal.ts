@@ -34,6 +34,12 @@ export interface SealCheck {
   readonly pending?: true;
   /** Encrypted files the seal does not cover (left by an interrupted capture, or planted); never opened. */
   readonly unlisted?: readonly string[];
+  /**
+   * Device findings the case had when it was encrypted on purpose despite
+   * them (from the first "locked" line, covered by the hash chain and the
+   * signature), so a check without a key never reports a silent "OK".
+   */
+  readonly acceptedDeviceFindings?: number;
 }
 
 /**
@@ -211,6 +217,8 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
   // fingerprint, when one is given).
   const signature = await checkSignatures(dir, locked.caseId, snapshot, lines, fingerprint);
   const structural = invalid === 0 && unfinished === undefined;
+  const firstLocked = seals.find((x) => x.action === 'locked')?.deviceFindings;
+  const accepted = typeof firstLocked === 'number' && Number.isInteger(firstLocked) && firstLocked > 0 ? firstLocked : undefined;
   const problem = unfinished !== undefined ? `destruction unfinished; still present: ${unfinished}` : signature.problem === undefined ? undefined : `signature: ${signature.problem}${signature.detail === undefined ? '' : ` (${signature.detail})`}`;
   return {
     ok: structural && signature.problem === undefined,
@@ -224,6 +232,7 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
     stamps: { valid, invalid, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }) },
     ...(destroyedLine === undefined ? {} : { destroyed: { at: destroyedLine.at, ...(destroyedStampedAt === undefined ? {} : { stampedAt: destroyedStampedAt }), ...(unfinished === undefined ? {} : { unfinished: true as const }) } }),
     ...(unlisted.length === 0 || destroyedLine !== undefined ? {} : { unlisted }),
+    ...(accepted === undefined ? {} : { acceptedDeviceFindings: accepted }),
   };
 }
 
