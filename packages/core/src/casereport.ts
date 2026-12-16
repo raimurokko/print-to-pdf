@@ -55,6 +55,14 @@ export interface CaseReportEvent {
   readonly folder?: string;
   /** For a receipt: number of the hand-over event it answers. */
   readonly answers?: number;
+  /** For device registration and revocation: name and fingerprint. */
+  readonly device?: string;
+  /** For a revocation: why (lost, retired, compromised, other). */
+  readonly reason?: string;
+  /** For a device registration: whose device it is, if stated. */
+  readonly owner?: string;
+  /** Device that signed this line (name and fingerprint), if one did. */
+  readonly signedBy?: string;
   readonly actor?: string;
   /** Role the actor named for this step (see PERFORMER_ROLES in custody.ts). */
   readonly performerRole?: string;
@@ -155,9 +163,13 @@ const T = {
     actions: {
       opened: 'angelegt', added: 'aufgenommen', removed: 'ausgetragen', note: 'Notiz', custody: 'Verwahrkette fortgesetzt',
       'handed-over': 'übergeben', received: 'empfangen', exported: 'exportiert', 'opened-read': 'geöffnet', rekeyed: 'neu verschlüsselt',
-      'shares-created': 'Schlüsselteile erstellt', 'shares-combined': 'Schlüsselteile zusammengesetzt', 'role-assigned': 'Rolle zugewiesen', 'role-revoked': 'Rolle entzogen',
+      'shares-created': 'Schlüsselteile erstellt', 'shares-combined': 'Schlüsselteile zusammengesetzt', 'role-assigned': 'Rolle zugewiesen', 'role-revoked': 'Rolle entzogen', 'device-added': 'Gerät eingetragen', 'device-revoked': 'Gerät gesperrt',
     } as Record<string, string>,
     to: 'an',
+    device: 'Gerät',
+    owner: 'gehört',
+    signedBy: 'signiert von Gerät',
+    reasons: { lost: 'verloren', retired: 'außer Dienst', compromised: 'kompromittiert', other: 'anderer Grund' },
     answers: 'Antwort auf Übergabe',
     place: 'Ort',
     role: 'Rolle',
@@ -234,9 +246,13 @@ const T = {
     actions: {
       opened: 'opened', added: 'added', removed: 'removed', note: 'note', custody: 'chain of custody continued',
       'handed-over': 'handed over', received: 'received', exported: 'exported', 'opened-read': 'opened to read', rekeyed: 're-encrypted',
-      'shares-created': 'key shares made', 'shares-combined': 'key shares combined', 'role-assigned': 'role assigned', 'role-revoked': 'role taken away',
+      'shares-created': 'key shares made', 'shares-combined': 'key shares combined', 'role-assigned': 'role assigned', 'role-revoked': 'role taken away', 'device-added': 'device registered', 'device-revoked': 'device revoked',
     } as Record<string, string>,
     to: 'to',
+    device: 'device',
+    owner: 'belongs to',
+    signedBy: 'signed by device',
+    reasons: { lost: 'lost', retired: 'retired', compromised: 'compromised', other: 'other reason' },
     answers: 'answers hand-over',
     place: 'place',
     role: 'role',
@@ -342,7 +358,7 @@ export function caseReportHtml(input: CaseReportInput): string {
       String(e.seq),
       h(e.at),
       h(t.actions[e.action] ?? e.action),
-      [e.folder === undefined ? '' : h(e.folder), e.answers === undefined ? '' : h(`${t.answers} #${e.answers}`), who(e), e.target === undefined ? '' : h(`${t.to}: ${e.target}`), e.location === undefined ? '' : h(`${t.place}: ${e.location}`), e.note === undefined ? '' : `<span class="i">${h(e.note)}</span>`].filter((x) => x !== '').join(' '),
+      [e.folder === undefined ? '' : h(e.folder), e.answers === undefined ? '' : h(`${t.answers} #${e.answers}`), e.device === undefined ? '' : h(`${t.device}: ${e.device}`), e.reason === undefined ? '' : h(`(${(t.reasons as Record<string, string>)[e.reason] ?? e.reason})`), e.owner === undefined ? '' : h(`${t.owner}: ${e.owner}`), who(e), e.signedBy === undefined ? '' : h(`(${t.signedBy} ${e.signedBy})`), e.target === undefined ? '' : h(`${t.to}: ${e.target}`), e.location === undefined ? '' : h(`${t.place}: ${e.location}`), e.note === undefined ? '' : `<span class="i">${h(e.note)}</span>`].filter((x) => x !== '').join(' '),
       String(e.members),
       e.stamped ? h(t.yes) : h(t.no),
     ]),

@@ -169,7 +169,26 @@ export interface CliMessages {
   readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
-  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover', detail: string) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device', detail: string) => string;
+  readonly plainSignProblem: (reason: 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged', detail: string) => string;
+  readonly plainSigned: (fingerprint: string, seq: number, created: boolean) => string;
+  readonly caseDeviceAdded: (seq: number, fingerprint: string) => string;
+  readonly caseDeviceRevoked: (seq: number, deviceId: string) => string;
+  /** "case device" on a plain case without --signing-passphrase. */
+  readonly caseDeviceNeedsPassphrase: string;
+  /** An event "case open" wrote into the encrypted case before opening it. */
+  readonly caseOpenRecorded: (action: string, seq: number) => string;
+  /** "case open" could not write its event (why: reason and detail, not translated). */
+  readonly caseOpenNotRecorded: (why: string) => string;
+  /** Key-holder events of an encrypted case get no time-stamp of their own. */
+  readonly caseEventNotStamped: string;
+  /** "case rekey" on a case that cannot take a signed line. */
+  readonly rekeyOldNotRecorded: string;
+  readonly caseSignatures: (fingerprint: string, signedUpTo: number, unsignedAfter: number) => string;
+  readonly caseSignatureProblem: (text: string) => string;
+  readonly caseRegisterUnconfirmed: (seqs: readonly number[]) => string;
+  readonly caseSignatureLeftovers: (n: number) => string;
+  readonly caseFingerprintMismatch: (expected: string, found: string) => string;
   readonly caseCheckOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseCheckBad: string;
   readonly caseCheckDetail: (kind: 'missing' | 'unlisted' | 'changed' | 'invalid' | 'stamps' | 'log' | 'custody', detail: string) => string;
@@ -195,10 +214,24 @@ export interface CliMessages {
   readonly custodyOpen: (seqs: readonly number[]) => string;
   readonly custodyUnlinked: (seqs: readonly number[]) => string;
   readonly custodyExtraInvalid: (count: number) => string;
+  readonly caseAddEncrypted: string;
+  readonly caseExtraInvalid: (count: number) => string;
   readonly stampMissingDone: (stamped: readonly number[], failed: readonly number[]) => string;
   readonly caseOpenHandovers: (seqs: readonly number[]) => string;
   readonly caseRoleHint: (captureId: string | undefined, seq: number, kind: 'not-assigned' | 'no-actor', actor: string, role: string) => string;
   readonly caseRolesNote: string;
+  readonly badDevice: string;
+  readonly deviceCreated: (deviceId: string, fingerprint: string, folder: string) => string;
+  readonly deviceShown: (deviceId: string, fingerprint: string, file: string) => string;
+  readonly deviceNone: (folder: string) => string;
+  readonly deviceExported: (file: string, fingerprint: string) => string;
+  readonly deviceProblem: (reason: 'exists' | 'none' | 'weak-passphrase' | 'wrong-passphrase' | 'damaged' | 'bad-file', detail: string) => string;
+  readonly deviceLocked: string;
+  readonly deviceNotRegistered: string;
+  readonly custodyDeviceSigned: (lines: number, deviceId: string, fingerprint: string) => string;
+  readonly caseDevices: (registered: number, revoked: number, signedLines: number) => string;
+  readonly caseDeviceUnregistered: (deviceId: string, fingerprint: string) => string;
+  readonly caseDeviceProblem: (text: string) => string;
   readonly caseChainNotContinued: (capture: string, kind: 'none' | 'broken') => string;
   readonly custodyCaseFailed: (detail: string) => string;
   readonly receiptRefused: (file: string) => string;
@@ -264,15 +297,19 @@ const de: CliMessages = {
     '                                         (Ereignis an die Verwahrkette anhängen; Empfang antwortet auf eine Übergabe)',
     '        print-to-pdf custody <Beleg> --list          (Verwahrkette als Tabelle)',
     '        print-to-pdf custody <Beleg> --stamp-missing (fehlende Zeitstempel nachholen)',
+    '        print-to-pdf device init|show|export <Datei> --device-passphrase keychain:<Name>  (Geräteschlüssel)',
     '        print-to-pdf wacz-key <Datei>    (neuen Schlüssel zum Signieren von WACZ anlegen)',
-    '        print-to-pdf case init <Akte> [--title <Titel>] [--recipient … | --passphrase … | --shares …]',
-    '                        (neue Akte anlegen; mit Schlüssel gleich verschlüsselt)',
+    '        print-to-pdf case init <Akte> [--title <Titel>] [--recipient … | --passphrase … | --shares …] [--signing-passphrase <Verweis>]',
+    '                        (neue Akte anlegen; mit Schlüssel gleich verschlüsselt; --signing-passphrase nur bei unverschlüsselten Akten)',
     '        print-to-pdf case add <Akte> <Beleg-Ordner …> [--private-record]  (Belege als Kopie aufnehmen; private Aufzeichnung nur mit Option)',
     '        print-to-pdf case remove <Akte> <Beleg> --note <Grund> (Austragen vermerken)',
     '        print-to-pdf case note <Akte> --note <Text>          (Notiz ins Akten-Protokoll)',
     '        print-to-pdf case hand-over <Akte> --to <Empfänger> [--location <Ort>]  (Übergabe der Akte vermerken)',
     '        print-to-pdf case receive <Akte> [--event <n>] [--location <Ort>]  (Empfang der Akte vermerken; --event = Nummer der Übergabe)',
     '        print-to-pdf case role <Akte> --actor <Name> --role <Rolle> [--revoke]  (Rolle zuweisen oder entziehen)',
+    '        print-to-pdf case device <Akte> add <Geräte-Datei> --confirm <Fingerabdruck> [--device-kind <Art,…>] [--label <Name>] [--to <Eigentümer>]',
+    '        print-to-pdf case device <Akte> revoke <Geräte-Kennung> [--reason lost|retired|compromised|other]',
+    '                        (Geräteregister; offene Akten mit --signing-passphrase, verschlüsselte mit ihrem Schlüssel)',
     '        print-to-pdf case check <Akte>                       (Akte vollständig prüfen)',
     '        print-to-pdf case prove <Akte> <Beleg> [--event <n>] > beweis.json',
     '        print-to-pdf case verify-proof <beweis.json> [<Beleg-Ordner>]',
@@ -284,10 +321,11 @@ const de: CliMessages = {
     '        print-to-pdf case rekey <verschl. Akte> <Ziel> (Schlüssel zum Öffnen) --recipient … | --new-passphrase …',
     '                        (neu verschlüsseln; auch von Format 1 nach 2)',
     '        print-to-pdf case sign <verschl. Akte> (Schlüssel)   (öffentlichen Stand signieren; Fingerabdruck)',
+    '        print-to-pdf case sign <Akte> --signing-passphrase <Verweis>  (offene Akte: Signaturschlüssel anlegen bzw. Stand signieren)',
     '        print-to-pdf case destroy <verschl. Akte> --confirm <Kennung> [--share <Datei> … | --key-file …] [--note <Grund>]',
     '                        (endgültig löschen durch Vernichten der Schlüssel; der Grund bleibt ohne Schlüssel lesbar)',
     '        print-to-pdf case open <verschl. Akte> <Ziel> --identity <Verweis> | --passphrase <Verweis>',
-    '                        | --share <Datei> … | --age-identity <Datei>',
+    '                        | --share <Datei> … | --age-identity <Datei> [--location <Ort>]  (das Öffnen wird in der Akte vermerkt)',
     '        print-to-pdf case selectors <Akte> [list | add <Wert …> | remove <Wert …>]',
     '                        (Begriffe und Kennungen, deren Treffer markiert werden)',
     '        print-to-pdf case report <Akte> [--out <Datei.pdf>]   (Fallbericht als PDF/A)',
@@ -346,6 +384,8 @@ const de: CliMessages = {
     '  --no-trusted-list     eigene Stelle nicht mit der EU-Vertrauensliste prüfen',
     '  --collector <Pseudonym> erfassende Person (nur Pseudonym; auch PRINT_TO_PDF_COLLECTOR)',
     '  --role <Rolle>          Rolle dabei: investigator, examiner, custodian oder recipient (in Verwahrkette und Akte)',
+    '  --device-passphrase <Verweis>  Passwort des Geräteschlüssels (keychain:<Name> oder env:<VARIABLE>); jede neue Zeile wird damit signiert',
+    '  --no-device             ausdrücklich ohne Gerätesignatur schreiben (wenn ein Geräteschlüssel da ist)',
     '  --persona <Text>      genutzte virtuelle Identität, z. B. "Recherche-Konto"',
     '  --private-record      versiegelte interne Aufzeichnung neben dem Ordner',
     '                        (Rechner, Benutzer, Netz; im Manifest nur ein Hash)',
@@ -583,9 +623,9 @@ const de: CliMessages = {
   clockOffProxy: 'Zeit: nur Rechneruhr. Zeitserver nutzen UDP, und das geht nicht über den Proxy. Der Zeitstempel läuft über den Proxy und bestätigt die Zeit. Bitte die Rechneruhr prüfen. (Ausnahme: --direct-time-sync)',
   clockDirect: 'Achtung: Der Zeitserver wird direkt gefragt (--direct-time-sync). Er sieht Ihre IP zum Zeitpunkt der Erfassung, aber nicht die Seite.',
   directPathRisk: 'Achtung: Netzweg direkt. Die Seiten, Zeitserver und Zeitstempelstellen sehen Ihre IP. Für Hochrisiko: --proxy socks5://127.0.0.1:9050 (Tor).',
-  badCase: 'Für case: keygen, init, add, remove, note, hand-over, receive, role, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors oder report, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg; selectors add und remove mindestens einen Wert. hand-over braucht --to; role braucht --actor und --role (--revoke nur bei role). --to nur bei hand-over, --location nur bei hand-over und receive. --event ist eine Zahl ab 1 und nur bei prove und receive erlaubt. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
+  badCase: 'Für case: keygen, init, add, remove, note, hand-over, receive, role, device, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors oder report, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg; selectors add und remove mindestens einen Wert. hand-over braucht --to; role braucht --actor und --role (--revoke nur bei role). device braucht add <Datei> oder revoke <Geräte-Kennung>; --device-kind (capture, case-keeping, custody-store, review) und --label nur bei device add, --reason (lost, retired, compromised, other) nur bei device revoke. --to nur bei hand-over und device add, --location nur bei hand-over, receive und open. --signing-passphrase nur bei init, sign und device. --event ist eine Zahl ab 1 und nur bei prove und receive erlaubt. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
-    `Akte: ${{ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt' }[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
+    `Akte: ${({ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt', custody: 'Verwahrkette fortgesetzt', 'handed-over': 'Übergabe vermerkt', received: 'Empfang vermerkt', 'role-assigned': 'Rolle zugewiesen', 'role-revoked': 'Rolle entzogen', 'device-added': 'Gerät eingetragen', 'device-revoked': 'Gerät gesperrt' } as Record<string, string>)[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
   casePrivateRecordInPlainCase: 'Achtung: Die Akte ist nicht verschlüsselt. Die private Aufzeichnung (--private-record) liegt dann in der Akte und wird mit ihr weitergegeben. Verschlüsseln Sie die Akte (case encrypt), bevor Sie sie weitergeben.',
   casePrivateRecordLeft: (capture) => `Hinweis: Die private Aufzeichnung von ${capture} wurde nicht in die Akte übernommen. Eine unverschlüsselte Akte wird so weitergegeben, wie sie ist. Wenn Sie sie trotzdem mitnehmen wollen: --private-record. Sie bleibt neben dem Beleg liegen.`,
@@ -601,7 +641,30 @@ const de: CliMessages = {
       duplicate: `Dieser Beleg ist schon in der Akte: ${detail}`,
       'no-handover': `Es gibt keine offene Übergabe der Akte, auf die dieser Empfang antworten kann${detail === '' ? '' : ` (${detail})`}.`,
       'which-handover': `Mehrere Übergaben sind offen (Ereignis ${detail}). Geben Sie mit --event an, welche Sie empfangen.`,
+      'bad-device': `Gerät nicht möglich: ${detail}`,
+      'confirm-device': `Bitte den Fingerabdruck des Geräts mit --confirm bestätigen. Vergleichen Sie ihn vorher auf einem anderen Weg (vorlesen, Papier): ${detail}`,
     })[reason],
+  plainSignProblem: (reason, detail) =>
+    ({
+      'weak-passphrase': `Das Signatur-Passwort ist zu kurz (mindestens ${detail} Zeichen).`,
+      'wrong-passphrase': `Der Signaturschlüssel der Akte lässt sich mit diesem Passwort nicht öffnen: ${detail}`,
+      'no-key': `Diese Akte hat keinen Signaturschlüssel. Anlegen mit: print-to-pdf case sign <Akte> --signing-passphrase keychain:<Name> (${detail})`,
+      'has-key': `Diese Akte hat schon einen Signaturschlüssel: ${detail}`,
+      damaged: `Der Signaturschlüssel der Akte ist beschädigt oder passt nicht zur Akte: ${detail}`,
+    })[reason],
+  plainSigned: (fp, seq, created) => `${created ? 'Signaturschlüssel angelegt. ' : ''}Stand der Akte bis Ereignis ${seq} signiert.\n        Fingerabdruck der Akte: ${fp}\n        Geben Sie den Fingerabdruck auf einem anderen Weg weiter (Papier, Telefon).`,
+  caseDeviceAdded: (seq, fp) => `Gerät eingetragen (Ereignis ${seq}, signiert). Fingerabdruck: ${fp}`,
+  caseDeviceRevoked: (seq, id) => `Gerät ${id} gesperrt (Ereignis ${seq}, signiert). Was es danach signiert, zählt nicht; Früheres nur mit Zeitstempel vor der Sperre.`,
+  caseDeviceNeedsPassphrase: 'Für eine unverschlüsselte Akte braucht case device den Signaturschlüssel der Akte: --signing-passphrase keychain:<Name>. Eine verschlüsselte Akte öffnen Sie wie bei case sign (--passphrase, --identity, --share …).',
+  caseOpenRecorded: (action, seq) => `Das Öffnen steht jetzt im Protokoll der verschlüsselten Akte (Ereignis ${seq}: ${action}, signiert).`,
+  caseOpenNotRecorded: (why) => `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
+  caseEventNotStamped: 'HINWEIS Dieses Ereignis einer verschlüsselten Akte hat keinen eigenen Zeitstempel. Es ist durch die Signatur der Akte geschützt; der Zeitstempel des nächsten Belegs liegt danach.',
+  rekeyOldNotRecorded: 'HINWEIS Die alte Akte ist älter oder hat keinen Signaturschlüssel; dort steht die Neu-Verschlüsselung nicht im Protokoll. Die neue Akte vermerkt sie.',
+  caseSignatures: (fp, upTo, after) => `Signatur der Akte: gültig bis Ereignis ${upTo}${after > 0 ? `; danach ${after} Ereignis(se) ohne Signatur (bestätigen mit case sign)` : ''}. Fingerabdruck ${fp}`,
+  caseSignatureProblem: (text) => `FEHLER  Signatur der Akte: ${text}`,
+  caseSignatureLeftovers: (n) => `HINWEIS ${n} Signaturdatei(en) passen zu keiner Zeile (z. B. Rest eines abgebrochenen Laufs) und werden nicht berücksichtigt.`,
+  caseRegisterUnconfirmed: (seqs) => `HINWEIS Geräte-Register (Ereignis ${seqs.join(', ')}) ist hier nicht signiert bestätigbar: Die Akte hat keinen eigenen Signaturschlüssel (z. B. geöffnete Arbeitskopie). Es ist nur eine Angabe; maßgeblich ist die verschlüsselte Akte.`,
+  caseFingerprintMismatch: (expected, found) => `FEHLER  Der Fingerabdruck der Akte passt nicht: erwartet ${expected}, gefunden ${found}.`,
   caseCheckOk: (members, events, root, stamped) => `OK      Akte vollständig und unverändert: ${members} Beleg(e), ${events} Ereignis(se), ${stamped} mit Zeitstempel. Wurzel ${root}`,
   caseCheckBad: 'FEHLER  Die Akte ist nicht vollständig oder nicht unverändert:',
   caseCheckDetail: (kind, detail) =>
@@ -670,6 +733,8 @@ const de: CliMessages = {
   custodyOpen: (seqs) => `        Offene Übergabe(n) ohne Empfang: Ereignis ${seqs.join(', ')}`,
   custodyUnlinked: (seqs) => `        Empfang ohne Bezug auf eine Übergabe (ältere Version): Ereignis ${seqs.join(', ')}`,
   custodyExtraInvalid: (count) => `        Achtung: ${count} weitere(r) Zeitstempel in der Verwahrkette passt nicht zu seiner Zeile.`,
+  caseExtraInvalid: (count) => `        Achtung: ${count} weitere(r) Zeitstempel im Akten-Protokoll passt nicht zu seinem Ereignis.`,
+  caseAddEncrypted: 'Diese Akte ist verschlüsselt. Fertige Belege lassen sich nicht hineinkopieren. Neue Belege beim Speichern mit --case <Akte> erfassen, oder die Akte öffnen (case open), dort case add ausführen und wieder verschlüsseln.',
   stampMissingDone: (stamped, failed) =>
     `${stamped.length === 0 ? 'Kein Ereignis ohne Zeitstempel nachgeholt.' : `Zeitstempel nachgeholt für Ereignis ${stamped.join(', ')}. Diese Zeitstempel belegen nur, dass die Zeile spätestens jetzt bestand – nicht die Zeit des Ereignisses.`}${failed.length === 0 ? '' : ` Nicht erhalten für Ereignis ${failed.join(', ')}.`}`,
   caseOpenHandovers: (seqs) => `        Offene Übergabe(n) der Akte ohne Empfang: Ereignis ${seqs.join(', ')}`,
@@ -678,6 +743,24 @@ const de: CliMessages = {
     return kind === 'no-actor' ? `HINWEIS ${where}: keine Person genannt, obwohl die Akte Rollen zuweist.` : `HINWEIS ${where}: ${actor} handelt als ${role}, diese Rolle war zu der Zeit nicht zugewiesen.`;
   },
   caseRolesNote: '        Rollen werden festgehalten und geprüft, aber nicht erzwungen. Hinweise zeigen Abweichungen von der Zuweisung.',
+  badDevice: 'Für device: init, show oder export <Datei>. Das Passwort nur als Verweis: --device-passphrase keychain:<Name> oder env:<VARIABLE> (oder in PRINT_TO_PDF_DEVICE_PASSPHRASE). --no-device nicht zusammen mit --device-passphrase.',
+  deviceCreated: (id, fp, folder) => `Geräteschlüssel angelegt.\n        Gerät:          ${id}\n        Fingerabdruck:  ${fp}\n        Ordner:         ${folder}\n        Ab jetzt wird jedes Ereignis mit diesem Gerät signiert (etwa 2,5 s je Ereignis). Geben Sie den Fingerabdruck auf einem anderen Weg an die Schlüsselinhaber, damit sie das Gerät in die Akte eintragen.`,
+  deviceShown: (id, fp, file) => `Gerät:          ${id}\nFingerabdruck:  ${fp}\nÖffentliche Datei: ${file}`,
+  deviceNone: (folder) => `Dieses Gerät hat noch keinen Schlüssel (${folder}). Anlegen mit: print-to-pdf device init --device-passphrase keychain:<Name>`,
+  deviceExported: (file, fp) => `Öffentlicher Geräte-Datensatz geschrieben: ${file}\n        Fingerabdruck: ${fp}`,
+  deviceProblem: (reason, detail) =>
+    reason === 'exists' ? `Dieses Gerät hat schon einen Schlüssel (${detail}). Er wird nie ersetzt.`
+    : reason === 'none' ? `Dieses Gerät hat keinen Schlüssel (${detail}).`
+    : reason === 'weak-passphrase' ? `Das Passwort für den Geräteschlüssel ist zu kurz (mindestens ${detail} Zeichen).`
+    : reason === 'wrong-passphrase' ? `Der Geräteschlüssel lässt sich mit diesem Passwort nicht öffnen (${detail}).`
+    : reason === 'bad-file' ? `Die Datei ist kein öffentlicher Geräte-Datensatz: ${detail}`
+    : `Die Datei des Geräteschlüssels ist beschädigt: ${detail}`,
+  custodyDeviceSigned: (n, id, fp) => `        Verwahrkette: ${n} Zeile(n) von Gerät ${id} signiert (Fingerabdruck ${fp}). Ohne das Geräte-Register einer Akte ist das nur die Angabe des Geräts selbst; vergleichen Sie den Fingerabdruck.`,
+  deviceNotRegistered: 'Hinweis: Dieses Gerät steht nicht im Geräte-Register der Akte. Seine Signaturen sind gültig, aber die Schlüsselinhaber haben es noch nicht eingetragen (case device … add).',
+  deviceLocked: 'Dieses Gerät hat einen Schlüssel, und jedes Ereignis wird damit signiert. Bitte das Passwort angeben: --device-passphrase keychain:<Name> oder env:<VARIABLE> (oder PRINT_TO_PDF_DEVICE_PASSPHRASE). Nur wenn ausdrücklich ohne Gerät geschrieben werden soll: --no-device.',
+  caseDevices: (registered, revoked, signed) => `Geräte: ${registered} eingetragen${revoked > 0 ? `, davon ${revoked} gesperrt` : ''}; ${signed} Zeilen mit gültiger Geräte-Signatur.`,
+  caseDeviceUnregistered: (id, fp) => `HINWEIS Gerät ${id} (${fp}) hat signiert, steht aber nicht im Geräte-Register der Akte.`,
+  caseDeviceProblem: (text) => `FEHLER  Geräte: ${text}`,
   caseChainNotContinued: (capture, kind) =>
     kind === 'none'
       ? `Hinweis: ${capture} hat keine Verwahrkette (ältere Version). In der Akte steht nur die Aufnahme.`
@@ -717,15 +800,19 @@ const en: CliMessages = {
     '                                         (add an event to the chain of custody; "received" answers a hand-over)',
     '       print-to-pdf custody <capture> --list          (show the chain as a table)',
     '       print-to-pdf custody <capture> --stamp-missing (add missing time-stamps)',
+    '       print-to-pdf device init|show|export <file> --device-passphrase keychain:<name>  (device key)',
     '       print-to-pdf wacz-key <file>     (make a new key for signing WACZ files)',
-    '       print-to-pdf case init <case> [--title <title>] [--recipient … | --passphrase … | --shares …]',
-    '                        (open a new case file; with a key, encrypted from the start)',
+    '       print-to-pdf case init <case> [--title <title>] [--recipient … | --passphrase … | --shares …] [--signing-passphrase <ref>]',
+    '                        (open a new case file; with a key, encrypted from the start; --signing-passphrase only for unencrypted cases)',
     '       print-to-pdf case add <case> <capture folder …> [--private-record]  (take captures in as a copy; private record only with the option)',
     '       print-to-pdf case remove <case> <capture> --note <why>  (record a removal)',
     '       print-to-pdf case note <case> --note <text>             (note in the case log)',
     '       print-to-pdf case hand-over <case> --to <recipient> [--location <place>]  (record a hand-over of the case)',
     '       print-to-pdf case receive <case> [--event <n>] [--location <place>]  (record receiving the case; --event = number of the hand-over)',
     '       print-to-pdf case role <case> --actor <name> --role <role> [--revoke]  (assign or take back a role)',
+    '       print-to-pdf case device <case> add <device file> --confirm <fingerprint> [--device-kind <kind,…>] [--label <name>] [--to <owner>]',
+    '       print-to-pdf case device <case> revoke <device id> [--reason lost|retired|compromised|other]',
+    '                        (device register; unencrypted cases with --signing-passphrase, encrypted ones with their key)',
     '       print-to-pdf case check <case>                          (check the whole case)',
     '       print-to-pdf case prove <case> <capture> [--event <n>] > proof.json',
     '       print-to-pdf case verify-proof <proof.json> [<capture folder>]',
@@ -737,10 +824,11 @@ const en: CliMessages = {
     '       print-to-pdf case rekey <encrypted case> <target> (keys to open) --recipient … | --new-passphrase …',
     '                        (encrypt anew; also from format 1 to 2)',
     '       print-to-pdf case sign <encrypted case> (key)        (sign the public state; fingerprint)',
+    '       print-to-pdf case sign <case> --signing-passphrase <ref>  (unencrypted case: make the signing key or sign the state)',
     '       print-to-pdf case destroy <encrypted case> --confirm <identifier> [--share <file> … | --key-file …] [--note <reason>]',
     '                        (delete for good by destroying the keys; the reason stays readable without a key)',
     '       print-to-pdf case open <encrypted case> <target> --identity <ref> | --passphrase <ref>',
-    '                        | --share <file> … | --age-identity <file>',
+    '                        | --share <file> … | --age-identity <file> [--location <place>]  (the opening is recorded in the case)',
     '       print-to-pdf case selectors <case> [list | add <value …> | remove <value …>]',
     '                        (terms and identifiers whose hits are marked)',
     '       print-to-pdf case report <case> [--out <file.pdf>]   (case report as PDF/A)',
@@ -799,6 +887,8 @@ const en: CliMessages = {
     '  --no-trusted-list     do not check your own authority against the EU trusted list',
     '  --collector <pseudonym> person capturing (pseudonym only; also PRINT_TO_PDF_COLLECTOR)',
     '  --role <role>           part played: investigator, examiner, custodian or recipient (in the chain of custody and the case)',
+    '  --device-passphrase <ref>  passphrase of the device key (keychain:<name> or env:<VARIABLE>); every new line is signed with it',
+    '  --no-device             write without a device signature on purpose (when a device key exists)',
     '  --persona <text>      virtual identity used, e.g. "research account"',
     '  --private-record      sealed private record next to the folder',
     '                        (computer, user, network; only a hash in the manifest)',
@@ -1035,9 +1125,9 @@ const en: CliMessages = {
   clockOffProxy: 'Time: computer clock only. Time servers use UDP, which cannot pass the proxy. The time-stamp goes through the proxy and confirms the time. Please check the computer clock. (Exception: --direct-time-sync)',
   clockDirect: 'Warning: the time server is asked directly (--direct-time-sync). It sees your IP at the time of the capture, but not the page.',
   directPathRisk: 'Warning: direct network path. Pages, time servers and time-stamp authorities see your IP. For high risk: --proxy socks5://127.0.0.1:9050 (Tor).',
-  badCase: 'For case: keygen, init, add, remove, note, hand-over, receive, role, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors or report, then the case (or the proof file). add, remove and prove also need the capture; selectors add and remove at least one value. hand-over needs --to; role needs --actor and --role (--revoke only with role). --to only with hand-over, --location only with hand-over and receive. --event is a number from 1, only with prove and receive. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
+  badCase: 'For case: keygen, init, add, remove, note, hand-over, receive, role, device, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors or report, then the case (or the proof file). add, remove and prove also need the capture; selectors add and remove at least one value. hand-over needs --to; role needs --actor and --role (--revoke only with role). device needs add <file> or revoke <device id>; --device-kind (capture, case-keeping, custody-store, review) and --label only with device add, --reason (lost, retired, compromised, other) only with device revoke. --to only with hand-over and device add, --location only with hand-over, receive and open. --signing-passphrase only with init, sign and device. --event is a number from 1, only with prove and receive. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
-    `Case: ${{ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded' }[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
+    `Case: ${({ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded', custody: 'chain of custody continued', 'handed-over': 'hand-over recorded', received: 'receipt recorded', 'role-assigned': 'role assigned', 'role-revoked': 'role taken away', 'device-added': 'device registered', 'device-revoked': 'device revoked' } as Record<string, string>)[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,
   casePrivateRecordInPlainCase: 'Warning: the case is not encrypted. The private record (--private-record) then lies inside the case and is passed on with it. Encrypt the case (case encrypt) before you pass it on.',
   casePrivateRecordLeft: (capture) => `Note: the private record of ${capture} was not taken into the case. An unencrypted case is passed on as it is. To take it along anyway, add --private-record. It stays next to the capture.`,
@@ -1053,7 +1143,30 @@ const en: CliMessages = {
       duplicate: `This capture is already in the case: ${detail}`,
       'no-handover': `There is no open hand-over of the case that this "received" event can answer${detail === '' ? '' : ` (${detail})`}.`,
       'which-handover': `Several hand-overs are open (event ${detail}). Use --event to say which one you receive.`,
+      'bad-device': `Device not possible: ${detail}`,
+      'confirm-device': `Please confirm the device's fingerprint with --confirm. Compare it another way first (read it out, on paper): ${detail}`,
     })[reason],
+  plainSignProblem: (reason, detail) =>
+    ({
+      'weak-passphrase': `The signing passphrase is too short (at least ${detail} characters).`,
+      'wrong-passphrase': `The case's signing key cannot be opened with this passphrase: ${detail}`,
+      'no-key': `This case has no signing key. Make one with: print-to-pdf case sign <case> --signing-passphrase keychain:<name> (${detail})`,
+      'has-key': `This case already has a signing key: ${detail}`,
+      damaged: `The case's signing key is damaged or does not belong to the case: ${detail}`,
+    })[reason],
+  plainSigned: (fp, seq, created) => `${created ? 'Signing key made. ' : ''}State of the case up to event ${seq} signed.\n        Fingerprint of the case: ${fp}\n        Pass the fingerprint on another way (paper, phone).`,
+  caseDeviceAdded: (seq, fp) => `Device registered (event ${seq}, signed). Fingerprint: ${fp}`,
+  caseDeviceRevoked: (seq, id) => `Device ${id} revoked (event ${seq}, signed). What it signs afterwards does not count; earlier work only with a time-stamp before the revocation.`,
+  caseDeviceNeedsPassphrase: 'For an unencrypted case, case device needs the case signing key: --signing-passphrase keychain:<name>. For an encrypted case, give the keys as for case sign (--passphrase, --identity, --share …).',
+  caseOpenRecorded: (action, seq) => `The opening is now in the log of the encrypted case (event ${seq}: ${action}, signed).`,
+  caseOpenNotRecorded: (why) => `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,
+  caseEventNotStamped: 'NOTE    This event of an encrypted case has no time-stamp of its own. The case signature protects it; the time-stamp of the next capture comes after it.',
+  rekeyOldNotRecorded: 'NOTE    The old case is older or has no signing key, so the rekeying is not in its log. The new case records it.',
+  caseSignatures: (fp, upTo, after) => `Case signature: valid up to event ${upTo}${after > 0 ? `; after that ${after} event(s) without signature (confirm with case sign)` : ''}. Fingerprint ${fp}`,
+  caseSignatureProblem: (text) => `ERROR   Case signature: ${text}`,
+  caseSignatureLeftovers: (n) => `NOTE    ${n} signature file(s) fit no line (for example left over from a stopped run) and are not taken into account.`,
+  caseRegisterUnconfirmed: (seqs) => `NOTE    Device register (event ${seqs.join(', ')}) cannot be confirmed by a signature here: the case has no signing key of its own (for example an opened working copy). It is a statement only; the encrypted case is what counts.`,
+  caseFingerprintMismatch: (expected, found) => `ERROR   The case fingerprint does not match: expected ${expected}, found ${found}.`,
   caseCheckOk: (members, events, root, stamped) => `OK      Case complete and unchanged: ${members} capture(s), ${events} event(s), ${stamped} time-stamped. Root ${root}`,
   caseCheckBad: 'ERROR   The case is not complete or not unchanged:',
   caseCheckDetail: (kind, detail) =>
@@ -1119,9 +1232,11 @@ const en: CliMessages = {
   receiptWritten: (file) => `Receipt written: ${file} (line, checksums and time-stamps for the other side)`,
   custodyListHeader: (file) => `Chain of custody ${file}\n  No.  Time                       Event          Who                  Details  (time-stamps)`,
   custodyListRow: (seq, at, action, who, detail, stamps) => `  ${String(seq).padStart(3)}  ${at.padEnd(25)}  ${action.padEnd(13)}  ${(who === '' ? '–' : who).padEnd(19)}  ${detail}${stamps === 0 ? '  (none)' : `  (${stamps})`}`,
-  custodyOpen: (seqs) => `        Open hand-over(s) without receipt: event ${seqs.join(', ')}`,
+  custodyOpen: (seqs) => `        Open hand-over(s) not yet received: event ${seqs.join(', ')}`,
   custodyUnlinked: (seqs) => `        "received" not linked to a hand-over (older version): event ${seqs.join(', ')}`,
   custodyExtraInvalid: (count) => `        Warning: ${count} extra time-stamp(s) in the chain of custody do not fit their line.`,
+  caseExtraInvalid: (count) => `        Warning: ${count} extra time-stamp(s) in the case log do not fit their event.`,
+  caseAddEncrypted: 'This case is encrypted. Finished captures cannot be copied into it. Capture new ones with --case <case> when saving, or open the case (case open), run case add there and encrypt it again.',
   stampMissingDone: (stamped, failed) =>
     `${stamped.length === 0 ? 'No time-stamp was added for an event.' : `Time-stamps added for event ${stamped.join(', ')}. These stamps only show that the line existed by now – not when the event happened.`}${failed.length === 0 ? '' : ` Not received for event ${failed.join(', ')}.`}`,
   caseOpenHandovers: (seqs) => `        Open hand-over(s) of the case not yet received: event ${seqs.join(', ')}`,
@@ -1130,6 +1245,24 @@ const en: CliMessages = {
     return kind === 'no-actor' ? `NOTE    ${where}: no person named, although the case assigns roles.` : `NOTE    ${where}: ${actor} acts as ${role}; this role was not assigned at the time.`;
   },
   caseRolesNote: '        Roles are recorded and checked, but not enforced. Notes show where the assignment was not kept.',
+  badDevice: 'For device: init, show or export <file>. The passphrase only as a reference: --device-passphrase keychain:<name> or env:<VARIABLE> (or in PRINT_TO_PDF_DEVICE_PASSPHRASE). Not --no-device together with --device-passphrase.',
+  deviceCreated: (id, fp, folder) => `Device key made.\n        Device:       ${id}\n        Fingerprint:  ${fp}\n        Folder:       ${folder}\n        From now on every event is signed with this device (about 2.5 s per event). Give the fingerprint to the key holders another way, so they can register the device in the case.`,
+  deviceShown: (id, fp, file) => `Device:       ${id}\nFingerprint:  ${fp}\nPublic file:  ${file}`,
+  deviceNone: (folder) => `This device has no key yet (${folder}). Make one with: print-to-pdf device init --device-passphrase keychain:<name>`,
+  deviceExported: (file, fp) => `Public device record written: ${file}\n        Fingerprint: ${fp}`,
+  deviceProblem: (reason, detail) =>
+    reason === 'exists' ? `This device already has a key (${detail}). It is never replaced.`
+    : reason === 'none' ? `This device has no key (${detail}).`
+    : reason === 'weak-passphrase' ? `The passphrase for the device key is too short (at least ${detail} characters).`
+    : reason === 'wrong-passphrase' ? `The device key cannot be opened with this passphrase (${detail}).`
+    : reason === 'bad-file' ? `The file is not a public device record: ${detail}`
+    : `The file of the device key is damaged: ${detail}`,
+  custodyDeviceSigned: (n, id, fp) => `        Chain of custody: ${n} line(s) signed by device ${id} (fingerprint ${fp}). Without the device register of a case this is only what the device says about itself; compare the fingerprint.`,
+  deviceNotRegistered: 'Note: this device is not in the case\'s device register. Its signatures are valid, but the key holders have not registered it yet (case device … add).',
+  deviceLocked: 'This device has a key, and every event is signed with it. Please give the passphrase: --device-passphrase keychain:<name> or env:<VARIABLE> (or PRINT_TO_PDF_DEVICE_PASSPHRASE). Only to write on purpose without the device: --no-device.',
+  caseDevices: (registered, revoked, signed) => `Devices: ${registered} registered${revoked > 0 ? `, ${revoked} of them revoked` : ''}; ${signed} lines with a valid device signature.`,
+  caseDeviceUnregistered: (id, fp) => `NOTE    Device ${id} (${fp}) signed lines but is not in the case's device register.`,
+  caseDeviceProblem: (text) => `ERROR   Devices: ${text}`,
   caseChainNotContinued: (capture, kind) =>
     kind === 'none'
       ? `Note: ${capture} has no chain of custody (older version). The case records only that it was taken in.`

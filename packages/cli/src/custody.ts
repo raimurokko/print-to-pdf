@@ -37,6 +37,7 @@ import {
   type PerformerRole,
 } from '@print-to-pdf/core';
 import { openCapture } from './check.ts';
+import { activeDevice, withLineSignature } from './device.ts';
 
 /**
  * Gets checked RFC 3161 time-stamps over the bytes of one line: the main
@@ -199,6 +200,16 @@ async function resultOf(request: CustodyRequest): Promise<{ resultSha256?: strin
   return {};
 }
 
+/**
+ * What: The "device" field of a new line, if this run has a device key.
+ * Why: Every place that writes a chain line names the device the same way.
+ * Security/quality: The value comes from the unlocked key only.
+ */
+export function deviceField(): { device?: string } {
+  const id = activeDevice()?.record.deviceId;
+  return id === undefined ? {} : { device: id };
+}
+
 /** What appending produced. */
 export interface CustodyAdded {
   readonly file: string;
@@ -241,9 +252,10 @@ export async function addCustodyEvent(capturePath: string, request: CustodyReque
     ...(request.location === undefined ? {} : { location: request.location }),
     ...result,
     ...(answers === undefined ? {} : { answers }),
+    ...deviceField(),
   });
-  await appendFile(chain.file, `${line}\n`, { mode: 0o644 });
   const added = JSON.parse(line) as CustodyEvent;
+  await withLineSignature(join(chain.side, custodyStampFolder(chain.id)), added.seq, line, () => appendFile(chain.file, `${line}\n`, { mode: 0o644 }));
   let stampedAt: Date | undefined;
   let stampFailed = false;
   if (stamp !== undefined) {

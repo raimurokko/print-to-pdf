@@ -139,6 +139,24 @@
           }
         }
       }
+    },
+    "signing": {
+      "type": "object",
+      "required": [
+        "alg",
+        "publicKey"
+      ],
+      "additionalProperties": false,
+      "description": "Signing key of an unencrypted case (from 0.25): public half of an SLH-DSA-SHA2-128s key; the secret half lies in casekey/signing.age, locked with the signing passphrase. Signed statements in signatures/<seq>.json (schema case-log-statement-v1).",
+      "properties": {
+        "alg": {
+          "const": "slh-dsa-sha2-128s"
+        },
+        "publicKey": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{43}=$"
+        }
+      }
     }
   }
 }

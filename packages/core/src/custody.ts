@@ -77,6 +77,8 @@ export interface CustodyEvent {
   readonly resultCaptureId?: string;
   /** For "received": the "handed-over" line this receipt answers. */
   readonly answers?: LineRef;
+  /** Device that wrote and signed this line, if it had a device key. */
+  readonly device?: string;
   /** SHA-256 of the previous line as written, or null for the first. */
   readonly prev: string | null;
   /** SHA-256 of this line without this field. */
@@ -106,6 +108,7 @@ export interface CustodyInput {
   readonly resultSha256?: string;
   readonly resultCaptureId?: string;
   readonly answers?: LineRef;
+  readonly device?: string;
 }
 
 const MAX_TEXT = 200;
@@ -159,6 +162,7 @@ function body(seq: number, input: CustodyInput, prev: string | null): Omit<Custo
     ...(input.resultSha256 === undefined ? {} : { resultSha256: input.resultSha256 }),
     ...(input.resultCaptureId === undefined ? {} : { resultCaptureId: input.resultCaptureId }),
     ...(answers === undefined ? {} : { answers }),
+    ...(input.device === undefined ? {} : { device: input.device }),
     prev,
   };
 }
@@ -179,6 +183,7 @@ export async function nextCustodyLine(previousLine: string | undefined, input: C
   if (input.action === 'handed-over' && free(input.target) === undefined) throw new TypeError('A hand-over needs a recipient');
   if (input.action === 'received' && input.answers === undefined) throw new TypeError('A receipt must name the hand-over it answers');
   if (input.action !== 'received' && input.answers !== undefined) throw new TypeError('Only a receipt answers a hand-over');
+  if (input.device !== undefined && !UUID.test(input.device)) throw new TypeError('Bad device identifier');
   let seq = 1;
   let prev: string | null = null;
   if (previousLine !== undefined) {
@@ -274,7 +279,7 @@ export async function checkCustody(text: string, expected: { readonly captureId?
 }
 
 /** Keys a chain line may have, in the order they are written. */
-const CUSTODY_KEYS = ['schema', 'schemaVersion', 'seq', 'at', 'captureId', 'action', 'actor', 'performerRole', 'target', 'note', 'manifestSha256', 'timestampSha256', 'result', 'location', 'inputSha256', 'resultSha256', 'resultCaptureId', 'answers', 'prev', 'sha256'] as const;
+const CUSTODY_KEYS = ['schema', 'schemaVersion', 'seq', 'at', 'captureId', 'action', 'actor', 'performerRole', 'target', 'note', 'manifestSha256', 'timestampSha256', 'result', 'location', 'inputSha256', 'resultSha256', 'resultCaptureId', 'answers', 'device', 'prev', 'sha256'] as const;
 
 /**
  * What: Checks the form of one parsed chain line: only known keys, a known
@@ -303,6 +308,7 @@ export function custodyShapeProblem(event: Record<string, unknown>): string | un
     if ((v !== undefined || key === 'manifestSha256') && (typeof v !== 'string' || !HEX64.test(v))) return `bad hash in ${key}`;
   }
   if (event.resultCaptureId !== undefined && (typeof event.resultCaptureId !== 'string' || !UUID.test(event.resultCaptureId))) return 'bad result identifier';
+  if (event.device !== undefined && (typeof event.device !== 'string' || !UUID.test(event.device))) return 'bad device identifier';
   try {
     checkPerformerRole(event.performerRole as string | undefined);
     checkLineRef(event.answers as LineRef | undefined);

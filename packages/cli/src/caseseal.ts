@@ -22,7 +22,7 @@ export interface SealCheck {
   readonly events: number;
   readonly members: number;
   readonly root?: string;
-  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date };
+  readonly stamps: { readonly valid: number; readonly invalid: number; readonly last?: Date; readonly extraInvalid?: number };
   readonly problem?: string;
   /** Set if the case was destroyed by destroying its keys. */
   readonly destroyed?: { readonly at: string; readonly stampedAt?: Date; readonly unfinished?: true };
@@ -158,6 +158,22 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
       invalid += 1;
     }
   }
+  // Further authorities' stamps and stamps added later must fit their
+  // event too. They do not decide the check (the main stamp does), but one
+  // that does not fit is reported, as in unencrypted cases.
+  let extraInvalid = 0;
+  const stampNames = await readdir(join(dir, SEAL_STAMPS)).catch(() => [] as string[]);
+  for (const name of stampNames) {
+    const m = /^(\d+)\.(?:[2-9]|late)\.tsr$/u.exec(name);
+    const s = m === null ? undefined : events[Number(m[1]) - 1];
+    if (m === null || s?.eventSha256 === undefined) continue;
+    try {
+      const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
+      await verifyTimeStamp(new Uint8Array(await readFile(join(dir, SEAL_STAMPS, name))), Buffer.from(s.eventSha256, 'hex'), undefined, anchors);
+    } catch {
+      extraInvalid += 1;
+    }
+  }
   // A stamp file for a seal line that does not exist means lines were cut
   // off the end (for example to hide a destruction).
   // The same holds for event stamps beyond the last event; other names do
@@ -205,7 +221,7 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
     events: events.length,
     members: locked.members,
     root: locked.root,
-    stamps: { valid, invalid, ...(last === undefined ? {} : { last }) },
+    stamps: { valid, invalid, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }) },
     ...(destroyedLine === undefined ? {} : { destroyed: { at: destroyedLine.at, ...(destroyedStampedAt === undefined ? {} : { stampedAt: destroyedStampedAt }), ...(unfinished === undefined ? {} : { unfinished: true as const }) } }),
     ...(unlisted.length === 0 || destroyedLine !== undefined ? {} : { unlisted }),
   };
