@@ -64,7 +64,7 @@ import type { TrustedLists } from './trustedlist.ts';
 
 /** Why a case operation failed; the message names files, never content. */
 export class CaseError extends Error {
-  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'storage-findings';
+  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'storage-findings' | 'move-failed';
   constructor(reason: CaseError['reason'], message: string) {
     super(message);
     this.name = 'CaseError';

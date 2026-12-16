@@ -31,10 +31,10 @@ import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.
 import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase } from './case.ts';
 import { checkAnyCase, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
 import { isOcflCase, type CaseStore } from './casestore.ts';
-import { importCapture, importLegacyCase, initOcflCase, materialiseCase, checkCaseTarget, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
+import { importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, releaseCaseTarget, releaseCaseTargetSync, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
-import { removeOnSignal } from './cleanup.ts';
+import { onSignal, removeOnSignal } from './cleanup.ts';
 import { continuesPin, normaliseFingerprint, pinAt, pinFile, readPin, writePin, type Pin } from './casesign.ts';
 import { joinKeys, KeyError, makeKeyFiles, parseRecipient, parseSecret, type PublicRecipient } from './casekeys.ts';
 import { checkTdm, type TdmCache } from './tdm.ts';
@@ -704,11 +704,15 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // The opened copy is made in the exchange layout in a private
         // temporary folder and then taken into a new case stored in OCFL at
         // the target; the temporary folder is removed afterwards.
-        // The target must be new or empty before the opening is recorded.
-        await checkCaseTarget(resolve(c.args[0] as string));
+        // The target is claimed (checked, made, marked) before the opening
+        // is recorded, so a target that cannot take the copy (another run,
+        // no permission, a full disk) leaves no record of an opening.
+        const claim = await claimCaseTarget(resolve(c.args[0] as string));
+        const forgetClaim = onSignal(() => releaseCaseTargetSync(claim));
         const openTmp = await mkdtemp(join(tmpdir(), 'ptp-case-'));
         const forgetOpen = removeOnSignal(openTmp);
         let opened: Awaited<ReturnType<typeof openAndRecord>>;
+        try {
         try {
         opened = await openAndRecord(
           c.target,
@@ -734,10 +738,27 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           },
           env,
         );
-        await importLegacyCase(join(openTmp, 'case'), c.args[0] as string, { ...(lists === undefined ? {} : { lists }), env });
+        } catch (error) {
+          // Not opened (wrong key, the case changed, …): the target is
+          // given back as it was.
+          await releaseCaseTarget(claim).catch(() => undefined);
+          throw error;
+        }
+        try {
+          // The move owns the claim from here and gives it back on failure.
+          await importLegacyCase(join(openTmp, 'case'), c.args[0] as string, { ...(lists === undefined ? {} : { lists }), env, claimed: claim });
+        } catch (error) {
+          // The opening stays recorded (the case was decrypted, if only into
+          // the private temporary folder), but no copy was made: say both,
+          // so the log entry is not taken for a copy that exists.
+          for (const e of opened.recorded ?? []) io.err(m.caseOpenRecorded(e.action, e.seq));
+          io.err(m.caseOpenNoCopy(c.args[0] as string));
+          throw error;
+        }
         } finally {
           await rm(openTmp, { recursive: true, force: true });
           forgetOpen();
+          forgetClaim();
         }
         for (const e of opened.recorded ?? []) io.out(m.caseOpenRecorded(e.action, e.seq));
         if (opened.notRecorded !== undefined) io.err(m.caseOpenNotRecorded(opened.notRecorded));
@@ -755,8 +776,9 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         const passphrase = c.signingPassphrase === undefined ? undefined : (await readSecret(c.signingPassphrase, env)).value;
         const r = await importLegacyCase(c.target, c.args[0] as string, { ...(lists === undefined ? {} : { lists }), ...(passphrase === undefined ? {} : { signingPassphrase: passphrase }), env, note: 'Moved into OCFL storage (case migrate)' });
         io.out(m.caseMigrated(c.target, c.args[0] as string, r.members, r.events));
+        if (r.setAside.length > 0) io.err(m.chainLeftoversSetAside(r.setAside));
         if (r.fingerprint !== undefined) io.out(m.plainSigned(r.fingerprint, r.events, false));
-        emit('case', { action: 'migrate', members: r.members, events: r.events, ...(r.fingerprint === undefined ? {} : { fingerprint: r.fingerprint }) });
+        emit('case', { action: 'migrate', members: r.members, events: r.events, ...(r.setAside.length === 0 ? {} : { setAside: r.setAside }), ...(r.fingerprint === undefined ? {} : { fingerprint: r.fingerprint }) });
         return EXIT.ok;
       }
       if (c.sub === 'check') {
@@ -764,7 +786,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (r.ok) io.out(m.caseCheckOk(r.members, r.events, r.root ?? '', r.stamps.valid));
         else {
           io.err(m.caseCheckBad);
-          if (r.incomplete === true) io.err(m.caseProblem('incomplete', c.target));
+          if (r.incomplete === true) io.err(`        ${m.caseProblem('incomplete', c.target)}`);
           else if (r.problem !== undefined) io.err(m.caseCheckDetail('log', r.problem));
           for (const f of r.missing) io.err(m.caseCheckDetail('missing', f));
           for (const f of r.unlisted) io.err(m.caseCheckDetail('unlisted', f));
@@ -796,6 +818,8 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         emit('case', {
           action: 'check',
           ok: r.ok,
+          ...(r.incomplete === true ? { incomplete: true } : {}),
+          ...(r.problem === undefined ? {} : { problem: r.problem }),
           members: r.members,
           events: r.events,
           ...(r.root === undefined ? {} : { root: r.root }),
@@ -804,7 +828,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           changed: r.changed,
           invalid: r.invalid,
           stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }) },
-          ...(r.storage === undefined ? {} : { storage: { objects: r.storage.objects, problems: r.storage.problems } }),
+          ...(r.storage === undefined ? {} : { storage: { objects: r.storage.objects, problems: r.storage.problems, ...(r.storage.strange === undefined ? {} : { strange: r.storage.strange }), ...(r.storage.orphans === undefined ? {} : { orphans: r.storage.orphans }) } }),
           ...(r.custodyMismatch === undefined ? {} : { custodyMismatch: r.custodyMismatch }),
           ...(r.openHandovers === undefined ? {} : { openHandovers: r.openHandovers }),
           ...(r.roleHints === undefined ? {} : { roleHints: r.roleHints }),
@@ -901,6 +925,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (r.privateRecordLeft === true) io.err(m.casePrivateRecordLeft(basename(capture)));
           if (r.chainNotContinued !== undefined) (r.chainNotContinued === 'broken' ? io.err : io.out)(m.caseChainNotContinued(basename(capture), r.chainNotContinued));
           if (r.copiedStampFailed !== undefined) io.err(m.custodyStampFailed(r.copiedStampFailed));
+          if (r.setAside !== undefined) io.err(m.chainLeftoversSetAside(r.setAside));
           done(r);
         }
         return EXIT.ok;
@@ -1800,9 +1825,11 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           // reported, the capture itself stays.
           try {
             const r = await importCapture(options.caseDir, bundle.folder, { copied: false, withPrivateRecord: options.privateRecord, ...(options.collector === undefined ? {} : { actor: options.collector }), ...(options.performerRole === undefined ? {} : { performerRole: options.performerRole }), now: now(), ...(options.timestamp ? { stamp: lineStamper(authorities, credentials, lists, options.timestampAll) } : {}), ...(options.trustedList ? { lists: indexLists } : {}) });
-            // Taken in: the working copy goes (the case holds it now).
+            // Taken in: the working copy goes (the case holds it now), but
+            // files set aside stay with it, so nothing is lost unseen.
             await rm(bundle.folder, { recursive: true, force: true });
-            for (const n of await readdir(folder)) if (n.startsWith(`${bundle.id}_`)) await rm(join(folder, n), { recursive: true, force: true });
+            if (r.setAside !== undefined) io.err(m.chainLeftoversSetAside(r.setAside));
+            else for (const n of await readdir(folder)) if (n.startsWith(`${bundle.id}_`)) await rm(join(folder, n), { recursive: true, force: true });
             io.out(`      ${m.caseDone(r.event.action, r.event.seq, r.event.members, r.event.root)}`);
             if (r.stampedAt !== undefined) io.out(m.caseStamped(r.event.seq, formatIsoWithOffset(r.stampedAt, localOffsetMinutes(r.stampedAt))));
             if (r.stampFailed === true) io.err(m.caseStampFailed(r.event.seq));

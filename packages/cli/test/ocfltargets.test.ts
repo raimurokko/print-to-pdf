@@ -56,6 +56,23 @@ async function capture(out: string, n: number): Promise<string> {
   return (await saveBundle(out, c, { pdf: c.pdf, pdfa: { target: '2u', validated: false }, tlp: 'TLP:CLEAR', makeRecord: (id, files) => evidenceForCapture(c, { id, files, source: 'cli' }), custody: { now: () => date } })).folder;
 }
 
+/** A new older case (folder layout) with one capture, for one test only. */
+async function olderCase(name: string): Promise<string> {
+  const old = join(root, name);
+  await initCase(old, {});
+  await addToCase(old, await capture(join(root, `${name}-loose`), 1));
+  return old;
+}
+
+/** A new encrypted case, for one test only. */
+async function lockedCase(name: string): Promise<string> {
+  const d = join(root, `${name}-plain`);
+  assert.equal((await cli(['case', 'init', d])).code, 0);
+  const locked = join(root, name);
+  assert.equal((await cli(['case', 'encrypt', d, locked, '--passphrase', 'env:PP'])).code, 0);
+  return locked;
+}
+
 describe('targets of moving and opening', () => {
   it('moves into a folder holding only hidden system files, and refuses a file or a used folder', async () => {
     const old = join(root, 'older');
@@ -84,23 +101,23 @@ describe('targets of moving and opening', () => {
   });
 
   it('refuses a case that was not written completely', async () => {
-    const d = join(root, 'hidden');
+    const d = join(root, 'marked');
+    assert.equal((await cli(['case', 'migrate', await olderCase('marked-old'), d])).code, 0);
     await writeFile(join(d, '.incomplete'), '');
     try {
       const r = await cli(['case', 'check', d]);
       assert.notEqual(r.code, 0);
-      assert.match(r.text, /not written completely/u);
+      assert.match(r.text, /marked as unfinished/u);
     } finally {
       await rm(join(d, '.incomplete'));
     }
   });
 
   it('opens into a folder holding only hidden system files, and checks the target before recording', async () => {
-    const d = join(root, 'to-lock');
-    assert.equal((await cli(['case', 'init', d])).code, 0);
-    const locked = join(root, 'locked');
-    assert.equal((await cli(['case', 'encrypt', d, locked, '--passphrase', 'env:PP'])).code, 0);
-    const used = join(root, 'used');
+    const locked = await lockedCase('locked');
+    const used = join(root, 'used-open');
+    await mkdir(used);
+    await writeFile(join(used, 'notes.txt'), 'x');
     const seal = async (): Promise<string> => readFile(join(locked, 'seal.jsonl'), 'utf8');
     const before = await seal();
     assert.notEqual((await cli(['case', 'open', locked, used, '--passphrase', 'env:PP'])).code, 0);
@@ -151,7 +168,7 @@ describe('findings and refusals', () => {
   });
 
   it('refuses steps on older and encrypted cases with the right reason', async () => {
-    const old = join(root, 'older');
+    const old = await olderCase('older-steps');
     const handOver = await cli(['case', 'hand-over', old, '--to', 'Lab']);
     assert.notEqual(handOver.code, 0);
     assert.match(handOver.text, /older folder layout/u);
@@ -159,7 +176,7 @@ describe('findings and refusals', () => {
     const stamp = await cli(['custody', join(old, member), '--stamp-missing']);
     assert.notEqual(stamp.code, 0);
     assert.match(stamp.text, /older folder layout/u);
-    const note = await cli(['case', 'note', join(root, 'locked'), '--note', 'x']);
+    const note = await cli(['case', 'note', await lockedCase('locked-steps'), '--note', 'x']);
     assert.notEqual(note.code, 0);
     assert.match(note.text, /This case is encrypted/u);
     assert.doesNotMatch(note.text, /migrate/u);
