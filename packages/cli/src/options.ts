@@ -191,8 +191,8 @@ const PDFA_CHECKS: readonly PdfaCheck[] = ['auto', 'local', 'docker', 'podman', 
 export type OptionName = 'tlp' | 'rating' | 'pdfa-check' | 'time-server' | 'tsa' | 'tsa-auth' | 'bundle' | 'topic' | 'tag' | 'collector' | 'action' | 'wacz-key' | 'profile' | 'case' | 'search' | 'proxy' | 'device';
 
 /** Sub-commands of "case". */
-export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign' | 'selectors' | 'report' | 'hand-over' | 'receive' | 'role' | 'device';
-const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign', 'selectors', 'report', 'hand-over', 'receive', 'role', 'device'];
+export type CaseSub = 'init' | 'add' | 'remove' | 'note' | 'check' | 'prove' | 'verify-proof' | 'encrypt' | 'open' | 'keygen' | 'reseal' | 'rekey' | 'destroy' | 'sign' | 'selectors' | 'report' | 'hand-over' | 'receive' | 'role' | 'device' | 'migrate';
+const CASE_SUBS: readonly CaseSub[] = ['init', 'add', 'remove', 'note', 'check', 'prove', 'verify-proof', 'encrypt', 'open', 'keygen', 'reseal', 'rekey', 'destroy', 'sign', 'selectors', 'report', 'hand-over', 'receive', 'role', 'device', 'migrate'];
 
 /** Environment variable for the collector's pseudonym. */
 export const COLLECTOR_ENV = 'PRINT_TO_PDF_COLLECTOR';
@@ -565,7 +565,8 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
     } else if (values['device-kind'] !== undefined || values.label !== undefined || values.reason !== undefined) throw new OptionError('case');
     const signingPassValue = values['signing-passphrase'];
     const signingPassphrase = signingPassValue === undefined ? undefined : ref(signingPassValue);
-    if (signingPassphrase !== undefined && sub !== 'init' && sub !== 'sign' && sub !== 'device') throw new OptionError('case');
+    if (signingPassphrase !== undefined && sub !== 'init' && sub !== 'sign' && sub !== 'device' && sub !== 'migrate') throw new OptionError('case');
+    if (sub === 'migrate' && args.length !== 1) throw new OptionError('case');
     // "case device" needs --signing-passphrase on a plain case only; an
     // encrypted case uses its own signing key (checked when it runs).
     // Options that the sub-command would not use are refused rather than
@@ -581,7 +582,7 @@ export function readOptions(argv: readonly string[], env: NodeJS.ProcessEnv, cwd
       ...(reportOut === undefined ? {} : { reportOut }),
       sub,
       target: resolveOutDir(target, cwd),
-      args: sub === 'add' || sub === 'verify-proof' || sub === 'encrypt' || sub === 'open' || sub === 'rekey' ? args.map((a) => resolveOutDir(a, cwd)) : args,
+      args: sub === 'add' || sub === 'verify-proof' || sub === 'encrypt' || sub === 'open' || sub === 'rekey' || sub === 'migrate' ? args.map((a) => resolveOutDir(a, cwd)) : args,
       ...(values['new-passphrase'] === undefined ? {} : { newPassphrase: ref(values['new-passphrase']) }),
       ...(values.confirm === undefined ? {} : { confirm: values.confirm.trim() }),
       ...((values.recipient ?? []).length === 0 ? {} : { recipients: values.recipient }),

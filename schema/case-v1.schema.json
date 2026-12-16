@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/raimurokko/print-to-pdf/schema/case-v1.schema.json",
   "title": "print-to-pdf case file (case.json), version 1",
-  "description": "Identity of a case file (a folder holding captures, their custody chains and the case log).",
+  "description": "Identity of a case file (a folder holding captures, their custody chains and the case log). From 0.25 a new case is stored in OCFL 1.1 (see layout).",
   "type": "object",
   "required": [
     "schema",
@@ -157,6 +157,15 @@
           "pattern": "^[A-Za-z0-9+/]{43}=$"
         }
       }
+    },
+    "layout": {
+      "const": "ocfl-1.1",
+      "description": "From 0.25: the case is stored in ocfl/ next to case.json, an OCFL 1.1 storage root (layout extension 0003-hash-and-id-n-tuple-storage-layout, sha256). Missing: the older folder layout (case-log.jsonl next to the capture folders), which can only be checked and moved (case migrate)."
+    },
+    "logObject": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "From 0.25, with layout: UUID of the OCFL object (urn:uuid:<logObject>) holding the case log: one line per log/<n>.jsonl, with stamps/, device-signatures/ and signatures/. Each capture is the object urn:uuid:<captureId>: its folder unchanged, its chain of custody as custody/<n>.json with its stamps."
     }
   }
 }

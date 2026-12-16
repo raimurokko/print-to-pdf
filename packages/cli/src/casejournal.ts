@@ -9,9 +9,12 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { readFileSync, rmSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { lstat, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CASE_FILE } from '@print-to-pdf/core';
+import { onSignal } from './cleanup.ts';
 import { checkSignatures, SIGNATURES, signState, stampHashes, type SigningInfo } from './casesign.ts';
 import { CASE_RECIPIENT, CryptError, KEYS, LOCK_FILE, PENDING_FILE, type Pending, RECIPIENTS, SEAL_FILE, SIGNING_AGE, STALE_LOCK_MS, type SealLine, sha, linesOf } from './caseformat.ts';
 
@@ -234,13 +237,16 @@ async function finishPending(dir: string, fingerprint?: string): Promise<'none' 
  *   capture device and a reseal on a shared drive) would overwrite each
  *   other's work.
  * Security/quality: The lock is created exclusively (it fails if it
- *   exists) and always removed afterwards. A lock older than 15 minutes is
- *   taken over, so a crash never blocks the case for good. The seal is
+ *   exists) and always removed afterwards, also on a stop signal (only if
+ *   it is still this run's own). A lock is taken over at once when it names
+ *   this computer and a process that no longer runs, otherwise after 15
+ *   minutes, so a crash never blocks the case for long. A step cut short is
+ *   finished or dropped from its journal by the next run. The seal is
  *   still compared before it is replaced, as a second guard.
  */
 async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>): Promise<T> {
   const lock = join(dir, LOCK_FILE);
-  const body = `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`;
+  const body = `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString() })}\n`;
   try {
     await writeFile(lock, body, { flag: 'wx', mode: 0o644 });
   } catch (error) {
@@ -249,15 +255,56 @@ async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>): Promise<
     // lock is removed and created anew, exclusively.
     const info = await lstat(lock).catch(() => undefined);
     if (info !== undefined && !info.isFile()) throw new CryptError('broken', `${LOCK_FILE} is not a plain file`);
-    const age = info === undefined ? STALE_LOCK_MS : Date.now() - info.mtimeMs;
-    if (age < STALE_LOCK_MS) throw new CryptError('broken', 'another run is changing this case right now; please try again in a moment');
+    const age = info === undefined || (await heldByDeadProcess(lock)) ? STALE_LOCK_MS : Date.now() - info.mtimeMs;
+    // A lock another run may still hold is no fault of the case: its own
+    // reason lets the message say so plainly instead of blaming the case.
+    if (age < STALE_LOCK_MS) throw new CryptError('locked', LOCK_FILE);
     await rm(lock, { force: true });
     await writeFile(lock, body, { flag: 'wx', mode: 0o644 });
   }
+  // On a stop signal the lock goes too, but only while it is still this
+  // run's own (never another run's that took it over).
+  const forget = onSignal(() => {
+    if (readFileSync(lock, 'utf8') === body) rmSync(lock, { force: true });
+  });
   try {
     return await work();
   } finally {
+    forget();
     await rm(lock, { force: true });
+  }
+}
+
+/**
+ * What: Tells whether a lock file names this computer and a process that
+ *   no longer runs.
+ * Why: A run ended hard (kill, crash) must not block the case for the full
+ *   15 minutes when it is certain that it is gone.
+ * Security/quality: Only a lock written on this very computer counts (a
+ *   shared drive may hold one from another computer, whose process numbers
+ *   mean nothing here); an unreadable lock, one without a computer name or
+ *   a process that exists (or cannot be asked) is not taken over early.
+ */
+async function heldByDeadProcess(lock: string): Promise<boolean> {
+  // An empty, cut-short or garbled lock (a crash while it was written) is
+  // treated like one without a computer name: taken over after 15 minutes,
+  // never blamed on the case.
+  const held = await readFile(lock, 'utf8').then(
+    (t) => {
+      try {
+        return JSON.parse(t) as { pid?: unknown; host?: unknown } | null;
+      } catch {
+        return undefined;
+      }
+    },
+    () => undefined,
+  );
+  if (held === undefined || held === null || typeof held !== 'object' || held.host !== hostname() || typeof held.pid !== 'number' || !Number.isInteger(held.pid) || held.pid <= 0 || held.pid === process.pid) return false;
+  try {
+    process.kill(held.pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
   }
 }
 

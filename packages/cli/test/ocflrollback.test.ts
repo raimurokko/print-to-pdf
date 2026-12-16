@@ -1,0 +1,945 @@
+/**
+ * What: Tests that a move or an opening into a target which fails at any
+ *   step (an error at each single file system step, an error while taking
+ *   back, a stop signal, a killed process, a second run at the same time)
+ *   leaves the source as it was and the target either as it was or marked
+ *   incomplete, never as a part of a case that looks whole.
+ * Why: The way back of a failed run is rarely taken in practice, so it
+ *   must be shown here, step by step and for each kind of error.
+ * Security/quality: Errors are fed in through a replaced set of file
+ *   system steps that only code can pass (never an option or environment
+ *   variable of the tool); signals go to a child process of its own;
+ *   temporary folders only; no network.
+ */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { appendFile, chmod, cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
+import { addToCase, checkCase, initCase } from '../src/case.ts';
+import { checkOcflCase, claimCaseTarget, importLegacyCase, readOcflCase, type MoveFs } from '../src/ocflcase.ts';
+import { run } from '../src/run.ts';
+import { saveBundle } from '../src/writer.ts';
+
+let root = '';
+let source = '';
+let sourceHash = '';
+let env: NodeJS.ProcessEnv = {};
+const PP = 'burst swarm slender curve ability various';
+const SP = 'signatur-passwort-456';
+/** Kinds of error fed in: no permission, disk full, across volumes, busy. */
+const CODES = ['EACCES', 'ENOSPC', 'EXDEV', 'EBUSY'] as const;
+const CHILD = join(import.meta.dirname, 'support', 'move-child.ts');
+const OPEN_CHILD = join(import.meta.dirname, 'support', 'open-child.ts');
+/** Longest wait for a child process, so a missing exit fails instead of hanging. */
+const CHILD_LIMIT_MS = 60_000;
+
+/** Saves one capture with the real writer (test helper). */
+async function capture(out: string, n: number): Promise<string> {
+  await mkdir(out, { recursive: true });
+  const date = new Date(Date.UTC(2026, 11, 16, 9, 0, n));
+  const url = `https://example.com/${n}`;
+  const c: Capture = {
+    pdf: Uint8Array.of(1, 2, n), sha256: '', suggestedName: `p${n}.pdf`, baseName: `Seite${n}`, url, finalUrl: url,
+    title: `Seite ${n}`, retrievedAt: date, offsetMinutes: 60, pdfaLevel: 'U', tlp: 'TLP:CLEAR', rawPdf: Uint8Array.of(1, 2, n), notes: [],
+    docInfo: buildPdfDocumentInfo({ url, title: `Seite ${n}`, retrievedAt: date, offsetMinutes: 60 }),
+  };
+  return (await saveBundle(out, c, { pdf: c.pdf, pdfa: { target: '2u', validated: false }, tlp: 'TLP:CLEAR', makeRecord: (id, files) => evidenceForCapture(c, { id, files, source: 'cli' }), custody: { now: () => date } })).folder;
+}
+
+/** One hash over every path and file below a folder (test helper). */
+async function treeHash(dir: string): Promise<string> {
+  const h = createHash('sha256');
+  const walk = async (d: string, rel: string): Promise<void> => {
+    for (const n of (await readdir(d)).sort()) {
+      const full = join(d, n);
+      const info = await lstat(full);
+      h.update(`${rel}/${n}:${info.isDirectory() ? 'd' : 'f'}\n`);
+      if (info.isDirectory()) await walk(full, `${rel}/${n}`);
+      else h.update(await readFile(full));
+    }
+  };
+  await walk(dir, '');
+  return h.digest('hex');
+}
+
+/** An error with a file system code, as Node gives it (test helper). */
+function fsError(code: string): NodeJS.ErrnoException {
+  const e: NodeJS.ErrnoException = new Error(`${code}: injected`);
+  e.code = code;
+  return e;
+}
+
+/** The real steps, each one counted and named; fails where asked (test helper). */
+function steps(plan: { failAt?: number; code?: string; failTakeBack?: boolean; failTakeBackStep?: number; onTakeBack?: () => Promise<void>; beforeRename?: (to: string) => Promise<void>; afterRename?: (to: string) => Promise<void> } = {}): { fs: MoveFs; names: string[]; takeBackSteps: () => number } {
+  const names: string[] = [];
+  let failed = false;
+  let tookBack = false;
+  let backSteps = 0;
+  const step = async <T>(name: string, doIt: () => Promise<T>): Promise<T> => {
+    names.push(name);
+    if (names.length === plan.failAt) {
+      failed = true;
+      throw fsError(plan.code ?? 'EACCES');
+    }
+    if (failed && (name.startsWith('rm') || name === 'unlink')) {
+      if (!tookBack) {
+        tookBack = true;
+        await plan.onTakeBack?.();
+      }
+      backSteps += 1;
+      if (plan.failTakeBack === true || backSteps === plan.failTakeBackStep) throw fsError('EBUSY');
+    }
+    return doIt();
+  };
+  return {
+    names,
+    takeBackSteps: () => backSteps,
+    fs: {
+      mkdir: async (p, o) => step('mkdir', () => mkdir(p, o)),
+      writeFile: async (p, d, o) => step('writeFile', () => writeFile(p, d, o)),
+      rename: async (a, b) =>
+        step('rename', async () => {
+          await plan.beforeRename?.(b);
+          await rename(a, b);
+          await plan.afterRename?.(b);
+        }),
+      // Files are placed as a second name (then the first goes); the same
+      // hooks run around it as around a folder's move.
+      link: async (a, b) =>
+        step('link', async () => {
+          await plan.beforeRename?.(b);
+          await link(a, b);
+          await plan.afterRename?.(b);
+        }),
+      rm: async (p, o) => step('rm', () => rm(p, o)),
+      rmdir: async (p) => step('rmdir', () => rmdir(p)),
+      unlink: async (p) => step('unlink', () => unlink(p)),
+      lstat: async (p) => lstat(p),
+      readdir: async (p) => readdir(p),
+      rmSync: (p, o) => rmSync(p, o),
+      rmdirSync: (p) => rmdirSync(p),
+      unlinkSync: (p) => unlinkSync(p),
+      lstatSync: (p) => lstatSync(p),
+      readdirSync: (p) => readdirSync(p),
+    },
+  };
+}
+
+/** A target that does not exist yet, or one the user made with a system file in it. */
+async function target(name: string, userMade: boolean): Promise<string> {
+  const t = join(root, name);
+  if (userMade) {
+    await mkdir(t);
+    await writeFile(join(t, '.DS_Store'), 'finder');
+  }
+  return t;
+}
+
+/** Whether a path exists (test helper). */
+async function exists(p: string): Promise<boolean> {
+  return lstat(p).then(() => true, () => false);
+}
+
+/**
+ * Writes new text of the same size into a file and, if asked, sets its
+ * change time back exactly as it was, so only the status change time shows
+ * the change (test helper).
+ */
+async function sameSizeSetBack(file: string, text: string, setBack: boolean): Promise<void> {
+  const before = await lstat(file, { bigint: true });
+  const plain = await lstat(file);
+  assert.equal(Buffer.byteLength(text), plain.size, 'the same size');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await writeFile(file, text);
+  if (!setBack) return;
+  // Seconds as a floating point number lose a few nanoseconds; nearby
+  // values are tried until the time reads exactly as before.
+  const atime = Number(before.atimeNs) / 1e9;
+  for (let k = 0; k < 200; k += 1) {
+    const step = ((k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2)) * 1e-7;
+    await utimes(file, atime, Number(before.mtimeNs) / 1e9 + step);
+    if ((await lstat(file)).mtimeMs === plain.mtimeMs) break;
+  }
+  // NTFS keeps times in steps of 100 ns and Windows rounds the value it is
+  // given, so there the change time may stay a little off; the change is
+  // then also seen by it, and the test still shows that the file stays.
+  if (process.platform !== 'win32') assert.equal((await lstat(file)).mtimeMs, plain.mtimeMs, 'the change time is exactly as before');
+}
+
+/** The source is unchanged and still passes its check. */
+async function sourceIntact(): Promise<void> {
+  assert.equal(await treeHash(source), sourceHash, 'the source is byte for byte as before');
+  assert.equal((await checkCase(source)).ok, true, 'the source still passes its check');
+}
+
+/** The target is exactly as before the run: gone, or only the user's system file. */
+async function targetAsBefore(t: string, userMade: boolean): Promise<void> {
+  if (!userMade) {
+    assert.equal(await exists(t), false, `${t}: a folder made by the run is removed`);
+    return;
+  }
+  assert.deepEqual(await readdir(t), ['.DS_Store'], `${t}: only the user's own entries stay`);
+  assert.equal(await readFile(join(t, '.DS_Store'), 'utf8'), 'finder');
+}
+
+/**
+ * The rule that holds after any run: the target holds no case at all, or
+ * carries the marker (refused by every command), or is a whole case that
+ * passes its check; never part of a case without the marker.
+ */
+async function neverPartWithoutMarker(t: string): Promise<'none' | 'marked' | 'whole'> {
+  if (!(await exists(t))) return 'none';
+  const entries = await readdir(t);
+  if (entries.includes('.incomplete')) return 'marked';
+  const ours = entries.filter((n) => n !== '.DS_Store');
+  if (ours.length === 0) return 'none';
+  assert.equal((await checkOcflCase(t)).ok, true, `${t}: entries without a marker must be a whole case (${ours.join(', ')})`);
+  return 'whole';
+}
+
+/** Runs the command line; exit code and error text (test helper). */
+async function cli(args: string[]): Promise<{ code: number; text: string }> {
+  const err: string[] = [];
+  const code = await run([...args, '--lang', 'en', '--no-timestamp', '--no-device'], env, { out: () => undefined, err: (t) => err.push(t) });
+  return { code, text: err.join('\n') };
+}
+
+let stepCount = 0;
+let stepNames: string[] = [];
+/** Step numbers that place an entry in the target (a file's link, a folder's move). */
+const places = (): number[] => stepNames.flatMap((n, i) => (n === 'link' || n === 'rename' ? [i + 1] : []));
+const firstPlace = (): number => places()[0] as number;
+const lastPlace = (): number => places()[places().length - 1] as number;
+
+before(async () => {
+  root = await mkdtemp(join(tmpdir(), 'ptp-rollback-'));
+  env = { PRINT_TO_PDF_CONFIG_DIR: join(root, 'cfg'), PP, SP };
+  source = join(root, 'older');
+  await initCase(source, {});
+  await addToCase(source, await capture(join(root, 'loose'), 1));
+  await addToCase(source, await capture(join(root, 'loose'), 2));
+  sourceHash = await treeHash(source);
+  // A run without errors, counting its steps: the battery fails each one.
+  const counted = steps();
+  const t = join(root, 'whole');
+  await importLegacyCase(source, t, { fs: counted.fs });
+  assert.equal((await checkOcflCase(t)).ok, true);
+  stepCount = counted.names.length;
+  stepNames = counted.names;
+});
+after(async () => {
+  if (root !== '') await rm(root, { recursive: true, force: true });
+});
+
+describe('a move that fails at one step takes back everything', () => {
+  it('counts the steps of a move (claim, working folder, first files, each move up, clean-up)', () => {
+    // The battery below is only as good as this list: it must hold every
+    // kind of step, and at least two moves up.
+    for (const kind of ['mkdir', 'writeFile', 'link', 'rename', 'unlink', 'rm']) assert.ok(stepNames.includes(kind), `${kind} in ${stepNames.join(',')}`);
+    assert.ok(places().length >= 3, stepNames.join(','));
+  });
+
+  it('for every step and every kind of error, in a new and in a user-made target', async () => {
+    let runs = 0;
+    for (let i = 1; i <= stepCount; i += 1) {
+      for (const code of CODES) {
+        for (const userMade of [false, true]) {
+          const t = await target(`fail-${i}-${code}-${userMade ? 'user' : 'new'}`, userMade);
+          const s = steps({ failAt: i, code });
+          // Reported as a failed move naming the system's code, never as a
+          // problem reading the source.
+          await assert.rejects(importLegacyCase(source, t, { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === 'move-failed' && (e as Error).message.includes(code), `step ${i} (${stepNames[i - 1]}) ${code}`);
+          await targetAsBefore(t, userMade);
+          assert.equal(await neverPartWithoutMarker(t), 'none');
+          runs += 1;
+        }
+      }
+    }
+    await sourceIntact();
+    assert.equal(runs, stepCount * CODES.length * 2);
+  });
+
+  it('keeps the marker, refuses every command and says which folder when taking back fails', async () => {
+    for (let i = 1; i <= stepCount; i += 1) {
+      const t = await target(`stuck-${i}`, i % 2 === 0);
+      const s = steps({ failAt: i, failTakeBack: true });
+      const error = await importLegacyCase(source, t, { fs: s.fs }).then(() => undefined, (e: unknown) => e as Error & { reason?: string });
+      assert.ok(error !== undefined, `step ${i} must fail`);
+      const state = await neverPartWithoutMarker(t);
+      // Failing while claiming leaves no marker and nothing of a case; any
+      // later step keeps the marker and says so with the folder's name.
+      if (state === 'marked') {
+        assert.equal(error.reason, 'incomplete', `step ${i}: ${error.message}`);
+        assert.ok(error.message.includes(t), 'the message names the folder');
+        assert.match(error.message, /taking back failed/u);
+        await assert.rejects(readOcflCase(t), (e: unknown) => (e as { reason?: string }).reason === 'incomplete' || (e as { reason?: string }).reason === 'not-a-case');
+        const again = await importLegacyCase(source, t).then(() => undefined, (e: unknown) => e as { reason?: string });
+        assert.equal(again?.reason, 'incomplete', 'a new run into the same folder is refused');
+        const check = await cli(['case', 'check', t]);
+        assert.notEqual(check.code, 0, 'case check refuses it');
+      } else assert.equal(state, 'none', `step ${i}`);
+    }
+    await sourceIntact();
+  });
+
+  it('refuses a second run into the same target while the first takes back its work', async () => {
+    for (const i of [firstPlace(), lastPlace(), stepCount]) {
+      const t = await target(`second-${i}`, false);
+      let second: { reason?: string } | undefined;
+      const s = steps({
+        failAt: i,
+        onTakeBack: async () => {
+          second = await importLegacyCase(source, t).then(() => ({}), (e: unknown) => e as { reason?: string });
+        },
+      });
+      await assert.rejects(importLegacyCase(source, t, { fs: s.fs }));
+      assert.equal(second?.reason, 'incomplete', `step ${i}: the second run is refused`);
+      await targetAsBefore(t, false);
+    }
+    await sourceIntact();
+  });
+
+  it('never removes an entry someone else put into the target during the move', async () => {
+    const t = await target('foreign', false);
+    const s = steps({
+      beforeRename: async (to) => {
+        if (basename(to) !== 'ocfl') return;
+        await mkdir(join(t, 'ocfl'), { recursive: true });
+        await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+      },
+    });
+    await assert.rejects(importLegacyCase(source, t, { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === 'exists');
+    assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine', "the other entry and its file stay");
+    assert.deepEqual(await readdir(t), ['ocfl'], 'what the run placed, its marker and its working folder are gone');
+    await sourceIntact();
+  });
+
+  it('takes back only what it made: a file put into a placed folder, or a placed file changed, stays and is named', async () => {
+    const lastRename = lastPlace();
+    const firstRm = stepNames.indexOf('rm', lastRename) + 1;
+    // A file of someone else inside the placed storage folder.
+    const into = await target('foreign-inside', false);
+    const a = steps({
+      failAt: firstRm,
+      afterRename: async (to) => {
+        if (basename(to) === 'ocfl') await writeFile(join(into, 'ocfl', 'user.txt'), 'mine');
+      },
+    });
+    const e1 = await importLegacyCase(source, into, { fs: a.fs }).then(() => undefined, (e: unknown) => e as Error & { reason?: string });
+    assert.equal(e1?.reason, 'foreign-left', e1?.message);
+    assert.match(e1?.message ?? '', /ocfl\/user\.txt/u);
+    assert.equal(await readFile(join(into, 'ocfl', 'user.txt'), 'utf8'), 'mine', 'the other file stays byte for byte');
+    assert.deepEqual(await readdir(into), ['ocfl'], 'everything the run made is gone, the marker too');
+    assert.deepEqual(await readdir(join(into, 'ocfl')), ['user.txt']);
+    // A placed file someone wrote to after the move.
+    const changed = await target('changed-placed', false);
+    const b = steps({
+      failAt: firstRm,
+      afterRename: async (to) => {
+        if (basename(to) === 'AKTE.txt') await appendFile(to, 'note of someone else\n');
+      },
+    });
+    const e2 = await importLegacyCase(source, changed, { fs: b.fs }).then(() => undefined, (e: unknown) => e as Error & { reason?: string });
+    assert.equal(e2?.reason, 'foreign-left', e2?.message);
+    assert.match(await readFile(join(changed, 'AKTE.txt'), 'utf8'), /note of someone else/u, 'the changed file stays');
+    assert.deepEqual(await readdir(changed), ['AKTE.txt']);
+    await sourceIntact();
+  });
+
+  it('keeps the marker whenever one single step of taking back fails', async () => {
+    let tried = 0;
+    for (const at of [firstPlace(), lastPlace(), stepCount]) {
+      const counting = steps({ failAt: at });
+      await assert.rejects(importLegacyCase(source, await target(`count-back-${at}`, false), { fs: counting.fs }));
+      const backSteps = counting.takeBackSteps();
+      assert.ok(backSteps >= 2, `step ${at}: ${backSteps} steps to take back`);
+      for (let k = 1; k <= backSteps; k += 1) {
+        const userMade = k % 2 === 0;
+        const t = await target(`back-${at}-${k}`, userMade);
+        const s = steps({ failAt: at, failTakeBackStep: k });
+        await assert.rejects(importLegacyCase(source, t, { fs: s.fs }));
+        const state = await neverPartWithoutMarker(t);
+        if (state === 'none' && userMade) assert.deepEqual(await readdir(t), ['.DS_Store'], `step ${at}, take-back step ${k}`);
+        tried += 1;
+      }
+    }
+    assert.ok(tried >= 6);
+    await sourceIntact();
+  });
+
+  it('gives a handed-over claim back when the source is refused', async () => {
+    const broken = join(root, 'broken-source');
+    await cp(source, broken, { recursive: true });
+    const member = (await readdir(broken)).find((n) => n.endsWith('__ptp')) as string;
+    const file = (await readdir(join(broken, member))).find((n) => n.endsWith('.json')) as string;
+    await writeFile(join(broken, member, file), '{"changed":true}');
+    for (const userMade of [false, true]) {
+      const t = await target(`refused-source-${userMade ? 'user' : 'new'}`, userMade);
+      const claim = await claimCaseTarget(t);
+      await assert.rejects(importLegacyCase(broken, t, { claimed: claim }), (e: unknown) => (e as { reason?: string }).reason === 'broken');
+      await targetAsBefore(t, userMade);
+    }
+  });
+
+  it('keeps an empty parent folder that was there before', async () => {
+    const parent = join(root, 'empty-parent');
+    await mkdir(parent);
+    const s = steps({ failAt: 2, code: 'ENOSPC' });
+    await assert.rejects(importLegacyCase(source, join(parent, 'a', 'b'), { fs: s.fs }));
+    assert.deepEqual(await readdir(parent), [], 'the folders made below it are gone, the parent stays');
+  });
+
+  it('climbs no higher than the folders it made, whatever mkdir reports (as on Windows)', async () => {
+    const parent = join(root, 'kept-parent');
+    await mkdir(parent);
+    const s = steps({ failAt: 2, code: 'ENOSPC' });
+    // mkdir reports another spelling of the first folder it made, as
+    // Windows may (short or long name): taking back must not rely on it.
+    const real = s.fs.mkdir;
+    const fs: MoveFs = { ...s.fs, mkdir: async (p, o) => { await real(p, o); return o.recursive === true ? join(root, 'ELSEWHERE') : undefined; } };
+    await assert.rejects(importLegacyCase(source, join(parent, 'x', 'y'), { fs }));
+    assert.deepEqual(await readdir(parent), [], 'the parent stays, the folders below it are gone');
+  });
+
+  it('treats any failed move onto an existing entry as taken (EPERM on Windows) and keeps it', async () => {
+    const t = await target('taken-eperm', false);
+    const s = steps({
+      beforeRename: async (to) => {
+        if (basename(to) !== 'ocfl') return;
+        await mkdir(join(t, 'ocfl'), { recursive: true });
+        await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+      },
+    });
+    const real = s.fs.rename;
+    const fs: MoveFs = {
+      ...s.fs,
+      rename: async (a, b) => {
+        await real(a, b).catch((error: unknown) => {
+          // As Windows answers a rename onto an existing folder.
+          const e: NodeJS.ErrnoException = new Error(`EPERM: ${(error as Error).message}`);
+          e.code = 'EPERM';
+          throw e;
+        });
+      },
+    };
+    await assert.rejects(importLegacyCase(source, t, { fs }), (e: unknown) => (e as { reason?: string }).reason === 'exists');
+    assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine');
+    assert.deepEqual(await readdir(t), ['ocfl']);
+  });
+
+  it('never replaces a file of the same name put into the target during the move, and keeps it', async () => {
+    for (const name of ['case.json', 'AKTE.txt']) {
+      const t = await target(`same-name-${name}`, false);
+      const s = steps({
+        beforeRename: async (to) => {
+          if (basename(to) === name) await writeFile(to, 'USER FILE');
+        },
+      });
+      // Taken: the run stops and says so, it does not report a whole case.
+      await assert.rejects(importLegacyCase(source, t, { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === 'exists' && (e as Error).message.includes(name));
+      assert.equal(await readFile(join(t, name), 'utf8'), 'USER FILE', `${name}: the other file stays byte for byte`);
+      assert.deepEqual(await readdir(t), [name], `${name}: everything the run made is gone`);
+    }
+    await sourceIntact();
+  });
+
+  it('moves files onto a free name where the file system has no hard links (FAT, exFAT)', async () => {
+    for (const code of ['EPERM', 'ENOTSUP', 'EISDIR']) {
+      const t = await target(`no-links-${code}`, true);
+      const s = steps();
+      const fs: MoveFs = { ...s.fs, link: async () => Promise.reject(fsError(code)) };
+      await importLegacyCase(source, t, { fs });
+      assert.equal(await neverPartWithoutMarker(t), 'whole', code);
+      assert.ok(s.names.filter((n) => n === 'rename').length >= 3, s.names.join(','));
+      // Taken there too: a file of the same name is kept, not replaced.
+      const u = await target(`no-links-taken-${code}`, false);
+      const v = steps();
+      const noLinks = async (_from: string, to: string): Promise<void> => {
+        if (basename(to) === 'case.json') await writeFile(to, 'USER FILE');
+        throw fsError(code);
+      };
+      await assert.rejects(importLegacyCase(source, u, { fs: { ...v.fs, link: noLinks } }), (e: unknown) => (e as { reason?: string }).reason === 'exists');
+      assert.equal(await readFile(join(u, 'case.json'), 'utf8'), 'USER FILE');
+    }
+    await sourceIntact();
+  });
+
+  it('keeps a placed file changed at the same size, also with its change time set back', async () => {
+    const lastAt = lastPlace();
+    const firstRm = stepNames.indexOf('rm', lastAt) + 1;
+    for (const setBack of [false, true]) {
+      const t = await target(`same-size-${setBack ? 'set-back' : 'plain'}`, false);
+      let akte = '';
+      const s = steps({
+        failAt: firstRm,
+        onTakeBack: async () => {
+          const file = join(t, 'AKTE.txt');
+          const text = await readFile(file, 'utf8');
+          akte = `${text.slice(0, -1)}X`;
+          await sameSizeSetBack(file, akte, setBack);
+        },
+      });
+      const e = await importLegacyCase(source, t, { fs: s.fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+      assert.equal(e?.reason, 'foreign-left', e?.message);
+      assert.match(e?.message ?? '', /AKTE\.txt/u);
+      assert.equal(await readFile(join(t, 'AKTE.txt'), 'utf8'), akte, 'the changed file stays byte for byte');
+      assert.deepEqual(await readdir(t), ['AKTE.txt']);
+    }
+    await sourceIntact();
+  });
+
+  it('reports a case whose storage folder is gone as a finding of the check', async () => {
+    const t = join(root, 'no-storage');
+    await importLegacyCase(source, t);
+    await rm(join(t, 'ocfl'), { recursive: true });
+    const r = await cli(['case', 'check', t]);
+    assert.equal(r.code, 1, r.text);
+    assert.match(r.text, /storage \(OCFL\): The storage folder is missing: .*ocfl/u);
+    assert.doesNotMatch(r.text, /ENOENT|Cannot read/u);
+  });
+
+  it('counts a step that went through but reported an error (a lost reply) as done', async () => {
+    for (const code of ['EIO', 'EEXIST']) {
+      for (const which of ['AKTE.txt', 'case.json', 'ocfl']) {
+        const t = await target(`lost-reply-${code}-${which}`, false);
+        const s = steps();
+        const lie = (real: (a: string, b: string) => Promise<void>) => async (a: string, b: string): Promise<void> => {
+          await real(a, b);
+          if (basename(b) === which && !b.includes('.ptp-move-')) throw fsError(code);
+        };
+        await importLegacyCase(source, t, { fs: { ...s.fs, link: lie(s.fs.link), rename: lie(s.fs.rename) } });
+        assert.equal(await neverPartWithoutMarker(t), 'whole', `${code} ${which}`);
+      }
+    }
+    // A lost reply and a later failure: the entry is the run's and goes.
+    const lastAt = lastPlace();
+    const firstRm = stepNames.indexOf('rm', lastAt) + 1;
+    const t = await target('lost-reply-then-fail', false);
+    const s = steps({ failAt: firstRm, code: 'ENOSPC' });
+    const lie = (real: (a: string, b: string) => Promise<void>) => async (a: string, b: string): Promise<void> => {
+      await real(a, b);
+      if (basename(b) === 'ocfl' && !b.includes('.ptp-move-')) throw fsError('EIO');
+    };
+    await assert.rejects(importLegacyCase(source, t, { fs: { ...s.fs, rename: lie(s.fs.rename) } }));
+    assert.equal(await neverPartWithoutMarker(t), 'none', 'nothing of the run is left, the storage folder neither');
+    await sourceIntact();
+  });
+
+  it('never moves onto a name that turns up right before the move (a folder, or a file without hard links)', async () => {
+    // A foreign empty folder at "ocfl", or a file at "case.json", appears
+    // just as the name is checked; it must not be replaced.
+    for (const [which, noLinks] of [['ocfl', false], ['case.json', true]] as const) {
+      const t = await target(`turns-up-${which}`, false);
+      const s = steps();
+      let seen = 0;
+      const fs: MoveFs = {
+        ...s.fs,
+        ...(noLinks ? { link: async () => Promise.reject(fsError('EPERM')) } : {}),
+        lstat: async (p) => {
+          if (p === join(t, which)) {
+            seen += 1;
+            // The first look at the name (for a file: the one after the
+            // failed link) finds it free; the foreign entry turns up then.
+            if (seen === (noLinks ? 2 : 1)) {
+              if (which === 'ocfl') await mkdir(p);
+              else await writeFile(p, 'USER FILE');
+            }
+          }
+          return lstat(p);
+        },
+      };
+      await assert.rejects(importLegacyCase(source, t, { fs }), (e: unknown) => (e as { reason?: string }).reason === 'exists', which);
+      if (which === 'ocfl') assert.deepEqual(await readdir(join(t, 'ocfl')), [], 'the foreign folder stays, empty as it was');
+      else assert.equal(await readFile(join(t, which), 'utf8'), 'USER FILE');
+      assert.deepEqual(await readdir(t), [which]);
+    }
+    await sourceIntact();
+  });
+
+  it('keeps a file someone put in place of the entry being placed when the move fails', async () => {
+    // The link went through, then removing the old name fails; meanwhile
+    // someone replaced the new name with a file of their own.
+    const t = await target('replaced-moving', false);
+    const s = steps();
+    const fs: MoveFs = {
+      ...s.fs,
+      unlink: async (p) => {
+        if (basename(p) === 'AKTE.txt' && p.includes('.ptp-move-')) {
+          await rm(join(t, 'AKTE.txt'));
+          await writeFile(join(t, 'AKTE.txt'), 'USER FILE');
+          throw fsError('EIO');
+        }
+        return s.fs.unlink(p);
+      },
+    };
+    const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+    assert.equal(e?.reason, 'foreign-left', e?.message);
+    assert.equal(await readFile(join(t, 'AKTE.txt'), 'utf8'), 'USER FILE');
+    assert.deepEqual(await readdir(t), ['AKTE.txt']);
+    await sourceIntact();
+  });
+
+  it('names the target when a step fails without saying where', async () => {
+    const t = await target('no-path', false);
+    const s = steps({ failAt: lastPlace(), code: 'ENOSPC' });
+    await assert.rejects(importLegacyCase(source, t, { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === 'move-failed' && (e as Error).message.startsWith(`${t} (ENOSPC)`));
+  });
+
+  it('does not take a parent another process made meanwhile for its own', async () => {
+    const parent = join(root, 'race-parent');
+    const s = steps({ failAt: 2, code: 'ENOSPC' });
+    const real = s.fs.mkdir;
+    const fs: MoveFs = {
+      ...s.fs,
+      mkdir: async (p, o) => {
+        // Another process makes the parent between the look and mkdir.
+        if (o.recursive === true) await mkdir(parent);
+        return real(p, o);
+      },
+    };
+    await assert.rejects(importLegacyCase(source, join(parent, 'a', 'b'), { fs }));
+    assert.deepEqual(await readdir(parent), [], 'the folders the run made are gone, the parent of the other process stays');
+  });
+
+  it('lets exactly one of two runs started at the same time write the target', async () => {
+    const t = join(root, 'race');
+    const results = await Promise.allSettled([importLegacyCase(source, t), importLegacyCase(source, t)]);
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1, JSON.stringify(results.map((r) => r.status)));
+    assert.equal(await neverPartWithoutMarker(t), 'whole');
+    await sourceIntact();
+  });
+});
+
+/** Starts the child, waits until it stops at a step, sends a signal; exit code (test helper). */
+async function stopChild(t: string, at: number, signal: NodeJS.Signals, failSyncAt?: number): Promise<number | null> {
+  const child = spawn(process.execPath, [CHILD, source, t, String(at), ...(failSyncAt === undefined ? [] : [String(failSyncAt)])], { stdio: ['ignore', 'pipe', 'pipe'] });
+  return stopAndWait(child, `step ${at}`, signal).then((r) => r.code);
+}
+
+/** Like stopChild, but the step is done on disk before the child holds; exit code and error text (test helper). */
+async function stopChildAfter(t: string, at: number, signal: NodeJS.Signals, onHold?: () => Promise<void>): Promise<{ code: number | null; err: string }> {
+  const child = spawn(process.execPath, [CHILD, source, t, String(at), '0', 'after'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  return stopAndWait(child, `step ${at} (done)`, signal, onHold);
+}
+
+/** Waits until a child says "at …", sends a signal and waits for its end, within a time limit (test helper). */
+async function stopAndWait(child: ReturnType<typeof spawn>, at: string, signal: NodeJS.Signals, onHold?: () => Promise<void>): Promise<{ code: number | null; out: string; err: string }> {
+  let out = '';
+  let err = '';
+  child.stderr?.on('data', (d: Buffer) => {
+    err += d.toString();
+  });
+  const ended = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      reject(new Error(`the child did not end within ${CHILD_LIMIT_MS} ms (at ${at}): ${err}`));
+    }, CHILD_LIMIT_MS);
+  });
+  try {
+    await Promise.race([
+      limit,
+      new Promise<void>((resolve, reject) => {
+        child.stdout?.on('data', (d: Buffer) => {
+          out += d.toString();
+          if (out.includes('at ')) resolve();
+          if (out.includes('done')) reject(new Error(`the child finished without stopping at ${at}: ${out} ${err}`));
+        });
+        child.on('exit', () => reject(new Error(`the child ended early: ${err}`)));
+      }),
+    ]);
+    // A hook that fails ends the child at once, so the test fails instead
+    // of waiting for a child that holds for good.
+    await onHold?.().catch((error: unknown) => {
+      child.kill('SIGKILL');
+      throw error;
+    });
+    child.kill(signal);
+    const code = await Promise.race([limit, ended]);
+    return { code, out, err };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+describe('a move that is stopped', () => {
+  // Windows has no catchable stop signals: kill() ends a child at once,
+  // which the hard-stop test below covers on every system.
+  it('takes everything back on Ctrl+C and on a terminate signal, at any point of the move', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const points = [firstPlace(), lastPlace(), stepCount, 3];
+    for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+      for (const at of points) {
+        for (const userMade of [false, true]) {
+          const t = await target(`signal-${signal}-${at}-${userMade ? 'user' : 'new'}`, userMade);
+          assert.equal(await stopChild(t, at, signal), code, `${signal} at step ${at}`);
+          await targetAsBefore(t, userMade);
+        }
+      }
+    }
+    await sourceIntact();
+  });
+
+  it('keeps the marker when one step of taking back on a signal fails', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    // Steps on a signal at the last move: the working folder, each placed
+    // entry, the marker, the folder made.
+    for (let k = 1; k <= 6; k += 1) {
+      const t = await target(`sync-back-${k}`, false);
+      const child = spawn(process.execPath, [CHILD, source, t, String(lastPlace()), String(k)], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, `step ${lastPlace()}, failing removal ${k}`, 'SIGINT');
+      assert.equal(r.code, 130, `take-back step ${k}`);
+      // Whenever the marker stays, the user is told so.
+      if ((await neverPartWithoutMarker(t)) === 'marked') assert.match(r.err, /^incomplete /mu, `take-back step ${k}: ${r.err}`);
+    }
+    await sourceIntact();
+  });
+
+  it('takes back an entry whose move went through just before the signal, at every placing step', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    assert.ok(places().length >= 3);
+    for (const at of places()) {
+      for (const userMade of [false, true]) {
+        const t = await target(`signal-done-${at}-${userMade ? 'user' : 'new'}`, userMade);
+        const r = await stopChildAfter(t, at, 'SIGINT');
+        assert.equal(r.code, 130, `step ${at}: ${r.err}`);
+        // Never part of a case without its marker; nothing is left.
+        await targetAsBefore(t, userMade);
+        assert.doesNotMatch(r.err, /left in/u, `step ${at}: nothing of someone else to name`);
+      }
+    }
+    // Nothing blocks a new run into the same folder.
+    await importLegacyCase(source, join(root, `signal-done-${lastPlace()}-new`));
+    assert.equal((await checkOcflCase(join(root, `signal-done-${lastPlace()}-new`))).ok, true);
+    await sourceIntact();
+  });
+
+  it('on a signal, keeps and names what someone else put into a placed folder or changed', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const t = await target('signal-foreign', false);
+    let akte = '';
+    const r = await stopChildAfter(t, lastPlace(), 'SIGINT', async () => {
+      // Everything is placed now: a file of someone else goes into the
+      // storage folder, and the read-me is changed at the same size with
+      // its change time set back (only the status change time shows it).
+      await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+      const file = join(t, 'AKTE.txt');
+      const text = await readFile(file, 'utf8');
+      akte = `${text.slice(0, -1)}X`;
+      await sameSizeSetBack(file, akte, true);
+    });
+    assert.equal(r.code, 130, r.err);
+    assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine', 'the other file stays');
+    assert.deepEqual(await readdir(join(t, 'ocfl')), ['user.txt'], 'what the run made in the folder is gone, the folder with the other file stays');
+    assert.equal(await readFile(join(t, 'AKTE.txt'), 'utf8'), akte, 'the changed file stays byte for byte');
+    assert.deepEqual((await readdir(t)).sort(), ['AKTE.txt', 'ocfl'], 'everything else the run made is gone, the marker too');
+    assert.match(r.err, /left in .*AKTE\.txt/u, 'the entries left are named');
+    assert.match(r.err, /ocfl\/user\.txt/u);
+    await sourceIntact();
+  });
+
+  it('takes the claim back when stopped while it clears a working folder left by a killed run', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const t = await target('claim-window', true);
+    const left = join(t, '.ptp-move-00000000-0000-4000-8000-000000000000');
+    await mkdir(left);
+    await writeFile(join(left, '.incomplete'), '');
+    // Held at the first removal: the claim's marker exists, the claim has
+    // not returned yet.
+    const child = spawn(process.execPath, [CHILD, source, t, 'rm'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = await stopAndWait(child, 'rm', 'SIGINT');
+    assert.equal(r.code, 130, r.err);
+    assert.deepEqual((await readdir(t)).sort(), ['.DS_Store', basename(left)], 'the marker is gone; the old working folder stays');
+    // A new run goes through and clears the old working folder.
+    await importLegacyCase(source, t);
+    assert.equal(await neverPartWithoutMarker(t), 'whole');
+  });
+
+  it('on a signal, keeps a file someone put in place of the entry being placed', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    for (const at of places()) {
+      const t = await target(`signal-replaced-${at}`, false);
+      let name = '';
+      const r = await stopChildAfter(t, at, 'SIGINT', async () => {
+        // The entry just placed is replaced by a file of someone else.
+        const entries = (await readdir(t)).filter((n) => n !== '.incomplete' && !n.startsWith('.ptp-move-'));
+        const placedNow = await Promise.all(entries.map(async (n) => [n, (await lstat(join(t, n))).ctimeMs] as const));
+        name = placedNow.sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+        await rm(join(t, name), { recursive: true });
+        await writeFile(join(t, name), 'USER FILE');
+      });
+      assert.equal(r.code, 130, r.err);
+      assert.equal(await readFile(join(t, name), 'utf8'), 'USER FILE', `step ${at}: ${name} stays`);
+      assert.deepEqual(await readdir(t), [name], `step ${at}`);
+      assert.match(r.err, new RegExp(`left in .*${name.replace('.', '\\.')}`, 'u'));
+    }
+    await sourceIntact();
+  });
+
+  it('keeps the marker after a kill; every command refuses, a new folder works', async () => {
+    const t = await target('killed', false);
+    assert.equal(await stopChild(t, lastPlace(), 'SIGKILL'), null);
+    // Nothing can run on a kill: the marker stays, and the working folder.
+    assert.equal(await neverPartWithoutMarker(t), 'marked');
+    assert.ok((await readdir(t)).some((n) => n.startsWith('.ptp-move-')));
+    const again = await importLegacyCase(source, t).then(() => undefined, (e: unknown) => e as { reason?: string });
+    assert.equal(again?.reason, 'incomplete', 'the same folder is refused, not taken over: another run might still be at work');
+    assert.notEqual((await cli(['case', 'check', t])).code, 0);
+    assert.match((await cli(['case', 'migrate', source, t])).text, /marked as unfinished/u);
+    await importLegacyCase(source, join(root, 'after-kill'));
+    assert.equal((await checkOcflCase(join(root, 'after-kill'))).ok, true);
+    await sourceIntact();
+  });
+});
+
+describe('an opening into a target that cannot take the copy', () => {
+  it('claims the target before it records: refused targets record nothing and keep no plain text', async () => {
+    const lockedCase = async (name: string): Promise<string> => {
+      const plain = join(root, `${name}-plain`);
+      assert.equal((await cli(['case', 'init', plain, '--signing-passphrase', 'env:SP'])).code, 0);
+      const locked = join(root, name);
+      assert.equal((await cli(['case', 'encrypt', plain, locked, '--passphrase', 'env:PP'])).code, 0);
+      return locked;
+    };
+    const locked = await lockedCase('locked');
+    const other = await lockedCase('locked-2');
+    // Events in the seal (the openings among them), not its locked lines.
+    const events = async (dir: string): Promise<number> => (await readFile(join(dir, 'seal.jsonl'), 'utf8')).split('\n').filter((l) => l !== '' && (JSON.parse(l) as { action?: string }).action === 'event').length;
+    const before = await events(locked);
+    const temp = join(root, 'tmp');
+    await mkdir(temp);
+    const oldTmp = process.env.TMPDIR;
+    process.env.TMPDIR = temp;
+    const readOnlyParent = join(root, 'read-only');
+    await mkdir(readOnlyParent);
+    const readOnlyTarget = join(root, 'read-only-target');
+    await mkdir(readOnlyTarget);
+    const taken = join(root, 'taken');
+    await mkdir(taken);
+    await writeFile(join(taken, '.incomplete'), '');
+    await chmod(readOnlyParent, 0o555);
+    await chmod(readOnlyTarget, 0o555);
+    try {
+      // A folder that cannot be made, a folder that cannot be written, a
+      // folder another run holds, and a wrong passphrase.
+      // chmod does not make a folder read-only on Windows; there only the
+      // folder another run holds is tried (the failed claim is covered by
+      // the injected errors in the move tests).
+      const readOnly = process.platform === 'win32' ? [] : ([[join(readOnlyParent, 'copy'), /could not|failed/u], [readOnlyTarget, /failed/u]] as const);
+      for (const [target, why] of [...readOnly, [taken, /marked as unfinished/u] as const]) {
+        const r = await cli(['case', 'open', locked, target, '--passphrase', 'env:PP']);
+        assert.notEqual(r.code, 0, target);
+        assert.match(r.text, why, r.text);
+        assert.doesNotMatch(r.text, /not empty/u, 'not reported as a used folder');
+      }
+      const wrong = join(root, 'wrong-key');
+      env.WRONG = 'falsch falsch falsch falsch falsch falsch';
+      assert.notEqual((await cli(['case', 'open', locked, wrong, '--passphrase', 'env:WRONG'])).code, 0);
+      assert.equal(await exists(wrong), false, 'a target made for a refused opening is given back');
+      assert.equal(await events(locked), before, 'no opening was recorded');
+      assert.deepEqual(await readdir(readOnlyParent), []);
+      assert.deepEqual(await readdir(readOnlyTarget), []);
+      assert.deepEqual(await readdir(taken), ['.incomplete'], "the other run's marker stays");
+      assert.deepEqual(await readdir(temp), [], 'no plain text left in the temporary folder');
+      // Two openings of two cases into one new target: one copy, and only
+      // its case records an opening.
+      const both = join(root, 'both');
+      const otherBefore = await events(other);
+      const results = await Promise.all([cli(['case', 'open', locked, both, '--passphrase', 'env:PP']), cli(['case', 'open', other, both, '--passphrase', 'env:PP'])]);
+      assert.equal(results.filter((r) => r.code === 0).length, 1, results.map((r) => r.text).join('\n'));
+      assert.equal((await events(locked)) - before + ((await events(other)) - otherBefore), 1, 'exactly one opening recorded');
+      assert.equal((await checkOcflCase(both)).ok, true);
+      assert.deepEqual(await readdir(temp), []);
+    } finally {
+      if (oldTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = oldTmp;
+      await chmod(readOnlyParent, 0o755);
+      await chmod(readOnlyTarget, 0o755);
+    }
+  });
+});
+
+describe('an opening that is stopped', () => {
+  it('takes the claim back, gives the case lock free and says whether the opening was recorded', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const plain = join(root, 'stop-plain');
+    assert.equal((await cli(['case', 'init', plain, '--signing-passphrase', 'env:SP'])).code, 0);
+    const locked = join(root, 'stop-locked');
+    assert.equal((await cli(['case', 'encrypt', plain, locked, '--passphrase', 'env:PP'])).code, 0);
+    const events = async (): Promise<number> => (await readFile(join(locked, 'seal.jsonl'), 'utf8')).split('\n').filter((l) => l !== '' && (JSON.parse(l) as { action?: string }).action === 'event').length;
+    for (const point of ['open-claimed', 'open-recorded'] as const) {
+      const before = await events();
+      const t = join(root, `stopped-${point}`);
+      const child = spawn(process.execPath, [OPEN_CHILD, point, 'case', 'open', locked, t, '--passphrase', 'env:PP', '--lang', 'en', '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, point, 'SIGINT');
+      assert.equal(r.code, 130, `${point}: ${r.err}`);
+      assert.equal(await exists(t), false, `${point}: the target made for the copy is gone, marker included`);
+      assert.equal(await exists(join(locked, '.lock')), false, `${point}: the case lock is free`);
+      if (point === 'open-claimed') {
+        assert.equal(await events(), before, 'nothing was recorded');
+        assert.doesNotMatch(r.err, /in the log/u);
+      } else {
+        assert.equal(await events(), before + 1, 'the opening is recorded');
+        assert.match(r.err, /The opening is now in the log/u, 'the user is told so');
+        assert.match(r.err, /Stopped\. The open copy was not made/u);
+        assert.doesNotMatch(r.err, /reason below/u, 'no reason is promised that never follows');
+      }
+      // Nothing blocks a new try.
+      assert.equal((await cli(['case', 'open', locked, t, '--passphrase', 'env:PP'])).code, 0, point);
+      assert.equal((await checkOcflCase(t)).ok, true);
+    }
+  });
+
+  it('names, on a stop signal, what someone else put into the target of an opening, and keeps it', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const plain = join(root, 'stop-left-plain');
+    assert.equal((await cli(['case', 'init', plain])).code, 0);
+    const locked = join(root, 'stop-left-locked');
+    assert.equal((await cli(['case', 'encrypt', plain, locked, '--passphrase', 'env:PP'])).code, 0);
+    for (const lang of ['en', 'de'] as const) {
+      const t = join(root, `stop-left-${lang}`);
+      // Held before the working folder goes: everything is placed.
+      const child = spawn(process.execPath, [OPEN_CHILD, 'move:rm', 'case', 'open', locked, t, '--passphrase', 'env:PP', '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, 'move rm', 'SIGINT', async () => {
+        await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+      });
+      assert.equal(r.code, 130, r.err);
+      assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine', 'the other file stays');
+      assert.deepEqual(await readdir(t), ['ocfl'], 'everything the run made is gone, the marker too');
+      const said = lang === 'en' ? /Stopped\. What the tool had made was taken back\. It did not make these entries in .* so they stay where they are: ocfl\/user\.txt/u : /Abgebrochen\. Was das Werkzeug angelegt hatte, wurde zurückgenommen\. Diese Einträge in .* bleiben deshalb liegen: ocfl\/user\.txt/u;
+      assert.match(r.err, said, r.err);
+    }
+  });
+
+  it('names, on a stop signal of case migrate, what someone else put into the target, and keeps it', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const t = join(root, 'stop-left-migrate');
+    const child = spawn(process.execPath, [OPEN_CHILD, 'move:rm', 'case', 'migrate', source, t, '--lang', 'en', '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = await stopAndWait(child, 'move rm', 'SIGINT', async () => {
+      await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+    });
+    assert.equal(r.code, 130, r.err);
+    assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine');
+    assert.match(r.err, /Stopped\. What the tool had made was taken back\. .* ocfl\/user\.txt/u, r.err);
+    await sourceIntact();
+  });
+
+  it('keeps the marker when one step of taking back a stopped opening fails', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const plain = join(root, 'stop-move-plain');
+    assert.equal((await cli(['case', 'init', plain, '--signing-passphrase', 'env:SP'])).code, 0);
+    const locked = join(root, 'stop-move-locked');
+    assert.equal((await cli(['case', 'encrypt', plain, locked, '--passphrase', 'env:PP'])).code, 0);
+    // Stopped at the last move into the target; one synchronous removal
+    // of the taking back fails (1: the working folder, 2 and on: entries
+    // the run placed, then the marker, then the folder it made).
+    const at = lastPlace();
+    for (let k = 0; k <= 4; k += 1) {
+      const t = join(root, `stop-move-${k}`);
+      const child = spawn(process.execPath, [OPEN_CHILD, `move:${at}:${k}`, 'case', 'open', locked, t, '--passphrase', 'env:PP', '--lang', 'en', '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, `move ${at}, failing removal ${k}`, 'SIGINT');
+      assert.equal(r.code, 130, r.err);
+      assert.match(r.err, /The opening is now in the log/u, 'the user is told the opening was recorded');
+      const state = await neverPartWithoutMarker(t);
+      if (k === 0) assert.equal(state, 'none', 'with nothing failing, everything is taken back');
+      assert.equal(await exists(join(locked, '.lock')), false);
+    }
+  });
+});
+

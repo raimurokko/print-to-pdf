@@ -97,3 +97,4 @@ export {
   type LegalCheckStatus, type LegalFramework, type LegalFrameworkAge, type LegalSource, type TwoLanguageText,
 } from './legalframework.ts';
 export { DEVICE_ALG, DEVICE_KINDS, DEVICE_SCHEMA, DEVICE_SIGNATURE_BYTES, DEVICE_SIGNATURE_SCHEMA, deviceEntryProblem, deviceRecordProblem, deviceRegister, deviceSignatureProblem, deviceSignedText, deviceStanding, isDeviceId, REVOKE_REASONS, type DeviceKind, type DeviceRecord, type DeviceSignature, type DeviceStanding, type RegisteredDevice, type RegisteredDeviceEntry, type RevokeReason } from './device.ts';
+export { encodeObjectId, headFiles, inventoryProblems, inventoryText, isLogicalPath, nextInventory, OCFL_INVENTORY_TYPE, OCFL_LAYOUT_CONFIG, OCFL_LAYOUT_EXTENSION, OCFL_LAYOUT_FILE, OCFL_OBJECT_DECLARATION, OCFL_ROOT_DECLARATION, OCFL_USER, ocflDigest, ocflObjectPath, sidecarText, versionName, versionNumber, versionChanges, versionTime, type OcflInventory, type OcflVersion, type VersionFiles } from './ocfl.ts';

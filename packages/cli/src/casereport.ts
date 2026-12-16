@@ -43,7 +43,7 @@ import {
 } from '@print-to-pdf/core';
 import { launchChrome } from './browser.ts';
 import type { Proxy } from './netpath.ts';
-import { checkCase, readCase } from './case.ts';
+import { checkAnyCase, readAnyCase, type AnyCaseState } from './caseops.ts';
 import { deviceFingerprint } from './device.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
 import { settle } from './pdfa.ts';
@@ -53,8 +53,8 @@ import type { Validator } from './validate.ts';
 
 /** Labels of the check findings printed on the cover. */
 const FINDINGS: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
-  de: { log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll', extraStamps: 'ungültige weitere Zeitstempel im Protokoll', custody: 'Verwahrkette passt nicht mehr zum Protokoll (gekürzt oder geändert)', handover: 'Übergabe ohne Empfang', role: 'Rolle nicht zugewiesen', noActor: 'Rolle ohne genannte Person', device: 'Gerätesignatur zählt nicht', signature: 'Signatur der Akte', fingerprint: 'Fingerabdruck der Akte weicht ab: erwartet', found: 'gefunden', unregistered: 'Gerät signiert, steht aber nicht im Register (Hinweis)', unconfirmed: 'Geräte-Register nicht durch eine Signatur der Akte bestätigt (Hinweis, z. B. geöffnete Arbeitskopie)' },
-  en: { log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid', extraStamps: 'further time-stamps in the log not valid', custody: 'chain of custody no longer matches the log (cut back or changed)', handover: 'hand-over not yet received', role: 'role not assigned', noActor: 'role without a named person', device: 'device signature does not count', signature: 'signature of the case', fingerprint: 'fingerprint of the case differs: expected', found: 'found', unregistered: 'device signs but is not in the register (hint)', unconfirmed: 'device register not confirmed by a signature of the case (hint, e.g. an opened working copy)' },
+  de: { incomplete: 'Die Akte wurde nicht fertig geschrieben (Markierung .incomplete); sie zählt nicht als Akte', strange: 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt', orphan: 'Ablage (OCFL), Datei zu einer Zeile, die es nicht gibt', storage: 'Ablage (OCFL)', log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll', extraStamps: 'ungültige weitere Zeitstempel im Protokoll', custody: 'Verwahrkette passt nicht mehr zum Protokoll (gekürzt oder geändert)', handover: 'Übergabe ohne Empfang', role: 'Rolle nicht zugewiesen', noActor: 'Rolle ohne genannte Person', device: 'Gerätesignatur zählt nicht', signature: 'Signatur der Akte', fingerprint: 'Fingerabdruck der Akte weicht ab: erwartet', found: 'gefunden', unregistered: 'Gerät signiert, steht aber nicht im Register (Hinweis)', unconfirmed: 'Geräte-Register nicht durch eine Signatur der Akte bestätigt (Hinweis, z. B. geöffnete Arbeitskopie)' },
+  en: { incomplete: 'The case was not written completely (marker .incomplete); it does not count as a case', strange: 'storage (OCFL), a file this tool does not write there', orphan: 'storage (OCFL), a file for a line that does not exist', storage: 'storage (OCFL)', log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid', extraStamps: 'further time-stamps in the log not valid', custody: 'chain of custody no longer matches the log (cut back or changed)', handover: 'hand-over not yet received', role: 'role not assigned', noActor: 'role without a named person', device: 'device signature does not count', signature: 'signature of the case', fingerprint: 'fingerprint of the case differs: expected', found: 'found', unregistered: 'device signs but is not in the register (hint)', unconfirmed: 'device register not confirmed by a signature of the case (hint, e.g. an opened working copy)' },
 };
 
 /** Result of writing a case report. */
@@ -119,14 +119,14 @@ async function printHtml(html: string, frame: { header: string; footer: string }
  */
 export async function caseReportInput(dir: string, options: { readonly locale: Locale; readonly lists?: TrustedLists; readonly now?: Date }): Promise<CaseReportInput> {
   if ((await isEncryptedCase(dir)) || (await hasEncryptedFiles(dir))) throw new SearchError('encrypted', dir);
-  let state: Awaited<ReturnType<typeof readCase>>;
+  let state: AnyCaseState;
   try {
-    state = await readCase(dir);
+    state = await readAnyCase(dir);
   } catch (error) {
     throw new SearchError('broken-case', (error as Error).message);
   }
   const lists = options.lists;
-  const check = await checkCase(dir, lists);
+  const check = await checkAnyCase(dir, lists);
   const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
   const collection = await loadCollection([dir], { withStamps: true, ...(anchors === undefined ? {} : { anchors }) });
   const label = FINDINGS[options.locale];
@@ -134,9 +134,11 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
   // identifier (a continued chain of custody) still show which capture.
   const folders = new Map<string, string>();
   for (const e of state.events) if (e.captureId !== undefined && e.folder !== undefined) folders.set(e.captureId, e.folder);
-  // Name and fingerprint of each registered device, so a revocation row
-  // can say which device it took away.
+  // Name and fingerprint of each registered device, so a registration or
+  // revocation row can say which device it concerns, and a row signed by a
+  // device can name it in words rather than by its bare identifier.
   const deviceNames = new Map<string, string>();
+  const verifiedLines = new Set(check.devices?.verifiedLogLines ?? []);
   for (const e of state.events) {
     const d = e.registeredDevice;
     if (d !== undefined) deviceNames.set(d.deviceId, `${d.label === undefined ? '' : `${d.label} `}(${deviceFingerprint(d)})`);
@@ -150,9 +152,14 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
     ...(check.stamps.invalid > 0 ? [`${check.stamps.invalid} ${label['stamps']}`] : []),
     // Every reason the check can fail for is named, so a "failed" on the
     // cover is never left without a finding (stamps, chains, device and
-    // case signatures, fingerprint); open hand-overs, role hints and
-    // unregistered devices do not fail the check but are listed too.
+    // case signatures, fingerprint); open hand-overs, role hints,
+    // unregistered devices and a device register no signature of the case
+    // confirms do not fail the check but are listed too.
     ...((check.stamps.extraInvalid ?? 0) > 0 ? [`${check.stamps.extraInvalid ?? 0} ${label['extraStamps']}`] : []),
+    ...(check.incomplete === true ? [label['incomplete'] as string] : []),
+    ...(check.storage?.problems ?? []).slice(0, Math.max(0, (check.storage?.problems.length ?? 0) - (check.storage?.strange?.length ?? 0) - (check.storage?.orphans?.length ?? 0))).map((p) => `${label['storage']}: ${p}`),
+    ...(check.storage?.strange ?? []).map((p) => `${label['strange']}: ${p}`),
+    ...(check.storage?.orphans ?? []).map((p) => `${label['orphan']}: ${p}`),
     ...(check.custodyMismatch ?? []).map((f) => `${f}: ${label['custody']}`),
     ...(check.openHandovers ?? []).map((n) => `#${n}: ${label['handover']}`),
     ...(check.devices?.problems ?? []).map((p) => `${label['device']}: ${p}`),
@@ -174,7 +181,9 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
         ...(e.answers === undefined ? {} : { answers: e.answers.seq }),
         ...(e.registeredDevice !== undefined ? { device: deviceNames.get(e.registeredDevice.deviceId) ?? e.registeredDevice.deviceId } : e.revokedDevice !== undefined ? { device: deviceNames.get(e.revokedDevice) ?? e.revokedDevice } : {}),
         ...(e.reason === undefined ? {} : { reason: e.reason }),
-        ...(e.device === undefined ? {} : { signedBy: deviceNames.get(e.device) ?? e.device }),
+        // "Signed by" only where the check verified the device signature and
+        // it counts; otherwise the line merely names a device.
+        ...(e.device === undefined ? {} : verifiedLines.has(e.seq) ? { signedBy: deviceNames.get(e.device) ?? e.device } : { namesDevice: deviceNames.get(e.device) ?? e.device }),
         ...(e.actor === undefined ? {} : { actor: e.actor }),
         ...(e.performerRole === undefined ? {} : { performerRole: e.performerRole }),
         // On a device registration the target is the owner, not a recipient.
@@ -182,7 +191,7 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
         ...(e.location === undefined ? {} : { location: e.location }),
         ...(e.note === undefined ? {} : { note: e.note }),
         members: e.members,
-        stamped: await stat(join(dir, CASE_STAMP_FOLDER, `${e.seq}.tsr`)).then(() => true, () => false),
+        stamped: await state.logStamped(e.seq),
       })),
     );
     const now = options.now ?? new Date();
@@ -190,9 +199,9 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
       locale: options.locale,
       createdAt: formatIsoWithOffset(now, localOffsetMinutes(now)),
       tool: `${TOOL_NAME} ${TOOL_VERSION}`,
-      caseId: state.info.caseId,
-      ...(state.info.title === undefined ? {} : { caseTitle: state.info.title }),
-      caseCreatedAt: state.info.createdAt,
+      caseId: state.caseId,
+      ...(state.title === undefined ? {} : { caseTitle: state.title }),
+      caseCreatedAt: state.createdAt,
       check: { ok: check.ok, members: check.members, events: check.events, ...(check.root === undefined ? {} : { root: check.root }), stampsValid: check.stamps.valid, stampsInvalid: check.stamps.invalid, problems },
       captures: collection.captures.map((c, i) => {
         const mine = collection.selectors.filter((s) => hits.get(s)?.has(i) === true);

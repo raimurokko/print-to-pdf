@@ -26,6 +26,8 @@ import { addToCase, checkCase, initCase } from '../src/case.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, openAndRecord, openCase, rekeyCase } from '../src/casecrypt.ts';
 import { createDevice, deviceFingerprint, setActiveDevice, unlockDevice, type DeviceKey } from '../src/device.ts';
 import { run } from '../src/run.ts';
+import { readAnyCase } from '../src/caseops.ts';
+import { caseReportInput } from '../src/casereport.ts';
 import { saveBundle } from '../src/writer.ts';
 
 let root = '';
@@ -91,7 +93,9 @@ async function sealOf(dir: string): Promise<Array<Record<string, unknown>>> {
 
 /** The actions of an opened case's log (test helper). */
 async function actionsOf(opened: string): Promise<string[]> {
-  return (await readFile(join(opened, 'case-log.jsonl'), 'utf8')).split('\n').filter((l) => l !== '').map((l) => (JSON.parse(l) as { action: string }).action);
+  // Either layout: the functions write the exchange layout, the command
+  // line a case stored in OCFL.
+  return (await readAnyCase(opened)).events.map((e) => e.action);
 }
 
 describe('device signatures and key-holder events in encrypted cases', () => {
@@ -179,6 +183,9 @@ describe('device signatures and key-holder events in encrypted cases', () => {
     const check = await checkCase(opened);
     assert.equal(check.ok, true, check.problem);
     assert.deepEqual(check.signatures?.unconfirmedRegister, [5, 6]);
+    // The case report lists the unconfirmed register as a hint on its cover.
+    const report = await caseReportInput(opened, { locale: 'de' });
+    assert.ok(['#5', '#6'].every((n) => report.check.problems.some((p) => p.startsWith(`${n}: Geräte-Register nicht durch eine Signatur der Akte bestätigt`))), JSON.stringify(report.check.problems));
     assert.equal((await checkSeal(locked)).ok, true);
   });
 

@@ -20,6 +20,7 @@ import { basename, dirname, join } from 'node:path';
 import {
   CASE_FILE,
   CASE_LOG_FILE,
+  checkCaseLog,
   checkCustody,
   custodyFileName,
   custodyLateStampName,
@@ -31,12 +32,16 @@ import {
   MAX_EVENT_STAMPS,
   nextCustodyLine,
   TIMESTAMP_NAME,
+  versionName,
+  versionNumber,
   type CustodyAction,
   type CustodyEvent,
   type LineRef,
   type PerformerRole,
 } from '@print-to-pdf/core';
 import { openCapture } from './check.ts';
+import { CaseStore, chainLinePath, deviceFiles, isOcflCase, stampFiles } from './casestore.ts';
+import { assertNoStorageOddities, readOcflCase } from './ocflcase.ts';
 import { activeDevice, withLineSignature } from './device.ts';
 
 /**
@@ -115,6 +120,8 @@ export interface CustodyRequest {
 
 /** A capture's chain, read and checked. */
 interface Chain {
+  /** For a member of a case stored in OCFL: the store and the member's folder name. */
+  readonly inCase?: { readonly store: CaseStore; readonly captureId: string; readonly cursor: { head: string | null } };
   readonly file: string;
   readonly text: string;
   readonly lines: readonly string[];
@@ -134,6 +141,8 @@ interface Chain {
  *   anything else is refused before a byte is written.
  */
 async function readChain(capturePath: string): Promise<Chain> {
+  const caseChain = await readCaseChain(capturePath);
+  if (caseChain !== undefined) return caseChain;
   const source = await openCapture(capturePath);
   const id = source.id ?? basename(capturePath);
   const side = dirname(capturePath);
@@ -159,6 +168,128 @@ async function readChain(capturePath: string): Promise<Chain> {
     manifestSha256: createHash('sha256').update(manifest).digest('hex'),
     ...(tsr === undefined ? {} : { timestampSha256: createHash('sha256').update(tsr).digest('hex') }),
   };
+}
+
+/**
+ * What: Reads and checks the chain of a member of a case stored in OCFL,
+ *   addressed as "<case>/<folder>" like a capture next to its chain.
+ * Why: The same commands (custody, --list, --stamp-missing, --receipt)
+ *   work on captures inside a case without a separate way to name them.
+ * Security/quality: Only when the parent folder is a case stored in OCFL
+ *   and its log lists the folder as a member; the chain comes from the
+ *   member's object (digest-checked) and must be intact.
+ */
+async function readCaseChain(capturePath: string): Promise<Chain | undefined> {
+  const side = dirname(capturePath);
+  if (!(await isOcflCase(side))) return undefined;
+  // Read like any case: one still being written (or a working folder of a
+  // move) is refused, also for listing.
+  const store = (await readOcflCase(side)).store;
+  const log = await store.log();
+  const members = (await checkCaseLog(log.lines.join('\n'), store.info.caseId)).members;
+  const member = members.find((m) => m.folder === basename(capturePath));
+  if (member === undefined) return undefined;
+  const source = await store.captureSource(member);
+  const manifest = await source.read(MANIFEST_NAME);
+  if (manifest === undefined) throw new CustodyError('no-manifest', MANIFEST_NAME);
+  const inventory = await store.captureInventory(member.captureId);
+  const lines = await store.chain(member.captureId);
+  if (lines.length === 0) throw new CustodyError('no-chain', capturePath);
+  const text = `${lines.join('\n')}\n`;
+  const check = await checkCustody(text, { captureId: member.captureId });
+  if (!check.ok) throw new CustodyError('broken', check.problem ?? 'broken');
+  const tsr = await source.read(TIMESTAMP_NAME);
+  return {
+    inCase: { store, captureId: member.captureId, cursor: { head: inventory?.head ?? null } },
+    file: `${capturePath} (${custodyFileName(member.folder)})`,
+    text,
+    lines,
+    events: check.events,
+    open: check.openHandovers ?? [],
+    id: member.folder,
+    side,
+    captureId: member.captureId,
+    manifestSha256: createHash('sha256').update(manifest).digest('hex'),
+    ...(tsr === undefined ? {} : { timestampSha256: createHash('sha256').update(tsr).digest('hex') }),
+  };
+}
+
+/**
+ * What: The version name after a given one ("v1" after none).
+ * Why: A chain that wrote a step knows its object's new head.
+ * Security/quality: Pure.
+ */
+function followingVersion(head: string | null): string {
+  return versionName((head === null ? 0 : (versionNumber(head) ?? 0)) + 1);
+}
+
+/**
+ * What: Reads one file of a chain's stamp folder ("<seq>.tsr" …).
+ * Why: The folder layout and a case keep them in different places.
+ * Security/quality: Names are built by the callers from numbers only.
+ */
+async function chainFile(chain: Chain, name: string): Promise<Uint8Array | undefined> {
+  if (chain.inCase !== undefined) {
+    const names = await chain.inCase.store.captureNames(chain.inCase.captureId);
+    if (!names.includes(`custody/${name}`)) return undefined;
+    const source = await chain.inCase.store.captureSource({ captureId: chain.inCase.captureId, folder: chain.id, manifestSha256: chain.manifestSha256 });
+    return source.side?.(`${custodyStampFolder(chain.id)}/${name}`);
+  }
+  return readFile(join(chain.side, custodyStampFolder(chain.id), name)).then((b) => new Uint8Array(b), () => undefined);
+}
+
+/**
+ * What: Writes a new chain line with its device signature and stamps.
+ * Why: One step: in a case, one version of the capture's object; next to
+ *   a folder, the line appended and its files written.
+ * Security/quality: In a case nothing is visible before the whole step
+ *   is; next to a folder, the device signature is written first and
+ *   removed again if the line cannot be (see withLineSignature). Returns
+ *   whether the stamps were saved.
+ */
+async function writeChainLine(chain: Chain, seq: number, line: string, got: Awaited<ReturnType<LineStamper>>, now: Date): Promise<boolean> {
+  if (chain.inCase !== undefined) {
+    // Never into a case whose storage holds files this tool would not have
+    // written: the new line could make one look as if it belonged to it.
+    await assertNoStorageOddities(await readOcflCase(chain.inCase.store.dir));
+    const files = new Map<string, Uint8Array>([[chainLinePath(seq), new TextEncoder().encode(`${line}\n`)]]);
+    for (const [k, v] of deviceFiles('custody/', seq, line)) files.set(k, v);
+    for (const [k, v] of stampFiles('custody/', seq, got)) files.set(k, v);
+    // Only on the version this chain was read at: a run that wrote in
+    // between makes this step fail instead of replacing its line.
+    await chain.inCase.store.commitCapture(chain.inCase.captureId, files, now, chain.inCase.cursor.head);
+    chain.inCase.cursor.head = followingVersion(chain.inCase.cursor.head);
+    return got !== undefined;
+  }
+  await withLineSignature(join(chain.side, custodyStampFolder(chain.id)), seq, line, () => appendFile(chain.file, `${line}\n`, { mode: 0o644 }));
+  if (got === undefined) return false;
+  // A stamp that cannot be saved (say, a leftover file of the same name)
+  // counts as not received; the event itself is already in the chain.
+  return writeLineStamps(join(chain.side, custodyStampFolder(chain.id)), seq, got).then(() => true, () => false);
+}
+
+/**
+ * What: Adds one stamp file to a chain's stamp folder.
+ * Why: Late stamps (--stamp-missing).
+ * Security/quality: Never replaces a file; in a case, a new version.
+ */
+async function addChainFile(chain: Chain, name: string, data: Uint8Array, now: Date): Promise<boolean> {
+  if (chain.inCase !== undefined) {
+    if ((await chainFile(chain, name)) !== undefined) return false;
+    await assertNoStorageOddities(await readOcflCase(chain.inCase.store.dir));
+    const inCase = chain.inCase;
+    return inCase.store.commitCapture(inCase.captureId, new Map([[`custody/${name}`, data]]), now, inCase.cursor.head).then(
+      () => {
+        inCase.cursor.head = followingVersion(inCase.cursor.head);
+        return true;
+      },
+      () => false,
+    );
+  }
+  const folder = join(chain.side, custodyStampFolder(chain.id));
+  return mkdir(folder, { recursive: true, mode: 0o755 })
+    .then(() => writeFile(join(folder, name), data, { flag: 'wx', mode: 0o644 }))
+    .then(() => true, () => false);
 }
 
 /**
@@ -255,13 +386,11 @@ export async function addCustodyEvent(capturePath: string, request: CustodyReque
     ...deviceField(),
   });
   const added = JSON.parse(line) as CustodyEvent;
-  await withLineSignature(join(chain.side, custodyStampFolder(chain.id)), added.seq, line, () => appendFile(chain.file, `${line}\n`, { mode: 0o644 }));
-  let stampedAt: Date | undefined;
-  let stampFailed = false;
-  if (stamp !== undefined) {
-    stampedAt = await stampCustodyLine(chain.side, chain.id, added.seq, line, stamp);
-    stampFailed = stampedAt === undefined;
-  }
+  // The stamp is asked for first, so in a case it goes into the same step.
+  const got = stamp === undefined ? undefined : await stamp(new TextEncoder().encode(line));
+  const saved = await writeChainLine(chain, added.seq, line, got, now);
+  const stampedAt = saved ? got?.genTime : undefined;
+  const stampFailed = stamp !== undefined && stampedAt === undefined;
   // The chain line stands; a failure to mirror it into the case log is
   // reported, never hidden.
   let caseEvent: Awaited<ReturnType<CaseHeadRecorder>>;
@@ -324,11 +453,10 @@ export async function writeReceipt(file: string, capturePath: string, seq: numbe
   const chain = await readChain(capturePath);
   const line = chain.lines[seq - 1];
   if (line === undefined) throw new CustodyError('broken', String(seq));
-  const folder = join(chain.side, custodyStampFolder(chain.id));
   const stamps: string[] = [];
   for (const name of [...Array.from({ length: MAX_EVENT_STAMPS }, (_, i) => custodyStampName(seq, i + 1)), custodyLateStampName(seq)]) {
-    const tsr = await readFile(join(folder, name)).catch(() => undefined);
-    if (tsr !== undefined) stamps.push(tsr.toString('base64'));
+    const tsr = await chainFile(chain, name);
+    if (tsr !== undefined) stamps.push(Buffer.from(tsr).toString('base64'));
   }
   const upTo = `${chain.lines.slice(0, seq).join('\n')}\n`;
   const receipt: CustodyReceipt = {
@@ -360,11 +488,10 @@ export interface CustodyRow {
  */
 export async function listCustody(capturePath: string): Promise<{ file: string; rows: CustodyRow[]; open: readonly number[] }> {
   const chain = await readChain(capturePath);
-  const folder = join(chain.side, custodyStampFolder(chain.id));
   const rows: CustodyRow[] = [];
   for (const event of chain.events) {
     let stamps = 0;
-    for (const name of [...Array.from({ length: MAX_EVENT_STAMPS }, (_, i) => custodyStampName(event.seq, i + 1)), custodyLateStampName(event.seq)]) if (await stat(join(folder, name)).then(() => true, () => false)) stamps += 1;
+    for (const name of [...Array.from({ length: MAX_EVENT_STAMPS }, (_, i) => custodyStampName(event.seq, i + 1)), custodyLateStampName(event.seq)]) if ((await chainFile(chain, name)) !== undefined) stamps += 1;
     rows.push({ event, stamps });
   }
   return { file: chain.file, rows, open: chain.open };
@@ -382,21 +509,16 @@ export async function listCustody(capturePath: string): Promise<{ file: string; 
  *   exist". One failure does not stop the others. The caller says that such
  *   a stamp is later than the event itself.
  */
-export async function stampMissing(capturePath: string, stamp: LineStamper): Promise<{ stamped: number[]; failed: number[] }> {
+export async function stampMissing(capturePath: string, stamp: LineStamper, now: Date = new Date()): Promise<{ stamped: number[]; failed: number[] }> {
   const chain = await readChain(capturePath);
-  const folder = join(chain.side, custodyStampFolder(chain.id));
   const stamped: number[] = [];
   const failed: number[] = [];
   for (const [i, line] of chain.lines.entries()) {
     const seq = i + 1;
-    const has = async (name: string): Promise<boolean> => stat(join(folder, name)).then(() => true, () => false);
+    const has = async (name: string): Promise<boolean> => (await chainFile(chain, name)) !== undefined;
     if ((await has(custodyStampName(seq))) || (await has(custodyLateStampName(seq)))) continue;
     const got = await stamp(new TextEncoder().encode(line));
-    const saved =
-      got !== undefined &&
-      (await mkdir(folder, { recursive: true, mode: 0o755 })
-        .then(() => writeFile(join(folder, custodyLateStampName(seq)), got.response, { flag: 'wx', mode: 0o644 }))
-        .then(() => true, () => false));
+    const saved = got !== undefined && (await addChainFile(chain, custodyLateStampName(seq), got.response, now));
     (saved ? stamped : failed).push(seq);
   }
   return { stamped, failed };

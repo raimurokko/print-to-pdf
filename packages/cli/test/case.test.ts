@@ -18,6 +18,7 @@ import { after, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture, type CaseProof } from '@print-to-pdf/core';
 import { addToCase, CaseError, checkCase, checkProof, initCase, proveInCase, removeOrNote } from '../src/case.ts';
 import { run } from '../src/run.ts';
+import { checkAnyCase, readAnyCase } from '../src/caseops.ts';
 import { saveBundle } from '../src/writer.ts';
 import { checkSchema } from '../../core/test/schema-check.ts';
 
@@ -151,10 +152,17 @@ describe('case files', () => {
     assert.equal(await run(['case', 'verify-proof', file, join(dir, member), '--lang', 'en'], {}, io), 0);
     assert.match(lines.join('\n'), /belongs to the case.*capture folder matches/u);
     assert.equal(await run(['case', 'frobnicate', dir], {}, io), 2);
+    // A case in the older folder layout is not extended; it moves first.
+    lines.length = 0;
+    assert.equal(await run(['case', 'note', dir, '--note', 'checked', '--no-timestamp', '--lang', 'en'], {}, io), 2);
+    assert.match(lines.join('\n'), /case migrate/u);
+    const moved = join(root, 'moved');
+    assert.equal(await run(['case', 'migrate', dir, moved, '--lang', 'en'], {}, io), 0, lines.join('\n'));
     // --role reaches the case log through the command line.
-    assert.equal(await run(['case', 'note', dir, '--note', 'checked', '--actor', 'C/3', '--role', 'examiner', '--no-timestamp', '--lang', 'en'], {}, io), 0);
-    const last = JSON.parse((await readFile(join(dir, 'case-log.jsonl'), 'utf8')).trim().split('\n').pop() as string) as { actor?: string; performerRole?: string };
+    assert.equal(await run(['case', 'note', moved, '--note', 'checked', '--actor', 'C/3', '--role', 'examiner', '--no-timestamp', '--lang', 'en'], {}, io), 0);
+    const last = JSON.parse((await readAnyCase(moved)).lines.at(-1) as string) as { actor?: string; performerRole?: string };
     assert.deepEqual([last.actor, last.performerRole], ['C/3', 'examiner']);
-    assert.equal((await checkCase(dir)).ok, true);
+    assert.equal((await checkAnyCase(moved)).ok, true);
+    assert.equal((await checkCase(dir)).ok, true, 'the old case stays as it was');
   });
 });
