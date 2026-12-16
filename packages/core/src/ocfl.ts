@@ -146,13 +146,14 @@ export type VersionFiles = ReadonlyMap<string, Uint8Array>;
 
 /**
  * What: Builds the inventory after adding a version that keeps every file
- *   of the head and adds (or replaces) the given logical paths.
+ *   of the head and adds the given logical paths.
  * Why: Every step of a case adds files; nothing is ever deleted or
  *   replaced. A file whose content is already stored is not stored again
  *   (OCFL forward delta).
  * Security/quality: Refuses bad logical paths, a logical path the head
- *   already holds (so two runs can never silently replace each other's
- *   line), and a logical path that would also be a folder of another path
+ *   already holds with other bytes (so two runs can never silently replace
+ *   each other's line; the very same bytes again are skipped, as they
+ *   change nothing), and a logical path that would also be a folder of another path
  *   (OCFL forbids that conflict). Returns the inventory and the content
  *   paths to write.
  */
@@ -168,8 +169,14 @@ export async function nextInventory(previous: OcflInventory | undefined, id: str
   const toWrite: Array<{ contentPath: string; data: Uint8Array }> = [];
   for (const [path, data] of files) {
     if (!isLogicalPath(path)) throw new TypeError(`Bad logical path: ${path}`);
-    if (byPath.has(path)) throw new TypeError(`Logical path exists already: ${path}`);
     const d = await ocflDigest(data);
+    // The same file again (same path, same bytes) changes nothing and is
+    // skipped, for example a device's record next to each line it signs.
+    // Different bytes under a stored path are refused: stored files never
+    // change.
+    const stored = byPath.get(path);
+    if (stored === d) continue;
+    if (stored !== undefined) throw new TypeError(`Logical path exists already with other content: ${path}`);
     byPath.set(path, d);
     if (manifest[d] === undefined) {
       const contentPath = `${vname}/content/${path}`;

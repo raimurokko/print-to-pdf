@@ -12,7 +12,7 @@
  */
 
 import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { CASE_FILE, CASE_STAMP_FOLDER, type CaseEvent, type CaseMember, type CaseProof, type LineRef } from '@print-to-pdf/core';
 import { CaseError, checkCase, guardPlainCase, proveInCase, readCase, recordChainHead, type CaseCheck } from './case.ts';
 import { CaseStore, isOcflCase } from './casestore.ts';
@@ -50,15 +50,30 @@ export async function readAnyCase(dir: string): Promise<AnyCaseState> {
 }
 
 /**
- * What: Refuses to write into a case in the older folder layout.
- * Why: Such cases are moved first ("case migrate"), never extended.
+ * What: Refuses to write into a case in the older folder layout, or into
+ *   an encrypted case by the steps of unencrypted ones.
+ * Why: Older cases are moved first ("case migrate"), never extended; an
+ *   encrypted case has its own steps (and is never pointed to migrate).
  * Security/quality: A folder that is no case at all gives the usual
- *   "not a case" reason.
+ *   "not a case" reason; an encrypted case is recognised by its seal.
  */
 export async function requireOcflCase(dir: string): Promise<void> {
   if (await isOcflCase(dir)) return;
+  if (await stat(join(dir, 'seal.jsonl')).then((s) => s.isFile(), () => false)) throw new CaseError('encrypted', dir);
   const known = await readFile(join(dir, CASE_FILE), 'utf8').then(() => true, () => false);
   throw new CaseError(known ? 'legacy' : 'not-a-case', dir);
+}
+
+/**
+ * What: The older-layout case a capture folder lies in, if any.
+ * Why: Steps on a capture (such as adding missing stamps) must not extend
+ *   an older case either; it is moved first.
+ * Security/quality: Looks only at the folder above the capture.
+ */
+export async function legacyCaseAround(capture: string): Promise<string | undefined> {
+  const parent = dirname(capture);
+  if (!(await stat(join(parent, CASE_FILE)).then((s) => s.isFile(), () => false))) return undefined;
+  return (await isOcflCase(parent)) ? undefined : parent;
 }
 
 /**

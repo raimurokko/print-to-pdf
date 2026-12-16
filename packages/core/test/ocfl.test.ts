@@ -47,6 +47,16 @@ describe('OCFL inventories', () => {
     assert.deepEqual(inventoryProblems(v2.inventory, 'urn:x'), []);
   });
 
+  it('skips the very same file under a stored path and refuses other bytes there', async () => {
+    const now = new Date('2026-12-16T09:00:00Z');
+    const v1 = await nextInventory(undefined, 'urn:x', new Map([['device-signatures/device-a.json', t('record')], ['log/1.jsonl', t('1')]]), now);
+    // A device's record next to its second line: the same bytes, so nothing changes.
+    const v2 = await nextInventory(v1.inventory, 'urn:x', new Map([['device-signatures/device-a.json', t('record')], ['log/2.jsonl', t('2')]]), now);
+    assert.deepEqual(v2.toWrite.map((f) => f.contentPath), ['v2/content/log/2.jsonl']);
+    assert.deepEqual([...headFiles(v2.inventory).keys()].sort(), ['device-signatures/device-a.json', 'log/1.jsonl', 'log/2.jsonl']);
+    await assert.rejects(nextInventory(v2.inventory, 'urn:x', new Map([['log/1.jsonl', t('changed')]]), now), /exists already with other content/u);
+  });
+
   it('refuses bad paths and a path that is also a folder', async () => {
     await assert.rejects(nextInventory(undefined, 'urn:x', new Map([['../x', t('1')]]), new Date()), /Bad logical path/u);
     await assert.rejects(nextInventory(undefined, 'urn:x', new Map([['a', t('1')], ['a/b', t('2')]]), new Date()), /also a folder/u);

@@ -28,8 +28,8 @@ import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts'
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
-import { CaseError, checkProof, initCase, readCase } from './case.ts';
-import { checkAnyCase, guardAnyCase, isAnyPlainCase, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
+import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase } from './case.ts';
+import { checkAnyCase, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
 import { isOcflCase, type CaseStore } from './casestore.ts';
 import { importCapture, importLegacyCase, initOcflCase, materialiseCase, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
@@ -657,6 +657,16 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           // A case stored in OCFL is written out in the exchange layout in a
           // private temporary folder first (removed afterwards, also on
           // Ctrl+C); an older case is encrypted as it is.
+          // The stored case is checked in full first (storage, case log,
+          // signatures and statements, fingerprint): the exchange layout
+          // leaves the signing key and statements out, so what is wrong
+          // must be found here. Device findings alone do not stop it, so
+          // key holders are never locked out of their own evidence.
+          if (await isOcflCase(c.target)) {
+            await guardAnyCase(c.target, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, env });
+            const pre = await checkAnyCase(c.target, lists, options.caseFingerprint);
+            if (!pre.ok && !onlyDeviceFindings(pre)) throw new CaseError('broken', pre.problem ?? pre.storage?.problems[0] ?? pre.signatures?.problems[0] ?? (pre.fingerprintMismatch === undefined ? undefined : `fingerprint ${pre.fingerprintMismatch.found}`) ?? 'the case does not pass its check (see case check)');
+          }
           const source = (await isOcflCase(c.target)) ? await mkdtemp(join(tmpdir(), 'ptp-case-')) : undefined;
           const forgetSource = source === undefined ? () => undefined : removeOnSignal(source);
           let made: Awaited<ReturnType<typeof encryptCase>>;
@@ -761,6 +771,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           for (const f of r.invalid) io.err(m.caseCheckDetail('invalid', f));
           if (r.stamps.invalid > 0) io.err(m.caseCheckDetail('stamps', String(r.stamps.invalid)));
           for (const f of r.custodyMismatch ?? []) io.err(m.caseCheckDetail('custody', f));
+          for (const p of r.storage?.problems ?? []) io.err(m.caseCheckDetail('storage', p));
         }
         if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
         if ((r.openHandovers ?? []).length > 0) io.out(m.caseOpenHandovers(r.openHandovers ?? []));
@@ -787,6 +798,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           changed: r.changed,
           invalid: r.invalid,
           stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }) },
+          ...(r.storage === undefined ? {} : { storage: { objects: r.storage.objects, problems: r.storage.problems } }),
           ...(r.custodyMismatch === undefined ? {} : { custodyMismatch: r.custodyMismatch }),
           ...(r.openHandovers === undefined ? {} : { openHandovers: r.openHandovers }),
           ...(r.roleHints === undefined ? {} : { roleHints: r.roleHints }),
@@ -953,6 +965,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       if (c.sub === 'hand-over' || c.sub === 'receive' || c.sub === 'role') {
         // Hand-over, receipt and roles of a plain case.
         const action = c.sub === 'hand-over' ? 'handed-over' : c.sub === 'receive' ? 'received' : c.revoke === true ? 'role-revoked' : 'role-assigned';
+        await requireOcflCase(c.target);
         done(
           await ocflTransfer(c.target, action, {
             ...who,
@@ -1013,6 +1026,14 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       if (request.mode === 'stamp-missing') {
         if (stamper === undefined) {
           io.err(m.stampOff);
+          return EXIT.usage;
+        }
+        // A capture in an older case is not extended; the case is moved first.
+        const older = await legacyCaseAround(target);
+        if (older !== undefined) {
+          const text = m.caseProblem('legacy', older);
+          io.err(text);
+          emit('error', { code: 'usage', message: text });
           return EXIT.usage;
         }
         const r = await stampMissing(target, stamper);

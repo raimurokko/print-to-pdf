@@ -257,6 +257,21 @@ export async function loadCollection(paths: readonly string[], options: { readon
   }
   for (const p of paths) {
     if ((await isEncryptedCase(p)) || (await hasEncryptedFiles(p))) throw new SearchError('encrypted', p);
+    // A case stored in OCFL among several paths: its members, read through
+    // the store like a single case (its folders are not plain folders).
+    if (await isCase(p)) {
+      let state: AnyCaseState;
+      try {
+        state = await readAnyCase(p);
+      } catch (error) {
+        throw new SearchError('broken-case', (error as Error).message);
+      }
+      const store = state.store;
+      if (store !== undefined) {
+        for (const m of state.members) add(await readOne(join(p, m.folder), options.anchors, options.withStamps === true, () => store.captureSource(m)));
+        continue;
+      }
+    }
     let found: string[];
     try {
       found = await captureFolders(p);

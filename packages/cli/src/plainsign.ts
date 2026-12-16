@@ -67,7 +67,7 @@ interface PlainSigningSecret {
 }
 
 /** Why a signing step of a plain case failed. */
-export type PlainSignReason = 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged';
+export type PlainSignReason = 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase';
 
 /** A signing step that cannot be done. */
 export class PlainSignError extends Error {

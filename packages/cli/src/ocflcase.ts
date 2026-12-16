@@ -17,8 +17,9 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import { removeOnSignal } from './cleanup.ts';
 import {
   buildCaseProof,
   CASE_FILE,
@@ -528,8 +529,10 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
         bad += 1;
       }
     }
-    for (let n = 2; n <= MAX_EVENT_STAMPS; n += 1) {
-      const more = await state.readLog(`stamps/${seq}.${n}.tsr`).catch(() => undefined);
+    // Further authorities' stamps and a stamp added later must fit the
+    // line too; one that does not is counted and reported.
+    for (const name of [...Array.from({ length: MAX_EVENT_STAMPS - 1 }, (_, n) => `${seq}.${n + 2}.tsr`), `${seq}.late.tsr`]) {
+      const more = await state.readLog(`stamps/${name}`).catch(() => undefined);
       if (more === undefined) continue;
       await verifyTimeStamp(more, digest, undefined, anchors).catch(() => {
         extraInvalid += 1;
@@ -710,6 +713,9 @@ export async function materialiseCase(dir: string, target: string): Promise<void
  *   - A case with a signing key needs its passphrase: case.json changes
  *     (layout), so key holders confirm the new state with a statement;
  *     without it the migration stops before anything is written.
+ *   - All of it is written into a hidden folder next to the target and
+ *     renamed into place only when complete; on any error that folder is
+ *     removed, so a cut-short run never leaves a case that looks whole.
  */
 export async function importLegacyCase(source: string, target: string, options: { lists?: TrustedLists; signingPassphrase?: string; now?: Date; env?: NodeJS.ProcessEnv; note?: string } = {}): Promise<{ caseId: string; members: number; events: number; fingerprint?: string }> {
   const check = await checkCase(source, options.lists);
@@ -719,11 +725,32 @@ export async function importLegacyCase(source: string, target: string, options: 
   const signing = plainSigningOf(sourceJson);
   let secretKey: string | undefined;
   if (signing !== undefined) {
-    if (options.signingPassphrase === undefined) throw new PlainSignError('no-key', 'a signed case needs its signing passphrase to move');
+    if (options.signingPassphrase === undefined) throw new PlainSignError('needs-passphrase', 'a signed case needs its signing passphrase to move');
     secretKey = await openPlainSigningKey(source, legacy.info.caseId, sourceJson, options.signingPassphrase);
   }
-  await mkdir(target, { recursive: true });
-  if ((await readdir(target)).some((n) => !n.startsWith('.'))) throw new CaseError('exists', target);
+  const finalTarget = resolve(target);
+  if ((await readdir(finalTarget).catch(() => [] as string[])).some((n) => !n.startsWith('.'))) throw new CaseError('exists', finalTarget);
+  await mkdir(dirname(finalTarget), { recursive: true });
+  const work = join(dirname(finalTarget), `.${basename(finalTarget)}.ptp-move-${randomUUID()}`);
+  await mkdir(work, { mode: 0o700 });
+  const forget = removeOnSignal(work);
+  try {
+    const moved = await moveInto(work);
+    // Only a complete case takes the target name; an empty target folder
+    // (made by the user beforehand) is replaced.
+    await rmdir(finalTarget).catch(() => undefined);
+    await rename(work, finalTarget);
+    if (moved.fingerprint !== undefined) {
+      const lines = (await readOcflCase(finalTarget)).lines;
+      await writePin(plainPinId(legacy.info.caseId), await pinLocations(finalTarget), pinAt(moved.fingerprint, lines, true), options.env ?? process.env, true);
+    }
+    return { caseId: legacy.info.caseId, members: legacy.members.length, events: moved.events, ...(moved.fingerprint === undefined ? {} : { fingerprint: moved.fingerprint }) };
+  } finally {
+    forget();
+    await rm(work, { recursive: true, force: true });
+  }
+
+  async function moveInto(target: string): Promise<{ events: number; fingerprint?: string }> {
   const now = options.now ?? new Date();
   const info = { ...(JSON.parse(new TextDecoder().decode(sourceJson)) as Record<string, unknown>), layout: OCFL_LAYOUT, logObject: randomUUID() };
   await writeFile(join(target, CASE_FILE), `${JSON.stringify(info, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
@@ -770,10 +797,8 @@ export async function importLegacyCase(source: string, target: string, options: 
     const state = await readOcflCase(target);
     await appendOcflLine(state, { action: 'note', note: options.note ?? 'Moved into OCFL storage' }, now, undefined, secretKey === undefined ? undefined : { secretKey, purpose: 'state' });
     events += 1;
-    if (signing !== undefined) {
-      fingerprint = fingerprintOf(legacy.info.caseId, signing);
-      await writePin(plainPinId(legacy.info.caseId), await pinLocations(target), pinAt(fingerprint, state.lines, true), options.env ?? process.env, true);
-    }
+    if (signing !== undefined) fingerprint = fingerprintOf(legacy.info.caseId, signing);
   }
-  return { caseId: legacy.info.caseId, members: legacy.members.length, events, ...(fingerprint === undefined ? {} : { fingerprint }) };
+  return { events, ...(fingerprint === undefined ? {} : { fingerprint }) };
+  }
 }
