@@ -870,7 +870,8 @@ async function isLeftWorkFolder(path: string): Promise<boolean> {
  *   outside.
  */
 export interface MoveFs {
-  mkdir(path: string, options: { recursive?: boolean; mode?: number }): Promise<string | undefined>;
+  /** Makes one folder; fails (EEXIST) if the name is taken. */
+  mkdir(path: string, options: { mode?: number }): Promise<void>;
   writeFile(path: string, data: string | Uint8Array, options: { flag: string; mode: number }): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   /** A second name for a file; fails (EEXIST) if the new name is taken. */
@@ -897,7 +898,7 @@ export interface MoveFs {
  *   nothing appears after it has taken back. Reading stays asynchronous.
  */
 const NODE_MOVE_FS: MoveFs = {
-  mkdir: async (p, o) => mkdirSync(p, o),
+  mkdir: async (p, o) => void mkdirSync(p, o),
   writeFile: async (p, d, o) => writeFileSync(p, d, o),
   rename: async (a, b) => renameSync(a, b),
   link: async (a, b) => linkSync(a, b),
@@ -1125,23 +1126,7 @@ function moveFailed(error: unknown, where: string): unknown {
  */
 export async function claimCaseTarget(target: string, fs: MoveFs = NODE_MOVE_FS, onClaim?: (claim: CaseTargetClaim) => void): Promise<CaseTargetClaim> {
   await checkCaseTarget(target);
-  // The first missing folder is found from the target's own path, as mkdir
-  // may report it in another spelling (on Windows a short or a long name);
-  // where mkdir reports a folder on the target's path, the deeper of the
-  // two counts, so a parent another process made meanwhile is not taken
-  // for the run's own. Taking back never climbs past the folders it made.
-  const expected = await firstMissingFolder(target);
-  let reported: string | undefined;
-  try {
-    reported = await fs.mkdir(target, { recursive: true });
-  } catch (error) {
-    throw moveFailed(error, target);
-  }
-  const onPath = (p: string | undefined): p is string => p !== undefined && (target === p || target.startsWith(`${p}${sep}`));
-  // mkdir reports nothing when it made nothing (another process made it
-  // all meanwhile); a report off the target's path is only another
-  // spelling, and the folder found before counts.
-  const made = reported === undefined ? undefined : onPath(reported) ? (expected !== undefined && expected.length > reported.length ? expected : reported) : expected;
+  const made = await makeMissingFolders(target, fs);
   const claim: CaseTargetClaim = { target, ...(made === undefined ? {} : { made }) };
   try {
     await fs.writeFile(join(target, INCOMPLETE_MARK), '', { flag: 'wx', mode: 0o644 });
@@ -1159,20 +1144,42 @@ export async function claimCaseTarget(target: string, fs: MoveFs = NODE_MOVE_FS,
 }
 
 /**
- * What: The topmost folder of a path that does not exist yet (the first
- *   one making the path would create), or nothing if the path exists.
- * Why: Taking back removes exactly the folders a claim made; they are
- *   named here from the target's own spelling, so the walk up stops where
- *   it must.
- * Security/quality: lstat only, nothing is followed or created.
+ * What: Makes a path's missing folders one by one, from the top down, and
+ *   returns the topmost one from which on every folder down to the path was
+ *   made here (nothing if the path itself was there already).
+ * Why: Taking back removes exactly the folders a claim made. One call that
+ *   makes them all reports the first one in the system's own spelling (on
+ *   Windows not the target's), which cannot be compared safely; a folder
+ *   made by a call of its own is known to be the run's, whatever its name
+ *   looks like.
+ * Security/quality: A folder that is there already when its turn comes
+ *   belongs to someone else, even if it was missing a moment before: it and
+ *   everything above it is never taken back. If one cannot be made, those
+ *   made before it are removed again, each only while empty.
  */
-async function firstMissingFolder(target: string): Promise<string | undefined> {
-  let top: string | undefined;
-  for (let dir = target; ; dir = dirname(dir)) {
-    if ((await lstat(dir).catch(() => undefined)) !== undefined) return top;
-    top = dir;
-    if (dirname(dir) === dir) return top;
+async function makeMissingFolders(target: string, fs: MoveFs): Promise<string | undefined> {
+  const missing: string[] = [];
+  for (let dir = target; (await lstat(dir).catch(() => undefined)) === undefined; dir = dirname(dir)) {
+    missing.unshift(dir);
+    if (dirname(dir) === dir) break;
   }
+  let made: string | undefined;
+  let last = target;
+  for (const dir of missing) {
+    try {
+      await fs.mkdir(dir, {});
+      made ??= dir;
+      last = dir;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        made = undefined;
+        continue;
+      }
+      if (made !== undefined) await removeMadeFolders({ target: last, made }, fs);
+      throw moveFailed(error, target);
+    }
+  }
+  return made;
 }
 
 /**

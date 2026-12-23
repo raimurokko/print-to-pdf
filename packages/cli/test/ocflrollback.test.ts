@@ -100,7 +100,7 @@ function steps(plan: { failAt?: number; code?: string; failTakeBack?: boolean; f
     names,
     takeBackSteps: () => backSteps,
     fs: {
-      mkdir: async (p, o) => step('mkdir', () => mkdir(p, o)),
+      mkdir: async (p, o) => step('mkdir', async () => void (await mkdir(p, o))),
       writeFile: async (p, d, o) => step('writeFile', () => writeFile(p, d, o)),
       rename: async (a, b) =>
         step('rename', async () => {
@@ -215,6 +215,8 @@ let stepNames: string[] = [];
 const places = (): number[] => stepNames.flatMap((n, i) => (n === 'link' || n === 'rename' ? [i + 1] : []));
 const firstPlace = (): number => places()[0] as number;
 const lastPlace = (): number => places()[places().length - 1] as number;
+/** The same step in a target the user made: step 1, making the target folder, does not happen there (test helper). */
+const stepIn = (at: number, userMade: boolean): number => (userMade ? at - 1 : at);
 
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ptp-rollback-'));
@@ -240,6 +242,7 @@ describe('a move that fails at one step takes back everything', () => {
   it('counts the steps of a move (claim, working folder, first files, each move up, clean-up)', () => {
     // The battery below is only as good as this list: it must hold every
     // kind of step, and at least two moves up.
+    assert.equal(stepNames[0], 'mkdir', 'step 1 makes the target folder (see stepIn)');
     for (const kind of ['mkdir', 'writeFile', 'link', 'rename', 'unlink', 'rm']) assert.ok(stepNames.includes(kind), `${kind} in ${stepNames.join(',')}`);
     assert.ok(places().length >= 3, stepNames.join(','));
   });
@@ -249,8 +252,9 @@ describe('a move that fails at one step takes back everything', () => {
     for (let i = 1; i <= stepCount; i += 1) {
       for (const code of CODES) {
         for (const userMade of [false, true]) {
+          if (stepIn(i, userMade) === 0) continue;
           const t = await target(`fail-${i}-${code}-${userMade ? 'user' : 'new'}`, userMade);
-          const s = steps({ failAt: i, code });
+          const s = steps({ failAt: stepIn(i, userMade), code });
           // Reported as a failed move naming the system's code, never as a
           // problem reading the source.
           await assert.rejects(importLegacyCase(source, t, { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === 'move-failed' && (e as Error).message.includes(code), `step ${i} (${stepNames[i - 1]}) ${code}`);
@@ -261,13 +265,13 @@ describe('a move that fails at one step takes back everything', () => {
       }
     }
     await sourceIntact();
-    assert.equal(runs, stepCount * CODES.length * 2);
+    assert.equal(runs, (stepCount * 2 - 1) * CODES.length);
   });
 
   it('keeps the marker, refuses every command and says which folder when taking back fails', async () => {
     for (let i = 1; i <= stepCount; i += 1) {
       const t = await target(`stuck-${i}`, i % 2 === 0);
-      const s = steps({ failAt: i, failTakeBack: true });
+      const s = steps({ failAt: stepIn(i, i % 2 === 0), failTakeBack: true });
       const error = await importLegacyCase(source, t, { fs: s.fs }).then(() => undefined, (e: unknown) => e as Error & { reason?: string });
       assert.ok(error !== undefined, `step ${i} must fail`);
       const state = await neverPartWithoutMarker(t);
@@ -361,7 +365,7 @@ describe('a move that fails at one step takes back everything', () => {
       for (let k = 1; k <= backSteps; k += 1) {
         const userMade = k % 2 === 0;
         const t = await target(`back-${at}-${k}`, userMade);
-        const s = steps({ failAt: at, failTakeBackStep: k });
+        const s = steps({ failAt: stepIn(at, userMade), failTakeBackStep: k });
         await assert.rejects(importLegacyCase(source, t, { fs: s.fs }));
         const state = await neverPartWithoutMarker(t);
         if (state === 'none' && userMade) assert.deepEqual(await readdir(t), ['.DS_Store'], `step ${at}, take-back step ${k}`);
@@ -386,24 +390,16 @@ describe('a move that fails at one step takes back everything', () => {
     }
   });
 
-  it('keeps an empty parent folder that was there before', async () => {
+  it('keeps an empty parent folder that was there before, whichever step fails', async () => {
     const parent = join(root, 'empty-parent');
     await mkdir(parent);
-    const s = steps({ failAt: 2, code: 'ENOSPC' });
-    await assert.rejects(importLegacyCase(source, join(parent, 'a', 'b'), { fs: s.fs }));
-    assert.deepEqual(await readdir(parent), [], 'the folders made below it are gone, the parent stays');
-  });
-
-  it('climbs no higher than the folders it made, whatever mkdir reports (as on Windows)', async () => {
-    const parent = join(root, 'kept-parent');
-    await mkdir(parent);
-    const s = steps({ failAt: 2, code: 'ENOSPC' });
-    // mkdir reports another spelling of the first folder it made, as
-    // Windows may (short or long name): taking back must not rely on it.
-    const real = s.fs.mkdir;
-    const fs: MoveFs = { ...s.fs, mkdir: async (p, o) => { await real(p, o); return o.recursive === true ? join(root, 'ELSEWHERE') : undefined; } };
-    await assert.rejects(importLegacyCase(source, join(parent, 'x', 'y'), { fs }));
-    assert.deepEqual(await readdir(parent), [], 'the parent stays, the folders below it are gone');
+    // Steps 1 to 3 make the three folders, step 4 writes the marker.
+    for (const failAt of [1, 2, 3, 4]) {
+      const s = steps({ failAt, code: 'ENOSPC' });
+      await assert.rejects(importLegacyCase(source, join(parent, 'a', 'b', 'c'), { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === 'move-failed');
+      assert.equal(s.names[failAt - 1], failAt === 4 ? 'writeFile' : 'mkdir');
+      assert.deepEqual(await readdir(parent), [], `step ${failAt}: the folders made below it are gone, the parent stays`);
+    }
   });
 
   it('treats any failed move onto an existing entry as taken (EPERM on Windows) and keeps it', async () => {
@@ -590,20 +586,31 @@ describe('a move that fails at one step takes back everything', () => {
     await assert.rejects(importLegacyCase(source, t, { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === 'move-failed' && (e as Error).message.startsWith(`${t} (ENOSPC)`));
   });
 
-  it('does not take a parent another process made meanwhile for its own', async () => {
-    const parent = join(root, 'race-parent');
-    const s = steps({ failAt: 2, code: 'ENOSPC' });
-    const real = s.fs.mkdir;
-    const fs: MoveFs = {
-      ...s.fs,
-      mkdir: async (p, o) => {
-        // Another process makes the parent between the look and mkdir.
-        if (o.recursive === true) await mkdir(parent);
-        return real(p, o);
-      },
-    };
-    await assert.rejects(importLegacyCase(source, join(parent, 'a', 'b'), { fs }));
-    assert.deepEqual(await readdir(parent), [], 'the folders the run made are gone, the parent of the other process stays');
+  it('does not take a folder another process made meanwhile for its own, nor anything above it', async () => {
+    const levels = ['race-top', 'a', 'b'];
+    // Another process makes the folder at one level right before the run
+    // would: from that level up everything stays, below it all is removed.
+    for (const at of [0, 1, 2]) {
+      const top = await mkdtemp(join(root, 'race-parent-'));
+      // The marker cannot be written, so the claim takes its folders back.
+      const s = steps();
+      const real = s.fs.mkdir;
+      let made = 0;
+      const fs: MoveFs = {
+        ...s.fs,
+        mkdir: async (p, o) => {
+          if (made === at) await mkdir(p);
+          made += 1;
+          return real(p, o);
+        },
+        writeFile: async () => {
+          throw fsError('ENOSPC');
+        },
+      };
+      await assert.rejects(importLegacyCase(source, join(top, ...levels), { fs }), (e: unknown) => (e as { reason?: string }).reason === 'move-failed');
+      const foreign = join(top, ...levels.slice(0, at + 1));
+      assert.deepEqual(await readdir(foreign), [], `level ${at}: the other process's folder stays, the folders the run made in it are gone`);
+    }
   });
 
   it('lets exactly one of two runs started at the same time write the target', async () => {
@@ -677,7 +684,7 @@ describe('a move that is stopped', () => {
       for (const at of points) {
         for (const userMade of [false, true]) {
           const t = await target(`signal-${signal}-${at}-${userMade ? 'user' : 'new'}`, userMade);
-          assert.equal(await stopChild(t, at, signal), code, `${signal} at step ${at}`);
+          assert.equal(await stopChild(t, stepIn(at, userMade), signal), code, `${signal} at step ${at}`);
           await targetAsBefore(t, userMade);
         }
       }
@@ -704,7 +711,7 @@ describe('a move that is stopped', () => {
     for (const at of places()) {
       for (const userMade of [false, true]) {
         const t = await target(`signal-done-${at}-${userMade ? 'user' : 'new'}`, userMade);
-        const r = await stopChildAfter(t, at, 'SIGINT');
+        const r = await stopChildAfter(t, stepIn(at, userMade), 'SIGINT');
         assert.equal(r.code, 130, `step ${at}: ${r.err}`);
         // Never part of a case without its marker; nothing is left.
         await targetAsBefore(t, userMade);

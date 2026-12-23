@@ -104,7 +104,7 @@ function placementFails(): MoveFs {
     throw e;
   };
   return {
-    mkdir: async (p, o) => mkdir(p, o),
+    mkdir: async (p, o) => void (await mkdir(p, o)),
     writeFile: async (p, d, o) => writeFile(p, d, o),
     rename: async (a, b) => full(a, b),
     link: async (a, b) => full(a, b),

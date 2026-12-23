@@ -41,7 +41,7 @@ export function stepFs(stop: number | string, failSync: number, after = false): 
     run();
   };
   return {
-    mkdir: async (p, o) => step('mkdir', () => mkdir(p, o)),
+    mkdir: async (p, o) => step('mkdir', async () => void (await mkdir(p, o))),
     writeFile: async (p, d, o) => step('writeFile', () => writeFile(p, d, o)),
     rename: async (a, b) => step('rename', () => rename(a, b)),
     link: async (a, b) => step('link', () => link(a, b)),

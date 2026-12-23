@@ -308,7 +308,7 @@ describe('the claim on a target', () => {
   function beforeMarker(hook: (path: string) => Promise<void>): MoveFs {
     let first = true;
     return {
-      mkdir: async (p, o) => mkdir(p, o),
+      mkdir: async (p, o) => void (await mkdir(p, o)),
       writeFile: async (p, d, o) => {
         if (first && basename(p) === '.incomplete') {
           first = false;
