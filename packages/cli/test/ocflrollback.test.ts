@@ -332,7 +332,7 @@ describe('a move that fails at one step takes back everything', () => {
     assert.equal(e1?.reason, 'foreign-left', e1?.message);
     assert.match(e1?.message ?? '', /ocfl\/user\.txt/u);
     assert.equal(await readFile(join(into, 'ocfl', 'user.txt'), 'utf8'), 'mine', 'the other file stays byte for byte');
-    assert.deepEqual(await readdir(into), ['ocfl'], 'everything the run made is gone, the marker too');
+    assert.deepEqual((await readdir(into)).sort(), ['.incomplete', 'ocfl'], 'everything the run made is gone, only the marker stays with it');
     assert.deepEqual(await readdir(join(into, 'ocfl')), ['user.txt']);
     // A placed file someone wrote to after the move.
     const changed = await target('changed-placed', false);
@@ -345,7 +345,7 @@ describe('a move that fails at one step takes back everything', () => {
     const e2 = await importLegacyCase(source, changed, { fs: b.fs }).then(() => undefined, (e: unknown) => e as Error & { reason?: string });
     assert.equal(e2?.reason, 'foreign-left', e2?.message);
     assert.match(await readFile(join(changed, 'AKTE.txt'), 'utf8'), /note of someone else/u, 'the changed file stays');
-    assert.deepEqual(await readdir(changed), ['AKTE.txt']);
+    assert.deepEqual((await readdir(changed)).sort(), ['.incomplete', 'AKTE.txt']);
     await sourceIntact();
   });
 
@@ -478,7 +478,7 @@ describe('a move that fails at one step takes back everything', () => {
       assert.equal(e?.reason, 'foreign-left', e?.message);
       assert.match(e?.message ?? '', /AKTE\.txt/u);
       assert.equal(await readFile(join(t, 'AKTE.txt'), 'utf8'), akte, 'the changed file stays byte for byte');
-      assert.deepEqual(await readdir(t), ['AKTE.txt']);
+      assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'AKTE.txt']);
     }
     await sourceIntact();
   });
@@ -540,7 +540,8 @@ describe('a move that fails at one step takes back everything', () => {
 
   it('keeps, where a rename gives new numbers, what someone else put in or put in its place', async () => {
     const at = 'AKTE.txt';
-    for (const what of ['file-in-folder', 'replaced-file', 'changed-later'] as const) {
+    const inFolder = '0=ocfl_1.1';
+    for (const what of ['file-in-folder', 'changed-in-folder', 'replaced-file', 'changed-later'] as const) {
       const t = await target(`renumbered-foreign-${what}`, false);
       const base = steps();
       const fs = renumberingFs(base.fs, true);
@@ -549,6 +550,8 @@ describe('a move that fails at one step takes back everything', () => {
       fs.rename = async (a, b) => {
         await real(a, b);
         if (what === 'file-in-folder' && basename(b) === 'ocfl') await writeFile(join(b, 'user.txt'), 'mine');
+        // Changed before the new numbers are recorded.
+        if (what === 'changed-in-folder' && basename(b) === 'ocfl') await appendFile(join(b, inFolder), 'note of someone else');
         if (what === 'replaced-file' && basename(b) === at) {
           await rm(b);
           await writeFile(b, 'mine');
@@ -564,7 +567,11 @@ describe('a move that fails at one step takes back everything', () => {
       };
       const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
       assert.equal(e?.reason, 'foreign-left', `${what}: ${e?.message}`);
-      assert.deepEqual(await readdir(t), [what === 'file-in-folder' ? 'ocfl' : at], what);
+      assert.deepEqual((await readdir(t)).sort(), ['.incomplete', what.endsWith('in-folder') ? 'ocfl' : at], what);
+      if (what === 'changed-in-folder') {
+        assert.deepEqual(await readdir(join(t, 'ocfl')), [inFolder]);
+        assert.match(await readFile(join(t, 'ocfl', inFolder), 'utf8'), /note of someone else$/u);
+      }
       if (what === 'file-in-folder') assert.deepEqual(await readdir(join(t, 'ocfl')), ['user.txt']);
       if (what === 'replaced-file') assert.equal(await readFile(join(t, at), 'utf8'), 'mine');
       if (what === 'changed-later') assert.match(await readFile(join(t, at), 'utf8'), /X$/u);
@@ -602,7 +609,7 @@ describe('a move that fails at one step takes back everything', () => {
       };
       const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
       assert.equal(e?.reason, 'foreign-left', `${how}: ${e?.message}`);
-      assert.deepEqual(await readdir(t), ['AKTE.txt'], `${how}: the copy is not the run's and stays`);
+      assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'AKTE.txt'], `${how}: the copy is not the run's and stays`);
     }
     await sourceIntact();
   });
@@ -644,10 +651,168 @@ describe('a move that fails at one step takes back everything', () => {
           lstatSync: (p) => disguise(p, lstatSync(p, { bigint: true })),
         };
         const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
-        assert.equal(e?.reason, 'exists', `${kind}, ${differs}: ${e?.message}`);
+        // After a link both names have the same file number if the step went
+        // through, so an entry with that number may be the run's: the
+        // marker stays. After a rename the old name shows it is not.
+        const unsure = kind === 'link' && (differs === 'size' || differs === 'mtimeNs');
+        assert.equal(e?.reason, unsure ? 'foreign-left' : 'exists', `${kind}, ${differs}: ${e?.message}`);
         assert.equal(await readFile(place, 'utf8'), 'USER FILE', `${kind}, ${differs}`);
-        assert.deepEqual(await readdir(t), ['AKTE.txt'], `${kind}, ${differs}`);
+        assert.deepEqual((await readdir(t)).sort(), unsure ? ['.incomplete', 'AKTE.txt'] : ['AKTE.txt'], `${kind}, ${differs}`);
       }
+    }
+    await sourceIntact();
+  });
+
+  it('keeps the marker whenever it cannot tell that nothing of its own is left', async () => {
+    // A rename that went through but reported an error, with one more fault
+    // each: together they hide from the run what became of its entry.
+    const tryMove = async (name: string, change: (fs: MoveFs, t: string) => MoveFs, renumber = false): Promise<{ t: string; reason: string | undefined; message: string; state: string }> => {
+      const t = await target(`unsure-${name}`, false);
+      const base = steps();
+      const fs = change(renumber ? renumberingFs(base.fs, true) : base.fs, t);
+      const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+      return { t, reason: e?.reason, message: e?.message ?? '', state: await neverPartWithoutMarker(t) };
+    };
+    const lie = (fs: MoveFs, which: string): MoveFs => ({
+      ...fs,
+      rename: async (a, b) => {
+        await fs.rename(a, b);
+        if (basename(b) === which) throw fsError('EIO');
+      },
+    });
+    // The first removal comes after everything is placed.
+    const failRm = (fs: MoveFs): MoveFs => {
+      let failed = false;
+      return {
+        ...fs,
+        rm: async (p, o) => {
+          if (failed) return fs.rm(p, o);
+          failed = true;
+          throw fsError('ENOSPC');
+        },
+      };
+    };
+    // The old name cannot be read: not "taken by someone else". The entry
+    // still has its number, so it is taken back.
+    const old = await tryMove('old-name', (fs) => {
+      const g = lie(fs, 'ocfl');
+      return { ...g, lstat: async (p) => (p.includes('.ptp-move-') && basename(p) === 'ocfl' && !(await exists(p)) ? Promise.reject(fsError('EIO')) : g.lstat(p)) };
+    });
+    assert.equal(old.reason, 'move-failed', old.message);
+    assert.equal(old.state, 'none');
+    // A new number and an error at once: the entry cannot be recognised.
+    for (const which of ['ocfl', 'case.json']) {
+      const r = await tryMove(`renumbered-${which}`, (fs) => lie(fs, which), true);
+      assert.equal(r.reason, 'foreign-left', r.message);
+      assert.ok(r.message.includes(which), r.message);
+      assert.equal(r.state, 'marked');
+      assert.ok(await exists(join(r.t, which)), 'left in place');
+    }
+    // The new number could not be recorded: the entry, or a folder in it,
+    // or the old name could not be read right after the rename.
+    for (const what of ['entry', 'folder', 'old-name'] as const) {
+      const r = await tryMove(`record-${what}`, (fs, t) => {
+        // A folder that cannot be listed fails the move by itself.
+        const g = what === 'folder' ? fs : failRm(fs);
+        return {
+          ...g,
+          lstatSync: (p) => {
+            if (what === 'entry' ? p === join(t, 'ocfl') : what === 'old-name' && p.includes('.ptp-move-')) throw fsError('EIO');
+            return g.lstatSync(p);
+          },
+          readdirSync: (p) => {
+            if (what === 'folder' && basename(p) === 'ocfl') throw fsError('EIO');
+            return g.readdirSync(p);
+          },
+        };
+      }, true);
+      assert.equal(r.reason, 'foreign-left', `${what}: ${r.message}`);
+      assert.equal(r.state, 'marked', what);
+    }
+    // The change time is coarser at the new name (exFAT might do that).
+    const coarse = await tryMove('coarse', (fs, t) => {
+      const g = failRm(fs);
+      const seen = (p: string, info: BigIntStats): BigIntStats => {
+        if (p === join(t, 'AKTE.txt')) info.mtimeNs -= 1_000_000_000n;
+        return info;
+      };
+      return { ...g, lstat: async (p) => seen(p, await g.lstat(p)), lstatSync: (p) => seen(p, g.lstatSync(p)) };
+    }, true);
+    assert.equal(coarse.reason, 'foreign-left', coarse.message);
+    assert.equal(coarse.state, 'marked');
+    // While taking back, an entry cannot be read any more: it may be there.
+    const unread = await tryMove('unread', (fs, t) => {
+      let back = false;
+      const g = failRm(fs);
+      return {
+        ...g,
+        rm: async (p, o) => {
+          back = true;
+          return g.rm(p, o);
+        },
+        lstat: async (p) => (back && p === join(t, 'case.json') ? Promise.reject(fsError('EIO')) : g.lstat(p)),
+      };
+    });
+    assert.equal(unread.reason, 'foreign-left', unread.message);
+    assert.match(unread.message, /case\.json/u);
+    assert.deepEqual((await readdir(unread.t)).sort(), ['.incomplete', 'case.json']);
+    await sourceIntact();
+  });
+
+  it('never moves onto a name it cannot read', async () => {
+    const t = await target('unreadable-name', false);
+    const s = steps();
+    let asked = 0;
+    const fs: MoveFs = {
+      ...s.fs,
+      lstat: async (p) => {
+        if (p !== join(t, 'ocfl')) return s.fs.lstat(p);
+        asked += 1;
+        if (asked > 1) return s.fs.lstat(p);
+        // An empty folder of someone else, which a rename would replace.
+        await mkdir(p);
+        throw fsError('EIO');
+      },
+    };
+    const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+    assert.equal(e?.reason, 'foreign-left', e?.message);
+    assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'ocfl']);
+    assert.deepEqual(await readdir(join(t, 'ocfl')), [], 'the other folder stays, empty as it was');
+    await sourceIntact();
+  });
+
+  it('keeps an entry of another kind, or with a number one apart, in place of a placed folder', async () => {
+    for (const what of ['file', 'number'] as const) {
+      const t = await target(`other-kind-${what}`, false);
+      const place = join(t, 'ocfl');
+      const base = steps();
+      let own: BigIntStats | undefined;
+      let swapped = false;
+      // Beyond 2^53, so numbers one apart look alike as plain numbers.
+      const big = (p: string, info: BigIntStats): BigIntStats => {
+        if (basename(p) !== 'ocfl') return info;
+        info.ino = (1n << 60n) + (swapped && what === 'number' && p === place ? 1n : 0n);
+        if (swapped && p === place && own !== undefined) info.dev = own.dev;
+        return info;
+      };
+      const fs: MoveFs = {
+        ...base.fs,
+        lstat: async (p) => big(p, await base.fs.lstat(p)),
+        lstatSync: (p) => big(p, base.fs.lstatSync(p)),
+        rm: async (p, o) => {
+          if (swapped) return base.fs.rm(p, o);
+          own = await lstat(place, { bigint: true });
+          await rm(place, { recursive: true });
+          if (what === 'file') await writeFile(place, 'USER FILE');
+          else await mkdir(place);
+          swapped = true;
+          throw fsError('ENOSPC');
+        },
+      };
+      const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+      assert.equal(e?.reason, 'foreign-left', `${what}: ${e?.message}`);
+      assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'ocfl'], what);
+      assert.equal((await lstat(place)).isFile(), what === 'file', what);
     }
     await sourceIntact();
   });
@@ -657,6 +822,10 @@ describe('a move that fails at one step takes back everything', () => {
     const at = (n: string): string => join(dir, n);
     const now = (n: string): boolean => lstatSync(at(n), { throwIfNoEntry: false }) !== undefined;
     // Not awaited before looking: a step still running would not show yet.
+    // A step handed to the system's worker threads may be done by chance
+    // when it is looked at, but it still counts as a running request then.
+    const running = (): number => process.getActiveResourcesInfo().filter((r) => r.startsWith('FSReq')).length;
+    const idle = running();
     const waits: Promise<unknown>[] = [NODE_MOVE_FS.mkdir(at('d'), {})];
     assert.ok(now('d'), 'mkdir');
     waits.push(NODE_MOVE_FS.writeFile(at('f'), 'x', { flag: 'wx', mode: 0o644 }));
@@ -671,6 +840,7 @@ describe('a move that fails at one step takes back everything', () => {
     assert.ok(!now('d'), 'rmdir');
     waits.push(NODE_MOVE_FS.rm(at('f'), { force: true }));
     assert.ok(!now('f'), 'rm');
+    assert.equal(running(), idle, 'no step was handed to a worker thread');
     await Promise.all(waits);
   });
 
@@ -724,7 +894,7 @@ describe('a move that fails at one step takes back everything', () => {
     const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
     assert.equal(e?.reason, 'foreign-left', e?.message);
     assert.equal(await readFile(join(t, 'AKTE.txt'), 'utf8'), 'USER FILE');
-    assert.deepEqual(await readdir(t), ['AKTE.txt']);
+    assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'AKTE.txt']);
     await sourceIntact();
   });
 
@@ -889,7 +1059,7 @@ describe('a move that is stopped', () => {
     assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine', 'the other file stays');
     assert.deepEqual(await readdir(join(t, 'ocfl')), ['user.txt'], 'what the run made in the folder is gone, the folder with the other file stays');
     assert.equal(await readFile(join(t, 'AKTE.txt'), 'utf8'), akte, 'the changed file stays byte for byte');
-    assert.deepEqual((await readdir(t)).sort(), ['AKTE.txt', 'ocfl'], 'everything else the run made is gone, the marker too');
+    assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'AKTE.txt', 'ocfl'], 'everything else the run made is gone, the marker stays');
     assert.match(r.err, /left in .*AKTE\.txt/u, 'the entries left are named');
     assert.match(r.err, /ocfl\/user\.txt/u);
     await sourceIntact();
@@ -903,6 +1073,16 @@ describe('a move that is stopped', () => {
     assert.equal(r.code, 130, r.err);
     assert.equal(r.err, '', 'nothing is taken for an entry of someone else');
     await targetAsBefore(t, false);
+    await sourceIntact();
+  });
+
+  it('keeps the marker on a signal when a placed entry cannot be read any more', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const t = await target('signal-unread', false);
+    const child = spawn(process.execPath, [CHILD, source, t, 'rm', '0', 'unread'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = await stopAndWait(child, 'rm (unreadable entry)', 'SIGINT');
+    assert.equal(r.code, 130, r.err);
+    assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'case.json']);
+    assert.match(r.err, /left in .*case\.json/u);
     await sourceIntact();
   });
 
@@ -936,7 +1116,7 @@ describe('a move that is stopped', () => {
       });
       assert.equal(r.code, 130, r.err);
       assert.equal(await readFile(join(t, name), 'utf8'), 'USER FILE', `step ${at}: ${name} stays`);
-      assert.deepEqual(await readdir(t), [name], `step ${at}`);
+      assert.deepEqual((await readdir(t)).sort(), ['.incomplete', name].sort(), `step ${at}`);
       assert.match(r.err, new RegExp(`left in .*${name.replace('.', '\\.')}`, 'u'));
     }
     await sourceIntact();
@@ -1025,6 +1205,12 @@ describe('an opening into a target that cannot take the copy', () => {
   });
 });
 
+/** Fixed words of the message that taking back did not finish, so a wrong language shows. */
+const STUCK = {
+  de: /^Abgebrochen\. Das Zurücknehmen ist nicht ganz gelungen; die Markierung \.incomplete bleibt, .* Dort können Inhalte der Akte .* entschlüsselte\.$/mu,
+  en: /^Stopped\. Taking back did not fully work; the marker \.incomplete stays, .* Contents of the case .* decrypted\.$/mu,
+} as const;
+
 describe('an opening that is stopped', () => {
   it('takes the claim back, gives the case lock free and says whether the opening was recorded', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
     const plain = join(root, 'stop-plain');
@@ -1069,8 +1255,8 @@ describe('an opening that is stopped', () => {
       });
       assert.equal(r.code, 130, r.err);
       assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine', 'the other file stays');
-      assert.deepEqual(await readdir(t), ['ocfl'], 'everything the run made is gone, the marker too');
-      const said = lang === 'en' ? /Stopped\. What the tool had made was taken back\. It did not make these entries in .* so they stay where they are: ocfl\/user\.txt/u : /Abgebrochen\. Was das Werkzeug angelegt hatte, wurde zurückgenommen\. Diese Einträge in .* bleiben deshalb liegen: ocfl\/user\.txt/u;
+      assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'ocfl'], 'everything the run made is gone, the marker stays');
+      const said = lang === 'en' ? /^Stopped\. For these entries in .* so they stay where they are: ocfl\/user\.txt\. Contents of the case .* decrypted\. The marker \.incomplete stays/mu : /^Abgebrochen\. Bei diesen Einträgen in .* bleiben deshalb liegen: ocfl\/user\.txt\. Dort können Inhalte der Akte .* entschlüsselte\. Die Markierung \.incomplete bleibt/mu;
       assert.match(r.err, said, r.err);
     }
   });
@@ -1083,7 +1269,7 @@ describe('an opening that is stopped', () => {
     });
     assert.equal(r.code, 130, r.err);
     assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine');
-    assert.match(r.err, /Stopped\. What the tool had made was taken back\. .* ocfl\/user\.txt/u, r.err);
+    assert.match(r.err, /Stopped\. For these entries in .* ocfl\/user\.txt/u, r.err);
     await sourceIntact();
   });
 
@@ -1108,6 +1294,7 @@ describe('an opening that is stopped', () => {
       if (k === 0) assert.equal(state, 'none', 'with nothing failing, everything is taken back');
       // The user is told that the marker stays exactly when it does.
       assert.equal(r.err.includes(cliMessages(lang).caseStopIncomplete(t)), state === 'marked', `removal ${k}: ${r.err}`);
+      if (state === 'marked') assert.match(r.err, STUCK[lang], r.err);
       if (state === 'marked') marked += 1;
       assert.equal(await exists(join(locked, '.lock')), false);
     }
@@ -1131,6 +1318,7 @@ describe('an opening that is stopped', () => {
       assert.equal(r.code, 130, r.err);
       assert.deepEqual((await readdir(t)).sort(), k === 0 ? [left] : ['.incomplete', left].sort());
       assert.equal(r.err.trim(), k === 0 ? '' : cliMessages(lang).caseStopIncomplete(t));
+      if (k !== 0) assert.match(r.err, STUCK[lang], r.err);
     }
   });
 });

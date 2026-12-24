@@ -14,7 +14,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { pinAt, readPin, writePin } from '../src/casesign.ts';
-import { refusing } from './support/busyfs.ts';
+import type { LockFs } from '../src/filelock.ts';
+import { PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
 
 let root = '';
 before(async () => {
@@ -55,7 +56,7 @@ describe('storing a pin while files are busy', () => {
         const { dir, env } = await folder();
         const busy = refusing(code, { [name]: Infinity });
         await assert.rejects(writePin('new', [], pin, env, false, busy.fs), (e: NodeJS.ErrnoException) => e.code === code && !/locked by another run/u.test(e.message));
-        assert.ok(busy.waits() > 0 && busy.waits() <= 100, `bounded: ${busy.waits()}`);
+        assert.ok(busy.waited() >= 800 && busy.waited() <= 1500, `about a second: ${busy.waited()} ms`);
         assert.deepEqual(await readdir(dir), [STORE]);
         assert.equal((await readPin('old', [], env)).pin?.fingerprint, 'ptp-fp1-old');
         assert.equal((await readPin('new', [], env)).pin, undefined);
@@ -73,6 +74,43 @@ describe('storing a pin while files are busy', () => {
     }
   });
 
+  it('removes the new file when writing it fails half way', async () => {
+    const { dir, env } = await folder();
+    const fs: LockFs = {
+      ...PATIENT_FS,
+      create: async (path, text, mode) => {
+        await PATIENT_FS.create(path, path.endsWith('.tmp') ? text.slice(0, 5) : text, mode);
+        if (path.endsWith('.tmp')) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+      },
+    };
+    await assert.rejects(writePin('new', [], pin, env, false, fs), { code: 'ENOSPC' });
+    assert.deepEqual(await readdir(dir), [STORE]);
+    assert.equal((await readPin('old', [], env)).pin?.fingerprint, 'ptp-fp1-old');
+  });
+
+  it('writes a text of its own into the lock each time', async () => {
+    const { env } = await folder();
+    const texts: string[] = [];
+    const fs: LockFs = {
+      ...PATIENT_FS,
+      create: async (path, text, mode) => {
+        if (path.endsWith('.lock')) texts.push(text);
+        await PATIENT_FS.create(path, text, mode);
+      },
+    };
+    await writePin('new', [], pin, env, false, fs);
+    await writePin('new', [], pin, env, false, fs);
+    assert.equal(new Set(texts).size, 2);
+  });
+
+  it('never takes a lock it cannot look at for an old one', async () => {
+    const { env } = await folder();
+    const seen = vanishing();
+    await writePin('new', [], pin, env, false, seen.fs);
+    // Only the run's own lock was removed, at the end.
+    assert.deepEqual(seen.steps, ['wait', 'remove']);
+  });
+
   it('waits out a short refusal when it removes the new file after a failed rename', async () => {
     const { dir, env } = await folder();
     const busy = refusing('EPERM', { rename: Infinity, 'remove tmp': 3 });
@@ -86,11 +124,13 @@ describe('storing a pin while files are busy', () => {
     await assert.rejects(writePin('new', [], pin, env, false, busy.fs), /refused, rename/u);
   });
 
-  it('counts a stored pin as stored when only the lock stays, and a later run clears it', async () => {
+  it('counts a stored pin as stored when only the lock stays, and another process clears it later', async () => {
     const { dir, env } = await folder();
     await writePin('new', [], pin, env, false, refusing('EPERM', { 'remove lock': Infinity }).fs);
     assert.equal((await readPin('new', [], env)).pin?.fingerprint, 'ptp-fp1-new');
     assert.deepEqual(await readdir(dir), [STORE, LOCK]);
+    // As a lock of another process: this one would know its own.
+    await writeFile(join(dir, LOCK), '1');
     const past = new Date(Date.now() - 60_000);
     await utimes(join(dir, LOCK), past, past);
     // Removing the old lock may be refused for a moment too.

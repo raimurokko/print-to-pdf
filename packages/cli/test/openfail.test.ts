@@ -20,10 +20,12 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, custodyFileName, custodyStampFolder, evidenceForCapture, type Capture } from '@print-to-pdf/core';
+import { withCaseLock } from '../src/casejournal.ts';
 import { cliMessages } from '../src/messages.ts';
 import type { MoveFs } from '../src/ocflcase.ts';
 import { moveFailedError, run, type RunHooks } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
+import { refusing } from './support/busyfs.ts';
 
 let root = '';
 let env: NodeJS.ProcessEnv = {};
@@ -248,13 +250,31 @@ describe('an opening that is stopped', () => {
   });
 });
 
+describe('a lock file the command could not delete', () => {
+  it('is named at the end, in the language of the command, and the result stands', async () => {
+    const locked = await lockedCase();
+    for (const lang of ['de', 'en'] as const) {
+      const elsewhere = fresh(`left-lock-${lang}`);
+      await mkdir(elsewhere);
+      // A step inside the command whose lock cannot be removed.
+      const pause = async (point: string): Promise<void> => {
+        if (point === 'open-claimed') await withCaseLock(elsewhere, async () => undefined, refusing('EPERM', { 'remove lock': Infinity }).fs);
+      };
+      const r = await cli(['case', 'open', locked, fresh(`left-lock-copy-${lang}`), '--passphrase', 'env:PP'], { pause }, lang);
+      // Every real lock in the command was free; only this one is named.
+      assert.equal(r.code, 0, r.text);
+      assert.deepEqual(r.text.split('\n').filter((l) => l.includes('.lock')), [cliMessages(lang).lockLeft(join(elsewhere, '.lock'))]);
+    }
+  });
+});
+
 describe('words for entries a failed move or opening leaves in place', () => {
-  it('say that they stay because the tool did not make them (or they were changed)', () => {
+  it('say why they stay, that they may be decrypted contents of the case, and that the marker stays', () => {
     const en = cliMessages('en').caseProblem('foreign-left', 'copy/mine.txt');
-    assert.match(en, /did not make these entries \(or they were changed since\), so they stay where they are: copy\/mine\.txt/u);
+    assert.match(en, /made by someone else, changed since, or not readable\), so they stay where they are: copy\/mine\.txt\. .* decrypted\. The marker \.incomplete stays/u);
     assert.doesNotMatch(en, /What the tool had put into the target was taken back: /u, 'not a claim that everything was taken back');
     const de = cliMessages('de').caseProblem('foreign-left', 'copy/mine.txt');
-    assert.match(de, /Diese Einträge hat es nicht angelegt \(oder sie wurden seitdem geändert\); sie bleiben deshalb liegen: copy\/mine\.txt/u);
+    assert.match(de, /von jemand anderem angelegt, seitdem geändert oder nicht lesbar\); sie bleiben deshalb liegen: copy\/mine\.txt\. .* entschlüsselte\. Die Markierung \.incomplete bleibt/u);
   });
 });
 

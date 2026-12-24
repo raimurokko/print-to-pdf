@@ -136,6 +136,8 @@ export interface CliMessages {
   readonly pinFileDamaged: (file: string) => string;
   readonly confirmedCapture: (captureId: string, at: string, stamped: boolean) => string;
   readonly pinNotStored: (file: string, why: string) => string;
+  /** At the end of a command: a lock file of its own could not be removed. */
+  readonly lockLeft: (file: string) => string;
   readonly pendingFinished: (outcome: 'finished' | 'dropped') => string;
   readonly destroyUnsigned: (why: string) => string;
   readonly openReplacedWarning: string;
@@ -182,7 +184,7 @@ export interface CliMessages {
   readonly caseOpenNoCopy: (target: string) => string;
   /** After a recorded opening was stopped by a signal: no copy, and no reason follows. */
   readonly caseOpenStoppedNoCopy: (target: string) => string;
-  /** On a stop signal: entries in the target the tool did not make (or that changed) stay and are named. */
+  /** On a stop signal: entries in the target that are not provably the tool's own stay and are named; the marker stays, too. */
   readonly caseStopLeft: (target: string, left: readonly string[]) => string;
   /** On a stop signal: taking back could not finish, the marker stays. */
   readonly caseStopIncomplete: (target: string) => string;
@@ -595,6 +597,7 @@ const de: CliMessages = {
   signedRecipients: (names) => `      Die Signatur deckt diese Empfänger ab – bitte prüfen, ob es Ihre sind: ${names}`,
   pinFileDamaged: (file) => `Achtung: Die Datei mit den gemerkten Fingerabdrücken ist beschädigt oder gesperrt: ${file}. Bitte prüfen; bis dahin wird nichts in verschlüsselte Akten erfasst.`,
   confirmedCapture: (id, at, stamped) => `        bestätigt: Beleg ${id}, erfasst ${at}${stamped ? ', mit Zeitstempel' : ' – OHNE Zeitstempel'}`,
+  lockLeft: (file) => `Hinweis: Diese Sperrdatei ließ sich nicht löschen: ${file}. Am Ergebnis dieses Laufs ändert das nichts. Solange sie da ist, kann das Werkzeug melden, dass ein anderer Lauf arbeitet. Meist räumt ein späterer Lauf sie weg. Sonst löschen Sie die Datei selbst, wenn kein anderer Lauf mehr arbeitet.`,
   pinNotStored: (file, why) => `Hinweis: Der Beleg ist in der Akte, aber dieses Gerät konnte seinen letzten Stand nicht speichern (${file}: ${why}). Die Prüfung auf Zurückdrehen beginnt beim früheren Stand.`,
   pendingFinished: (o) => o === 'finished' ? 'Hinweis: Ein abgebrochener Schritt (z. B. reseal) war signiert und wurde jetzt zu Ende geführt.' : 'Hinweis: Ein Journal eines abgebrochenen Schritts passte nicht zur Akte (oder war nicht signiert) und wurde verworfen; an der Akte wurde nichts geändert.',
   destroyUnsigned: (why) => `Achtung: Notlöschung ohne Signatur (${SIGNATURE_DE[why] ?? why}). Später lässt sich nicht von einer gefälschten Löschung unterscheiden, dass Sie gelöscht haben.`,
@@ -672,7 +675,7 @@ const de: CliMessages = {
       incomplete: `Dieser Ordner ist als unfertig markiert (.incomplete): Dort schreibt gerade ein anderer Lauf, oder ein Lauf wurde hart beendet bzw. konnte nicht zurückgenommen werden. Er zählt nicht als Akte. Läuft dort nichts mehr, löschen Sie die Markierung .incomplete und was das Werkzeug dort angelegt hat (oder den ganzen Ordner, wenn er nur dafür da war), oder nehmen Sie einen neuen Ordner: ${detail}`,
       'storage-findings': `In der Ablage der Akte liegen Dateien, die zu keiner Zeile gehören oder die dieses Werkzeug dort nicht schreibt. Solange das so ist, nimmt die Akte nichts mehr an, damit so eine Datei nie wie ein Teil einer späteren Zeile aussieht. Die Akte bleibt lesbar und prüfbar; case check zeigt jede Datei mit ihrer Art. Weiterarbeiten können Sie in einer neuen Akte (case init), in der eine Notiz auf diese verweist. Betroffen: ${deLabels(detail)}`,
       'move-failed': `Umzug bzw. Öffnen ist gescheitert (z. B. keine Schreibrechte oder Laufwerk voll). Was das Werkzeug im Ziel abgelegt hatte, wurde zurückgenommen: ${detail}`,
-      'foreign-left': `Umzug bzw. Öffnen ist gescheitert. Was das Werkzeug angelegt hatte, wurde zurückgenommen. Diese Einträge hat es nicht angelegt (oder sie wurden seitdem geändert); sie bleiben deshalb liegen: ${detail}`,
+      'foreign-left': `Umzug bzw. Öffnen ist gescheitert. Das Werkzeug hat zurückgenommen, was sicher von ihm stammt. Bei diesen Einträgen ist das nicht sicher (von jemand anderem angelegt, seitdem geändert oder nicht lesbar); sie bleiben deshalb liegen: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen.`,
       'not-intact': `Die Akte ist nicht unversehrt (case check fehlgeschlagen); nichts wurde verschlüsselt: ${detail}`,
       encrypted: `Diese Akte ist verschlüsselt. Dieser Schritt geht nur in einer geöffneten Kopie (case open) oder, wo vorgesehen, mit dem Schlüssel der Akte: ${detail}`,
       legacy: `Diese Akte hat noch das ältere Ordner-Format. Sie lässt sich prüfen, aber nicht mehr ergänzen. Bitte zuerst in das neue Format umziehen: print-to-pdf case migrate ${detail} <neuer Ordner>`,
@@ -694,9 +697,9 @@ const de: CliMessages = {
   caseOpenRecorded: (action, seq) => `Das Öffnen steht jetzt im Protokoll der verschlüsselten Akte (Ereignis ${seq}: ${action}, signiert).`,
   caseOpenNoCopy: (target) => `Die offene Kopie konnte aber nicht angelegt werden (Grund folgt): ${target}`,
   caseOpenStoppedNoCopy: (target) => `Abgebrochen. Die offene Kopie wurde nicht angelegt: ${target}`,
-  caseStopIncomplete: (target) => `Abgebrochen. Das Zurücknehmen ist nicht ganz gelungen; die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen: ${target}`,
+  caseStopIncomplete: (target) => `Abgebrochen. Das Zurücknehmen ist nicht ganz gelungen; die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen: ${target}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte.`,
   caseStorageMissing: (folder) => `Der Speicherordner fehlt: ${folder}`,
-  caseStopLeft: (target, left) => `Abgebrochen. Was das Werkzeug angelegt hatte, wurde zurückgenommen. Diese Einträge in ${target} hat es nicht angelegt (oder sie wurden seitdem geändert); sie bleiben deshalb liegen: ${left.join(', ')}`,
+  caseStopLeft: (target, left) => `Abgebrochen. Bei diesen Einträgen in ${target} ist nicht sicher, dass sie vom Werkzeug stammen (von jemand anderem angelegt, seitdem geändert oder nicht lesbar); sie bleiben deshalb liegen: ${left.join(', ')}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen.`,
   caseOpenMaybeRecorded: (source) => `Abgebrochen. Das Öffnen steht womöglich schon im Protokoll der verschlüsselten Akte; eine offene Kopie wurde nicht angelegt. Prüfen mit: case check ${source}`,
   chainLeftoversSetAside: (files) => `Nicht in die Akte übernommen: Zeitstempel bzw. Signaturen, die zu keiner Zeile der Verwahrkette gehören (Rest eines abgebrochenen Laufs). Sie bleiben, wo sie sind: ${files.join(', ')}`,
   caseOpenNotRecorded: (why) => `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
@@ -1116,6 +1119,7 @@ const en: CliMessages = {
   signedRecipients: (names) => `      The signature covers these recipients – please check that they are yours: ${names}`,
   pinFileDamaged: (file) => `Warning: the file with the stored fingerprints is damaged or locked: ${file}. Please check it; until then nothing is captured into encrypted cases.`,
   confirmedCapture: (id, at, stamped) => `        confirmed: capture ${id}, captured ${at}${stamped ? ', with time-stamp' : ' – WITHOUT time-stamp'}`,
+  lockLeft: (file) => `Note: this lock file could not be deleted: ${file}. This does not change the result of this run. While the file is there, the tool may say that another run is at work. Usually a later run removes it. If not, delete the file yourself once no other run is at work.`,
   pinNotStored: (file, why) => `Note: the capture is in the case, but this device could not store its last state (${file}: ${why}). The roll-back check starts from the earlier state.`,
   pendingFinished: (o) => o === 'finished' ? 'Note: a step that was cut short (for example reseal) was signed and has now been finished.' : 'Note: a journal of a step that was cut short did not fit the case (or was not signed) and was dropped; nothing in the case was changed.',
   destroyUnsigned: (why) => `Warning: emergency destruction without a signature (${SIGNATURE_EN[why] ?? why}). Later nobody can tell it apart from a forged destruction.`,
@@ -1193,7 +1197,7 @@ const en: CliMessages = {
       incomplete: `This folder is marked as unfinished (.incomplete): another run is writing there, or a run was ended hard or could not be taken back. It does not count as a case. If nothing runs there any more, delete the .incomplete marker and what the tool put there (or the whole folder if it was only for this), or use a new folder: ${detail}`,
       'storage-findings': `The case's storage holds files that belong to no line, or files this tool does not write there. While it does, the case takes nothing more, so such a file can never look like part of a later line. The case stays readable and can be checked; case check shows each file and its kind. To go on, use a new case (case init) with a note that points to this one. Files: ${detail}`,
       'move-failed': `The move or opening failed (for example no permission to write, or the disk is full). What the tool had put into the target was taken back: ${detail}`,
-      'foreign-left': `The move or opening failed. What the tool had made was taken back. It did not make these entries (or they were changed since), so they stay where they are: ${detail}`,
+      'foreign-left': `The move or opening failed. The tool took back what is surely its own. For these entries that is not sure (made by someone else, changed since, or not readable), so they stay where they are: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. The marker .incomplete stays, and every command refuses the folder until you clean it up.`,
       'not-intact': `The case is not intact (case check failed); nothing was encrypted: ${detail}`,
       encrypted: `This case is encrypted. This step works only in an opened copy (case open) or, where provided, with the case's key: ${detail}`,
       legacy: `This case still has the older folder layout. It can be checked but no longer extended. Please move it to the new layout first: print-to-pdf case migrate ${detail} <new folder>`,
@@ -1215,9 +1219,9 @@ const en: CliMessages = {
   caseOpenRecorded: (action, seq) => `The opening is now in the log of the encrypted case (event ${seq}: ${action}, signed).`,
   caseOpenNoCopy: (target) => `But the open copy could not be made (reason below): ${target}`,
   caseOpenStoppedNoCopy: (target) => `Stopped. The open copy was not made: ${target}`,
-  caseStopIncomplete: (target) => `Stopped. Taking back did not fully work; the marker .incomplete stays, and every command refuses the folder until you clean it up: ${target}`,
+  caseStopIncomplete: (target) => `Stopped. Taking back did not fully work; the marker .incomplete stays, and every command refuses the folder until you clean it up: ${target}. Contents of the case from this run may be there; with case open they are decrypted.`,
   caseStorageMissing: (folder) => `The storage folder is missing: ${folder}`,
-  caseStopLeft: (target, left) => `Stopped. What the tool had made was taken back. It did not make these entries in ${target} (or they were changed since), so they stay where they are: ${left.join(', ')}`,
+  caseStopLeft: (target, left) => `Stopped. For these entries in ${target} it is not sure that the tool made them (made by someone else, changed since, or not readable), so they stay where they are: ${left.join(', ')}. Contents of the case from this run may be there; with case open they are decrypted. The marker .incomplete stays, and every command refuses the folder until you clean it up.`,
   caseOpenMaybeRecorded: (source) => `Stopped. The opening may already be in the log of the encrypted case; no open copy was made. Check with: case check ${source}`,
   chainLeftoversSetAside: (files) => `Not taken into the case: time-stamps or signatures that belong to no line of the chain of custody (left by a run that was stopped). They stay where they are: ${files.join(', ')}`,
   caseOpenNotRecorded: (why) => `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,

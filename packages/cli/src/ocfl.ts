@@ -165,7 +165,8 @@ async function finishObject(folder: string, stagingRoot: string, id?: string): P
 export async function withObjectLock<T>(stagingRoot: string, id: string, work: () => Promise<T>, fs: LockFs = NODE_LOCK_FS): Promise<T> {
   await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
   const lock = join(stagingRoot, `lock-${await ocflDigest(id)}`);
-  await takeLock(fs, lock, String(process.pid), 0o600, async (tries) => {
+  const held = `${process.pid} ${randomUUID()}`;
+  await takeLock(fs, lock, held, 0o600, async (tries) => {
     const age = await stat(lock).then((x) => Date.now() - x.mtimeMs, () => 0);
     if (age > 60_000) return true;
     if (tries > 400) throw new OcflError(`${id} is being changed by another run`);
@@ -174,7 +175,7 @@ export async function withObjectLock<T>(stagingRoot: string, id: string, work: (
   try {
     return await work();
   } finally {
-    await freeLock(fs, lock);
+    await freeLock(fs, lock, held);
   }
 }
 

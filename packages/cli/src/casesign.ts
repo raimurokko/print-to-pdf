@@ -538,8 +538,8 @@ export async function readPin(caseId: string, locations: readonly string[], env:
  *     rename. If that fails, the new file is removed again and the old
  *     store stays as it was.
  *   - A lock that cannot be removed does not turn a stored pin into an
- *     error, nor hide an earlier one: the next run removes it once it is
- *     30 seconds old, or reports why it cannot.
+ *     error, nor hide an earlier one (see freeLock); another process
+ *     removes it once it is 30 seconds old, or reports why it cannot.
  *   - Merged with what is stored: for the same fingerprint the further
  *     state and the "verified" mark are kept, so an older run never moves
  *     a pin back. Another fingerprint replaces the pin only when asked.
@@ -548,8 +548,9 @@ export async function writePin(caseId: string, locations: readonly string[], pin
   const file = pinFile(env);
   await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
   const lock = `${file}.lock`;
+  const held = `${process.pid} ${randomUUID()}`;
   // A lock older than 30 seconds is left over from a stopped run.
-  await takeLock(fs, lock, String(process.pid), 0o600, async (tries) => {
+  await takeLock(fs, lock, held, 0o600, async (tries) => {
     const age = await stat(lock).then((x) => Date.now() - x.mtimeMs, () => 0);
     if (age > 30_000) return true;
     if (tries > 200) throw new Error(`the pin file is locked by another run: ${lock}`);
@@ -570,7 +571,7 @@ export async function writePin(caseId: string, locations: readonly string[], pin
       throw error;
     }
   } finally {
-    await freeLock(fs, lock);
+    await freeLock(fs, lock, held);
   }
 }
 

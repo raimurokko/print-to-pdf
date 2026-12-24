@@ -42,6 +42,8 @@ import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
 import { addCustodyEvent, CustodyError, isPlainCase, listCustody, stampMissing, writeReceipt, type LineStamper } from './custody.ts';
+import type { Locale } from '@print-to-pdf/core';
+import { namingLeftLocks } from './filelock.ts';
 import { cliMessages } from './messages.ts';
 import { PlainSignError } from './plainsign.ts';
 import { createDevice, DeviceError, deviceFingerprint, devicePaths, readDeviceRecord, setActiveDevice, unlockDevice } from './device.ts';
@@ -250,15 +252,18 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   // only after the command has ended, so no step of any command can reach
   // the network outside it. Bad options are reported by runCommand.
   let proxy: Proxy | undefined;
+  let locale: Locale = 'de';
   try {
-    proxy = readOptions(argv, env).proxy;
+    ({ proxy, locale } = readOptions(argv, env));
   } catch {
     proxy = undefined;
   }
-  if (proxy === undefined) return runCommand(argv, env, streams, hooks);
+  // A lock file the command could not remove is named at its end.
+  const command = (): Promise<number> => namingLeftLocks((lock) => streams.err(cliMessages(locale).lockLeft(lock)), () => runCommand(argv, env, streams, hooks));
+  if (proxy === undefined) return command();
   const restore = installProxyFetch(proxy);
   try {
-    return await runCommand(argv, env, streams, hooks);
+    return await command();
   } finally {
     restore();
   }
@@ -294,8 +299,9 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   };
   if (options.json) io = { out: streams.err, err: streams.err };
   // What: Names the entries a move or an opening left in its target when it
-  //   was stopped by a signal (it did not make them, or they changed), and
-  //   says so when taking back could not finish (the marker stays).
+  //   was stopped by a signal (not provably its own, or changed), and says
+  //   so when a step of taking back failed ("incomplete"). Either way the
+  //   marker stays, and both messages say that.
   // Why: Taking back on Ctrl+C never removes them, so the user must learn
   //   what stays; the process ends right after, so it writes at once.
   // Security/quality: Written straight to the error output, nothing else.

@@ -12,7 +12,8 @@
  *     it, so a wait never ends in removing the new lock of another run.
  */
 
-import { rename, rm, writeFile } from 'node:fs/promises';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 
 /** The changing file steps around a lock, and the pause (replaced in tests). */
 export interface LockFs {
@@ -75,7 +76,9 @@ export async function whileBusy(fs: LockFs, step: () => Promise<void>): Promise<
  *   of tries so far.
  * Why: Every lock has its own rules for its age and for how long to wait.
  * Security/quality: `isStale` is asked again before every try to remove
- *   the lock (see the module comment).
+ *   the lock (see the module comment). A lock this process left itself is
+ *   cleared first (clearLeft); if that fails, its error is the reason, not
+ *   "another run". "text" must differ for every holder.
  */
 export async function takeLock(fs: LockFs, lock: string, text: string, mode: number, isStale: (tries: number) => Promise<boolean>): Promise<void> {
   for (let tries = 0, busy = 0; ; tries += 1) {
@@ -88,7 +91,14 @@ export async function takeLock(fs: LockFs, lock: string, text: string, mode: num
         continue;
       }
     }
-    if (await isStale(tries)) {
+    if (left.has(lock)) {
+      try {
+        await clearLeft(fs, lock);
+      } catch (error) {
+        await waitOrThrow(fs, error, busy);
+        busy += 1;
+      }
+    } else if (await isStale(tries)) {
       try {
         await fs.remove(lock);
       } catch (error) {
@@ -103,13 +113,64 @@ export async function takeLock(fs: LockFs, lock: string, text: string, mode: num
 }
 
 /**
- * What: Frees a lock this run holds.
+ * What: Frees a lock this process holds; "text" is what it wrote into it.
  * Why: Always the last step, after the work is done or has failed.
  * Security/quality: Never throws: a lock that cannot be removed must not
- *   turn finished work into an error, nor hide an earlier error. It goes
- *   stale by the rules of its lock, and the next run then removes it or
- *   reports why it cannot.
+ *   turn finished work into an error, nor hide an earlier error. It is not
+ *   passed over in silence either: the lock is remembered, so the next
+ *   takeLock in this process clears it, and the command names it at its end
+ *   if it is still there (see namingLeftLocks).
  */
-export async function freeLock(fs: LockFs, lock: string): Promise<void> {
-  await whileBusy(fs, () => fs.remove(lock)).catch(() => undefined);
+export async function freeLock(fs: LockFs, lock: string, text: string): Promise<void> {
+  try {
+    await whileBusy(fs, () => fs.remove(lock));
+  } catch {
+    left.set(lock, text);
+    leftInCommand.getStore()?.set(lock, fs);
+  }
+}
+
+/** Locks of this process that could not be removed, with what it wrote into them. */
+const left = new Map<string, string>();
+/** Of these, the ones left by the command that is running (commands may run side by side). */
+const leftInCommand = new AsyncLocalStorage<Map<string, LockFs>>();
+
+/**
+ * What: Removes a lock this process could not remove before; does nothing
+ *   if there is none, throws if it still cannot be removed.
+ * Why: Otherwise the process would take its own left lock for one of
+ *   another run.
+ * Security/quality: Only a lock that still holds exactly what this process
+ *   wrote goes (each holder writes a text of its own), never one another
+ *   run has put there since. The entry is taken out before the first wait,
+ *   so two calls at once can never both remove, one of them a new lock.
+ */
+async function clearLeft(fs: LockFs, lock: string): Promise<void> {
+  const text = left.get(lock);
+  if (text === undefined) return;
+  left.delete(lock);
+  try {
+    if ((await readFile(lock, 'utf8')) === text) await fs.remove(lock);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    left.set(lock, text);
+    throw error;
+  }
+}
+
+/**
+ * What: Runs one command and names, at its end, each lock it could not
+ *   remove and that is still there.
+ * Why: The next command may say that another run is at work; the user must
+ *   be able to tell why, and which file it is.
+ * Security/quality: Tries once more before it names a lock. Changes neither
+ *   the result nor the error of the command.
+ */
+export async function namingLeftLocks<T>(name: (lock: string) => void, command: () => Promise<T>): Promise<T> {
+  const mine = new Map<string, LockFs>();
+  try {
+    return await leftInCommand.run(mine, command);
+  } finally {
+    for (const [lock, fs] of mine) await clearLeft(fs, lock).catch(() => name(lock));
+  }
 }

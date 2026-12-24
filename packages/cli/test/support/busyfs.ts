@@ -3,16 +3,40 @@
  * Why: The short refusals of Windows (EPERM, EBUSY) cannot be brought about
  *   on demand, and tests must cover them on every system.
  * Security/quality: Every step not refused is the real one, so what is left
- *   on disk can be checked. Pauses are counted, not waited.
+ *   on disk can be checked. Pauses are counted, not waited; a refusal by
+ *   the system itself is waited out here, so it never uses up the tries a
+ *   test counts.
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import { type LockFs, NODE_LOCK_FS } from '../../src/filelock.ts';
 
 export type Step = 'create lock' | 'create tmp' | 'rename' | 'remove lock' | 'remove tmp';
 
+/** Repeats a real step while the system itself refuses it, for up to five seconds. */
+async function patient(step: () => Promise<void>): Promise<void> {
+  for (let i = 0; ; i += 1) {
+    try {
+      return await step();
+    } catch (error) {
+      if (!['EPERM', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '') || i >= 100) throw error;
+      await sleep(50);
+    }
+  }
+}
+
+/** The real steps, each waiting out refusals of the system itself; pauses of the run are not waited. */
+export const PATIENT_FS: LockFs = {
+  create: (path, text, mode) => patient(() => NODE_LOCK_FS.create(path, text, mode)),
+  rename: (from, to) => patient(() => NODE_LOCK_FS.rename(from, to)),
+  remove: (path) => patient(() => NODE_LOCK_FS.remove(path)),
+  wait: async () => undefined,
+};
+
 /** Refuses each named step as often as given, with the given error code. */
-export function refusing(code: string, times: Partial<Record<Step, number>>, onWait: () => Promise<void> = async () => undefined): { fs: LockFs; waits: () => number } {
+export function refusing(code: string, times: Partial<Record<Step, number>>, onWait: () => Promise<void> = async () => undefined): { fs: LockFs; waits: () => number; waited: () => number } {
   const left = { ...times };
   let waits = 0;
+  let waited = 0;
   const step = async (name: Step, real: () => Promise<void>): Promise<void> => {
     const n = left[name] ?? 0;
     if (n === 0) return real();
@@ -22,13 +46,39 @@ export function refusing(code: string, times: Partial<Record<Step, number>>, onW
   const kind = (path: string): 'lock' | 'tmp' => (path.endsWith('.tmp') ? 'tmp' : 'lock');
   return {
     waits: () => waits,
+    waited: () => waited,
     fs: {
-      create: (path, text, mode) => step(`create ${kind(path)}`, () => NODE_LOCK_FS.create(path, text, mode)),
-      rename: (from, to) => step('rename', () => NODE_LOCK_FS.rename(from, to)),
-      remove: (path) => step(`remove ${kind(path)}`, () => NODE_LOCK_FS.remove(path)),
-      wait: async () => {
+      create: (path, text, mode) => step(`create ${kind(path)}`, () => PATIENT_FS.create(path, text, mode)),
+      rename: (from, to) => step('rename', () => PATIENT_FS.rename(from, to)),
+      remove: (path) => step(`remove ${kind(path)}`, () => PATIENT_FS.remove(path)),
+      wait: async (ms) => {
         waits += 1;
+        waited += ms;
         await onWait();
+      },
+    },
+  };
+}
+
+/** Steps where the first try meets a lock that is gone right after; notes the pauses and removals that follow. */
+export function vanishing(): { fs: LockFs; steps: string[] } {
+  const steps: string[] = [];
+  let tries = 0;
+  return {
+    steps,
+    fs: {
+      ...PATIENT_FS,
+      create: async (path, text, mode) => {
+        tries += 1;
+        if (tries === 1) throw Object.assign(new Error('taken'), { code: 'EEXIST' });
+        await PATIENT_FS.create(path, text, mode);
+      },
+      remove: async (path) => {
+        steps.push('remove');
+        await PATIENT_FS.remove(path);
+      },
+      wait: async () => {
+        steps.push('wait');
       },
     },
   };

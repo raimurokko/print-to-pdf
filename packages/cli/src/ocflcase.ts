@@ -958,8 +958,9 @@ function looksAsRecorded(made: JournalEntry, info: BigIntStats): boolean {
 /**
  * What: Records every folder and file of the finished working folder (its
  *   marker excepted) before anything moves into the target.
- * Why: Taking back may only remove what this run made; a move keeps device
- *   and inode, so each entry can later be recognised in the target.
+ * Why: Taking back may only remove what this run made. A move usually
+ *   keeps device and inode, so each entry can later be recognised in the
+ *   target; where it does not, renewPlaced records the new number.
  * Security/quality: Links are recorded as what they are (lstat) and never
  *   followed.
  */
@@ -1005,12 +1006,14 @@ function madeByRun(journal: MoveJournal, rel: string, info: BigIntStats, moving?
  *   file by its place in the folder. Without this the run would not know
  *   its own entries again when it takes them back, and part of a decrypted
  *   case would stay without its marker.
- * Security/quality: Runs synchronously, straight after the step, so no stop
- *   signal can come between. A new number is taken only after a rename
- *   that reported success, onto a name that was free, once the old name is
- *   gone, and only for an entry that looks as recorded; entries that are
- *   not in the journal are never added. An entry that kept its number but
- *   changed is not recorded anew, so it still counts as someone else's.
+ * Security/quality: Runs synchronously, straight after a step that reported
+ *   success, so no stop signal can come between; after a step that went
+ *   through but reported an error, a signal can. A new number is taken only
+ *   after a rename counted as done (see placeEntry), once the old name is
+ *   provably gone, and only for an entry that looks as recorded; entries
+ *   that are not in the journal are never added. An entry that changed or
+ *   cannot be read is not recorded anew: taking back then leaves it, names
+ *   it and keeps the marker.
  */
 function renewPlaced(fs: MoveFs, journal: MoveJournal, from: string, to: string, name: string, renamed: boolean): void {
   const info = lstatOrNone(fs, to);
@@ -1020,7 +1023,7 @@ function renewPlaced(fs: MoveFs, journal: MoveJournal, from: string, to: string,
     journal.set(name, journalEntry(info));
     return;
   }
-  if (!renamed || lstatOrNone(fs, from) !== undefined) return;
+  if (!renamed || !goneSync(fs, from)) return;
   const renew = (rel: string, path: string): void => {
     const was = journal.get(rel);
     const now = lstatOrNone(fs, path);
@@ -1032,16 +1035,38 @@ function renewPlaced(fs: MoveFs, journal: MoveJournal, from: string, to: string,
 }
 
 /**
- * What: lstat, or nothing if there is no such entry (synchronous).
- * Why: "Not there" is an ordinary answer when an entry is looked for again.
- * Security/quality: Any other error counts as "not seen" too, so an entry
- *   that cannot be read is never recorded as the run's.
+ * What: lstat, or nothing if the entry is not there or cannot be read
+ *   (synchronous).
+ * Why: Only an entry that is seen can be recorded anew.
+ * Security/quality: "Nothing" does not mean that the name is free or the
+ *   entry gone; that is what goneSync and isGone are for.
  */
 function lstatOrNone(fs: MoveFs, path: string): BigIntStats | undefined {
   try {
     return fs.lstatSync(path);
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * What: Tells whether an error of lstat says that there is no such entry.
+ * Why: Any other error (a drive that does not answer, no permission) leaves
+ *   open what is there.
+ * Security/quality: In doubt an entry counts as still there, so nothing of
+ *   a case is forgotten and no name is taken for free.
+ */
+function isGone(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT';
+}
+
+/** Whether a name is provably free (synchronous; see isGone). */
+function goneSync(fs: MoveFs, path: string): boolean {
+  try {
+    fs.lstatSync(path);
+    return false;
+  } catch (error) {
+    return isGone(error);
   }
 }
 
@@ -1063,9 +1088,11 @@ const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISD
  *   into the target meanwhile; that file would be lost, or, if the run then
  *   failed, taken back as if it were the run's.
  * Security/quality: A name that is taken is reported as "exists" and the
- *   entry there is left as it is. Where the file system has no hard links
- *   (FAT, exFAT) a file is moved like a folder: onto a name that was free
- *   just before. Only an entry made in that same instant could be replaced
+ *   entry there is left as it is; but only if it is provably not the run's
+ *   own. In doubt the step's error is passed on, and taking back looks at
+ *   the entry (and keeps the marker if it cannot tell). Where the file
+ *   system has no hard links (FAT, exFAT) a file is moved like a folder:
+ *   onto a name that was free just before. Only an entry made in that same instant could be replaced
  *   then (for a folder only an empty one, as a rename never replaces a
  *   folder with content). Returns whether the entry was renamed (it may
  *   then have a new file number, see renewPlaced).
@@ -1080,14 +1107,25 @@ async function placeEntry(fs: MoveFs, from: string, to: string): Promise<boolean
   const landed = async (step: 'link' | 'rename'): Promise<boolean> => {
     const now = await fs.lstat(to).catch(() => undefined);
     if (now === undefined || now.ino !== recorded.ino || !looksAsRecorded(recorded, now)) return false;
-    return step === 'link' || (await fs.lstat(from).then(() => false, (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT'));
+    return step === 'link' || (await fs.lstat(from).then(() => false, isGone));
   };
-  const taken = async (error?: unknown): Promise<never> => {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code ?? 'EEXIST';
-    throw new CaseError('exists', `${to} (${code})`);
+  const same = (info: BigIntStats | undefined): boolean => info !== undefined && info.ino === recorded.ino && info.dev === recorded.dev;
+  // Someone else's entry is at the new name if the run's own is still at the
+  // old one; as a link keeps the old name, the two must also differ then.
+  const taken = async (step: 'link' | 'rename', error: unknown): Promise<never> => {
+    const here = await fs.lstat(from).catch(() => undefined);
+    const there = await fs.lstat(to).catch(() => undefined);
+    if (there === undefined || !same(here) || (step === 'link' && same(there))) throw error;
+    throw new CaseError('exists', `${to} (${(error as NodeJS.ErrnoException).code ?? 'EEXIST'})`);
   };
+  // Free only if there is provably nothing; a name that cannot be read
+  // fails the move.
   const free = async (): Promise<void> => {
-    if ((await fs.lstat(to).catch(() => undefined)) !== undefined) await taken();
+    const there = await fs.lstat(to).catch((error: unknown) => {
+      if (isGone(error)) return undefined;
+      throw error;
+    });
+    if (there !== undefined) await taken('link', Object.assign(new Error('the name is taken'), { code: 'EEXIST', path: to }));
   };
   const moveOnto = async (): Promise<true> => {
     await free();
@@ -1095,8 +1133,7 @@ async function placeEntry(fs: MoveFs, from: string, to: string): Promise<boolean
       if (await landed('rename')) return;
       // Something else already there (EEXIST or ENOTEMPTY, on Windows
       // EPERM) means the place is taken, whatever code the system gives.
-      if ((await fs.lstat(to).catch(() => undefined)) !== undefined) await taken(error);
-      throw error;
+      await taken('rename', error);
     });
     return true;
   };
@@ -1104,7 +1141,7 @@ async function placeEntry(fs: MoveFs, from: string, to: string): Promise<boolean
   let linked = true;
   await fs.link(from, to).catch(async (error: unknown) => {
     if (await landed('link')) return;
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST' || (await fs.lstat(to).catch(() => undefined)) !== undefined) await taken(error);
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST' || (await fs.lstat(to).catch(() => undefined)) !== undefined) await taken('link', error);
     // No hard links on this file system (FAT, exFAT): moved onto a free
     // name instead. Any other error (no space, no permission) is the move's.
     if (!NO_HARD_LINKS.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
@@ -1121,13 +1158,18 @@ async function placeEntry(fs: MoveFs, from: string, to: string): Promise<boolean
  * Why: Files someone else put there during the run (or changed since)
  *   must never be deleted; in doubt they stay and are named.
  * Security/quality: Folders are removed only when empty (rmdir), never as
- *   a whole; a step that fails throws, so the caller keeps the marker.
+ *   a whole; a step that fails throws, so the caller keeps the marker. An
+ *   entry that cannot be read may still be there, so it is listed, too.
  */
 async function removeMade(fs: MoveFs, journal: MoveJournal, target: string, rel: string, foreign: string[], moving?: string): Promise<void> {
   const path = join(target, ...rel.split('/'));
-  const info = await fs.lstat(path).catch(() => undefined);
-  if (info === undefined) return;
-  if (!madeByRun(journal, rel, info, moving)) {
+  let info: BigIntStats | undefined;
+  try {
+    info = await fs.lstat(path);
+  } catch (error) {
+    if (isGone(error)) return;
+  }
+  if (info === undefined || !madeByRun(journal, rel, info, moving)) {
     foreign.push(rel);
     return;
   }
@@ -1151,13 +1193,13 @@ async function removeMade(fs: MoveFs, journal: MoveJournal, target: string, rel:
  */
 function removeMadeSync(fs: MoveFs, journal: MoveJournal, target: string, rel: string, foreign: string[], moving?: string): void {
   const path = join(target, ...rel.split('/'));
-  let info: BigIntStats;
+  let info: BigIntStats | undefined;
   try {
     info = fs.lstatSync(path);
-  } catch {
-    return;
+  } catch (error) {
+    if (isGone(error)) return;
   }
-  if (!madeByRun(journal, rel, info, moving)) {
+  if (info === undefined || !madeByRun(journal, rel, info, moving)) {
     foreign.push(rel);
     return;
   }
@@ -1359,9 +1401,12 @@ export function releaseCaseTargetSync(claim: CaseTargetClaim, fs: MoveFs = NODE_
  *     entries moved up, and the marker on the target is removed last. On
  *     any error or stop signal the run takes back the working folder, what
  *     it placed, its marker and the folders it made – in the target only
- *     what its journal shows it made and is unchanged; anything else stays
- *     and is named ("foreign-left"; on a stop signal through
- *     options.onStopLeft, which must write synchronously). Entries are
+ *     what its journal shows it made and is unchanged; anything else at
+ *     the names it placed stays and is named ("foreign-left"; on a stop
+ *     signal through options.onStopLeft, which must write synchronously;
+ *     its last argument says that a step of taking back failed), and then
+ *     the marker stays, too: the run cannot rule out that contents of its
+ *     own, decrypted ones after "case open", are among them. Entries are
  *     placed without replacing anything (placeEntry). If a step fails, or
  *     the process is killed outright, the marker stays and every command
  *     refuses the case, so a cut-short run never leaves a case that looks
@@ -1428,7 +1473,7 @@ export async function importLegacyCase(source: string, target: string, options: 
       // entry that is there: see placeEntry). Each counts as placed before
       // its move starts, so a stop signal while it runs checks it too
       // (taking back removes only what it recognises as the run's own);
-      // a name found taken was never the run's and is dropped again. Then
+      // a name provably taken by someone else is dropped again. Then
       // the working folder goes, and the target's marker goes last.
       for (const name of (await readdir(work)).filter((n) => n !== INCOMPLETE_MARK)) {
         moving = name;
@@ -1451,7 +1496,7 @@ export async function importLegacyCase(source: string, target: string, options: 
       done = true;
     } catch (error) {
       const left = await takeBack(owned, error);
-      // Entries the run did not make stay where they are and are named.
+      // Entries not provably the run's stay, are named, and keep the marker.
       if (left.length > 0) throw new CaseError('foreign-left', `${finalTarget}: ${left.join(', ')}`);
       throw moveFailed(error, finalTarget);
     }
@@ -1467,21 +1512,22 @@ export async function importLegacyCase(source: string, target: string, options: 
   /**
    * What: Takes back the work of a run that failed: the working folder,
    *   what it placed and made (unchanged, see removeMade), its marker and
-   *   the folders it made; returns the entries it left because the run
-   *   did not make them (or they changed since).
+   *   the folders it made; returns the entries it left because they are
+   *   not provably the run's (or changed since). The marker then stays.
    * Why: A failed run must leave the target as it was, but never remove
    *   what someone else put there.
    * Security/quality: The working folder (random name, made with access
    *   for this user only) is the run's own as a whole; in the target only
    *   journalled entries go. The marker goes only after everything before
-   *   it went: if a step fails, the marker stays (every command refuses the
-   *   case) and the error names the folder.
+   *   it went: if a step fails or an entry is left, the marker stays (every
+   *   command refuses the case) and the error names the folder.
    */
   async function takeBack(owned: CaseTargetClaim, cause: unknown): Promise<string[]> {
     const foreign: string[] = [];
     try {
       if (work !== undefined) await fs.rm(work, { recursive: true, force: true });
       for (const name of placed) await removeMade(fs, journal, finalTarget, name, foreign, moving);
+      if (foreign.length > 0) return foreign;
       await fs.rm(join(finalTarget, INCOMPLETE_MARK), { force: true });
     } catch (error) {
       throw new CaseError('incomplete', `${finalTarget} (${(cause as Error).message}; taking back failed: ${(error as Error).message})`);
@@ -1499,8 +1545,10 @@ export async function importLegacyCase(source: string, target: string, options: 
    *   after.
    * Security/quality: A step that throws ends it there, so the marker
    *   stays whenever anything before it could not be removed, and
-   *   options.onStopLeft is told so. Entries the run did not make stay and
-   *   are passed to options.onStopLeft, so the user is told. Before the claim nothing of this run is in the target.
+   *   options.onStopLeft is told so. Entries that are not provably the
+   *   run's stay, keep the marker, too, and are passed to
+   *   options.onStopLeft, so the user is told. Before the claim nothing of
+   *   this run is in the target.
    */
   function takeBackSync(): void {
     if (done || claim === undefined) return;
@@ -1508,9 +1556,9 @@ export async function importLegacyCase(source: string, target: string, options: 
     try {
       if (work !== undefined) fs.rmSync(work, { recursive: true, force: true });
       for (const name of placed) removeMadeSync(fs, journal, finalTarget, name, foreign, moving);
-      releaseCaseTargetSync(claim, fs);
+      if (foreign.length === 0) releaseCaseTargetSync(claim, fs);
     } catch (error) {
-      // The marker stays; the user is told so, and what stays of others.
+      // The marker stays; the user is told so, and what else stays.
       options.onStopLeft?.(finalTarget, foreign, true);
       throw error;
     }

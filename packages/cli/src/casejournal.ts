@@ -247,7 +247,7 @@ async function finishPending(dir: string, fingerprint?: string): Promise<'none' 
  */
 async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>, fs: LockFs = NODE_LOCK_FS): Promise<T> {
   const lock = join(dir, LOCK_FILE);
-  const body = `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString() })}\n`;
+  const body = `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString(), id: randomUUID() })}\n`;
   await takeLock(fs, lock, body, 0o644, async (tries) => {
     // Never followed: a link or folder in its place is refused; a stale
     // lock is removed and created anew, exclusively.
@@ -270,7 +270,7 @@ async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>, fs: LockF
     return await work();
   } finally {
     // Unregistered last, so a stop while waiting to free it is covered.
-    await freeLock(fs, lock);
+    await freeLock(fs, lock, body);
     forget();
   }
 }
