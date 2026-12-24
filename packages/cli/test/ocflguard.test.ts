@@ -9,7 +9,7 @@
  *   only; no network (time-stamps are off).
  */
 import assert from 'node:assert/strict';
-import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -328,6 +328,7 @@ describe('the claim on a target', () => {
       unlinkSync: (p) => unlinkSync(p),
       lstatSync: (p) => lstatSync(p, { bigint: true }),
       readdirSync: (p) => readdirSync(p),
+      writeFileSync: (p, d, o) => writeFileSync(p, d, o),
     };
   }
 

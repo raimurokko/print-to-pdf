@@ -7,7 +7,7 @@
  * Security/quality: Test fixture only, never part of the tool; passed in by
  *   code, never through an option or environment variable of the tool.
  */
-import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { link, lstat, mkdir, readdir, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
 import { sep } from 'node:path';
 import type { MoveFs } from '../../src/ocflcase.ts';
@@ -56,6 +56,7 @@ export function stepFs(stop: number | string, failSync: number, after = false): 
     unlinkSync: (p) => syncStep(() => unlinkSync(p)),
     lstatSync: (p) => lstatSync(p, { bigint: true }),
     readdirSync: (p) => readdirSync(p),
+    writeFileSync: (p, d, o) => writeFileSync(p, d, o),
   };
 }
 

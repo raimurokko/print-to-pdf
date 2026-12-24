@@ -887,6 +887,8 @@ export interface MoveFs {
   rmdirSync(path: string): void;
   unlinkSync(path: string): void;
   lstatSync(path: string): BigIntStats;
+  /** Makes a file; fails (EEXIST) if the name is taken, also by a link. */
+  writeFileSync(path: string, data: string, options: { flag: 'wx'; mode: number }): void;
   readdirSync(path: string): string[];
 }
 
@@ -913,6 +915,7 @@ export const NODE_MOVE_FS: MoveFs = {
   unlinkSync,
   lstatSync: (p) => lstatSync(p, { bigint: true }),
   readdirSync: (p) => readdirSync(p),
+  writeFileSync: (p, d, o) => writeFileSync(p, d, o),
 };
 
 /**
@@ -1080,6 +1083,16 @@ function goneSync(fs: MoveFs, path: string): boolean {
 const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISDIR']);
 
 /**
+ * What: The codes with which a rename says that something else is at the
+ *   new name.
+ * Why: Any other error (a drive that does not answer, no space) can come in
+ *   the middle of a step, with part of the entry at the new name already.
+ * Security/quality: Windows answers EPERM for a taken name, but also for
+ *   much else, so EPERM is not among them: in doubt the marker stays.
+ */
+const NAME_TAKEN = new Set(['EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EISDIR']);
+
+/**
  * What: Places one finished entry of the working folder in the target
  *   under the same name, without ever replacing anything there: a file
  *   gets its new name as a hard link (which fails if the name is taken)
@@ -1089,17 +1102,20 @@ const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISD
  *   failed, taken back as if it were the run's.
  * Security/quality: A name that is taken is reported as "exists" and the
  *   entry there is left as it is; but only if it is provably not the run's
- *   own. In doubt the step's error is passed on, and taking back looks at
- *   the entry (and keeps the marker if it cannot tell). Where the file
- *   system has no hard links (FAT, exFAT) a file is moved like a folder:
- *   onto a name that was free just before. Only an entry made in that same instant could be replaced
- *   then (for a folder only an empty one, as a rename never replaces a
- *   folder with content). Returns whether the entry was renamed (it may
- *   then have a new file number, see renewPlaced).
+ *   own: it was there before the first step, or the step says so and the
+ *   entry cannot be the run's (see mayBeOwn). In doubt the step's error is
+ *   passed on, and taking back looks at the entry (and keeps the marker if
+ *   it cannot tell). Where the file system has no hard links (FAT, exFAT) a
+ *   file is moved like a folder: onto a name that was free just before.
+ *   Only an entry made in that same instant could be replaced then (for a
+ *   folder only an empty one, as a rename never replaces a folder with
+ *   content). Returns whether the entry was renamed (it may then have a new
+ *   file number, see renewPlaced).
  */
 async function placeEntry(fs: MoveFs, from: string, to: string): Promise<boolean> {
   const source = await fs.lstat(from);
   const recorded = journalEntry(source);
+  const inside = new Set(recorded.dir ? await fs.readdir(from) : []);
   // A step may go through and still report an error (a network drive whose
   // reply was lost): the entry at the new name is then this very one, by
   // device, file number, size and change time, and the step counts as
@@ -1110,44 +1126,54 @@ async function placeEntry(fs: MoveFs, from: string, to: string): Promise<boolean
     return step === 'link' || (await fs.lstat(from).then(() => false, isGone));
   };
   const same = (info: BigIntStats | undefined): boolean => info !== undefined && info.ino === recorded.ino && info.dev === recorded.dev;
-  // Someone else's entry is at the new name if the run's own is still at the
-  // old one; as a link keeps the old name, the two must also differ then.
-  const taken = async (step: 'link' | 'rename', error: unknown): Promise<never> => {
+  const taken = (code: string): CaseError => new CaseError('exists', `${to} (${code})`);
+  // Whether the entry at the new name may come from the step that failed.
+  // The file number does not tell: a drive may give a second name a number
+  // of its own, or rename by copying and then deleting, and stop half way.
+  const mayBeOwn = async (step: 'link' | 'rename', there: BigIntStats): Promise<boolean> => {
+    if (there.isDirectory() !== recorded.dir) return false;
+    // A link is the whole file or nothing; a copy may be cut short.
+    if (!recorded.dir) return step === 'rename' || same(there) || (there.size === recorded.size && there.mtimeNs === recorded.mtimeNs);
+    const names = await fs.readdir(to).catch(() => undefined);
+    return names === undefined || names.length === 0 || names.some((n) => inside.has(n));
+  };
+  // Ends a failed step: "exists" only if the step says that the name is
+  // taken, the run's entry is still at the old name and the one at the new
+  // name cannot be the run's; otherwise the step's own error.
+  const failed = async (step: 'link' | 'rename', error: unknown): Promise<never> => {
+    const code = (error as NodeJS.ErrnoException).code ?? '';
     const here = await fs.lstat(from).catch(() => undefined);
     const there = await fs.lstat(to).catch(() => undefined);
-    if (there === undefined || !same(here) || (step === 'link' && same(there))) throw error;
-    throw new CaseError('exists', `${to} (${(error as NodeJS.ErrnoException).code ?? 'EEXIST'})`);
+    // Without hard links nothing was made, so an entry there is no copy.
+    const says = step === 'link' ? code === 'EEXIST' || NO_HARD_LINKS.has(code) : NAME_TAKEN.has(code);
+    if (!says || there === undefined || !same(here) || (await mayBeOwn(step, there))) throw error;
+    throw taken(code);
   };
   // Free only if there is provably nothing; a name that cannot be read
   // fails the move.
-  const free = async (): Promise<void> => {
-    const there = await fs.lstat(to).catch((error: unknown) => {
-      if (isGone(error)) return undefined;
+  const free = async (): Promise<boolean> =>
+    fs.lstat(to).then(() => false, (error: unknown) => {
+      if (isGone(error)) return true;
       throw error;
     });
-    if (there !== undefined) await taken('link', Object.assign(new Error('the name is taken'), { code: 'EEXIST', path: to }));
-  };
-  const moveOnto = async (): Promise<true> => {
-    await free();
+  const rename = async (): Promise<true> => {
     await fs.rename(from, to).catch(async (error: unknown) => {
-      if (await landed('rename')) return;
-      // Something else already there (EEXIST or ENOTEMPTY, on Windows
-      // EPERM) means the place is taken, whatever code the system gives.
-      await taken('rename', error);
+      if (!(await landed('rename'))) await failed('rename', error);
     });
     return true;
   };
-  if (source.isDirectory()) return moveOnto();
+  // Nothing was done yet, so what is there now is someone else's.
+  if (!(await free())) throw taken('EEXIST');
+  if (recorded.dir) return rename();
   let linked = true;
   await fs.link(from, to).catch(async (error: unknown) => {
     if (await landed('link')) return;
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST' || (await fs.lstat(to).catch(() => undefined)) !== undefined) await taken('link', error);
     // No hard links on this file system (FAT, exFAT): moved onto a free
     // name instead. Any other error (no space, no permission) is the move's.
-    if (!NO_HARD_LINKS.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    if (!NO_HARD_LINKS.has((error as NodeJS.ErrnoException).code ?? '') || !(await free())) await failed('link', error);
     linked = false;
   });
-  if (!linked) return moveOnto();
+  if (!linked) return rename();
   await fs.unlink(from);
   return false;
 }
@@ -1207,6 +1233,52 @@ function removeMadeSync(fs: MoveFs, journal: MoveJournal, target: string, rel: s
   for (const name of fs.readdirSync(path)) removeMadeSync(fs, journal, target, `${rel}/${name}`, foreign, moving);
   if (foreign.some((f) => f.startsWith(`${rel}/`))) return;
   fs.rmdirSync(path);
+}
+
+/**
+ * What: Makes sure the target carries its ".incomplete" marker: makes it
+ *   anew if it is missing; returns whether it is there.
+ * Why: Someone else may have removed the marker during the run. While
+ *   anything of a case may be in the target, it must not look like a whole
+ *   case, and no message may say that the marker stays if it does not.
+ * Security/quality: Made with "wx", so nothing is replaced and no link is
+ *   followed; a link in its place does not count, as it may lead nowhere.
+ *   Synchronous, so it also works while a stop signal ends the process.
+ */
+export function keepMarker(target: string, fs: MoveFs = NODE_MOVE_FS): boolean {
+  const mark = join(target, INCOMPLETE_MARK);
+  try {
+    fs.writeFileSync(mark, '', { flag: 'wx', mode: 0o644 });
+    return true;
+  } catch {
+    const there = lstatOrNone(fs, mark);
+    return there !== undefined && !there.isSymbolicLink();
+  }
+}
+
+/**
+ * What: Removes the marker of a target.
+ * Why: The removal may go through and still report an error (a network
+ *   drive whose reply was lost). Taken for a failure, that would undo a
+ *   move that is whole, without a marker to cover the undoing.
+ * Security/quality: An error is passed over only if the marker is provably
+ *   gone; otherwise it is thrown, and the target stays refused.
+ */
+async function dropMarker(target: string, fs: MoveFs): Promise<void> {
+  const mark = join(target, INCOMPLETE_MARK);
+  await fs.rm(mark, { force: true }).catch((error: unknown) => {
+    if (!goneSync(fs, mark)) throw error;
+  });
+}
+
+/** dropMarker, synchronously, while the process ends on a stop signal; the same rule holds. */
+function dropMarkerSync(target: string, fs: MoveFs): void {
+  const mark = join(target, INCOMPLETE_MARK);
+  try {
+    fs.rmSync(mark, { force: true });
+  } catch (error) {
+    if (!goneSync(fs, mark)) throw error;
+  }
 }
 
 /** A target claimed for one run: its path and the first folder the claim made, if any. */
@@ -1312,7 +1384,7 @@ async function makeMissingFolders(target: string, fs: MoveFs): Promise<string | 
  *   reports it; the target is then still refused by every command.
  */
 export async function releaseCaseTarget(claim: CaseTargetClaim, fs: MoveFs = NODE_MOVE_FS): Promise<void> {
-  await fs.rm(join(claim.target, INCOMPLETE_MARK), { force: true });
+  await dropMarker(claim.target, fs);
   await removeMadeFolders(claim, fs);
 }
 
@@ -1375,7 +1447,7 @@ function madeFolders(claim: CaseTargetClaim): string[] {
  *   step can say so; the target is then still refused by every command.
  */
 export function releaseCaseTargetSync(claim: CaseTargetClaim, fs: MoveFs = NODE_MOVE_FS): void {
-  fs.rmSync(join(claim.target, INCOMPLETE_MARK), { force: true });
+  dropMarkerSync(claim.target, fs);
   removeMadeFoldersSync(claim, fs);
 }
 
@@ -1404,18 +1476,19 @@ export function releaseCaseTargetSync(claim: CaseTargetClaim, fs: MoveFs = NODE_
  *     what its journal shows it made and is unchanged; anything else at
  *     the names it placed stays and is named ("foreign-left"; on a stop
  *     signal through options.onStopLeft, which must write synchronously;
- *     its last argument says that a step of taking back failed), and then
- *     the marker stays, too: the run cannot rule out that contents of its
+ *     its last two arguments say that a step of taking back failed, and
+ *     that the marker is there), and then the marker stays, too: the run cannot rule out that contents of its
  *     own, decrypted ones after "case open", are among them. Entries are
  *     placed without replacing anything (placeEntry). If a step fails, or
  *     the process is killed outright, the marker stays and every command
  *     refuses the case, so a cut-short run never leaves a case that looks
- *     whole.
+ *     whole. If the marker is missing and cannot be made anew, the user is
+ *     told so ("unmarked").
  *   - options.claimed: a claim the caller made already (claimCaseTarget);
  *     the run then owns it and gives it back on failure.
  *   - options.fs replaces the file system steps in tests only (MoveFs).
  */
-export async function importLegacyCase(source: string, target: string, options: { lists?: TrustedLists; signingPassphrase?: string; now?: Date; env?: NodeJS.ProcessEnv; note?: string; fs?: MoveFs; claimed?: CaseTargetClaim; onStopLeft?: (target: string, left: readonly string[], incomplete: boolean) => void } = {}): Promise<{ caseId: string; members: number; events: number; fingerprint?: string; setAside: readonly string[] }> {
+export async function importLegacyCase(source: string, target: string, options: { lists?: TrustedLists; signingPassphrase?: string; now?: Date; env?: NodeJS.ProcessEnv; note?: string; fs?: MoveFs; claimed?: CaseTargetClaim; onStopLeft?: (target: string, left: readonly string[], incomplete: boolean, marked: boolean) => void } = {}): Promise<{ caseId: string; members: number; events: number; fingerprint?: string; setAside: readonly string[] }> {
   const fs = options.fs ?? NODE_MOVE_FS;
   const finalTarget = resolve(target);
   let claim = options.claimed;
@@ -1492,12 +1565,12 @@ export async function importLegacyCase(source: string, target: string, options: 
         moving = undefined;
       }
       await fs.rm(work, { recursive: true, force: true });
-      await fs.rm(join(finalTarget, INCOMPLETE_MARK), { force: true });
+      await dropMarker(finalTarget, fs);
       done = true;
     } catch (error) {
       const left = await takeBack(owned, error);
       // Entries not provably the run's stay, are named, and keep the marker.
-      if (left.length > 0) throw new CaseError('foreign-left', `${finalTarget}: ${left.join(', ')}`);
+      if (left.length > 0) throw new CaseError(keepMarker(finalTarget, fs) ? 'foreign-left' : 'unmarked', `${finalTarget}: ${left.join(', ')}`);
       throw moveFailed(error, finalTarget);
     }
     if (result.fingerprint !== undefined) {
@@ -1520,17 +1593,20 @@ export async function importLegacyCase(source: string, target: string, options: 
    *   for this user only) is the run's own as a whole; in the target only
    *   journalled entries go. The marker goes only after everything before
    *   it went: if a step fails or an entry is left, the marker stays (every
-   *   command refuses the case) and the error names the folder.
+   *   command refuses the case) and the error names the folder. If the
+   *   marker went missing, it is made anew, before the first step and again
+   *   before the error; if that fails, the error says so ("unmarked").
    */
   async function takeBack(owned: CaseTargetClaim, cause: unknown): Promise<string[]> {
     const foreign: string[] = [];
+    keepMarker(finalTarget, fs);
     try {
       if (work !== undefined) await fs.rm(work, { recursive: true, force: true });
       for (const name of placed) await removeMade(fs, journal, finalTarget, name, foreign, moving);
       if (foreign.length > 0) return foreign;
-      await fs.rm(join(finalTarget, INCOMPLETE_MARK), { force: true });
+      await dropMarker(finalTarget, fs);
     } catch (error) {
-      throw new CaseError('incomplete', `${finalTarget} (${(cause as Error).message}; taking back failed: ${(error as Error).message})`);
+      throw new CaseError(keepMarker(finalTarget, fs) ? 'incomplete' : 'unmarked', `${finalTarget} (${(cause as Error).message}; taking back failed: ${(error as Error).message})`);
     }
     await removeMadeFolders(owned, fs);
     return foreign;
@@ -1547,22 +1623,24 @@ export async function importLegacyCase(source: string, target: string, options: 
    *   stays whenever anything before it could not be removed, and
    *   options.onStopLeft is told so. Entries that are not provably the
    *   run's stay, keep the marker, too, and are passed to
-   *   options.onStopLeft, so the user is told. Before the claim nothing of
-   *   this run is in the target.
+   *   options.onStopLeft, so the user is told. A missing marker is made
+   *   anew, as in takeBack. Before the claim nothing of this run is in the
+   *   target.
    */
   function takeBackSync(): void {
     if (done || claim === undefined) return;
     const foreign: string[] = [];
+    keepMarker(finalTarget, fs);
     try {
       if (work !== undefined) fs.rmSync(work, { recursive: true, force: true });
       for (const name of placed) removeMadeSync(fs, journal, finalTarget, name, foreign, moving);
       if (foreign.length === 0) releaseCaseTargetSync(claim, fs);
     } catch (error) {
-      // The marker stays; the user is told so, and what else stays.
-      options.onStopLeft?.(finalTarget, foreign, true);
+      // The user is told so, what else stays, and whether the marker is there.
+      options.onStopLeft?.(finalTarget, foreign, true, keepMarker(finalTarget, fs));
       throw error;
     }
-    if (foreign.length > 0) options.onStopLeft?.(finalTarget, foreign, false);
+    if (foreign.length > 0) options.onStopLeft?.(finalTarget, foreign, false, keepMarker(finalTarget, fs));
   }
 
   async function moveInto(target: string, setAside: string[], legacy: Awaited<ReturnType<typeof readCase>>, sourceJson: Uint8Array, signing: ReturnType<typeof plainSigningOf>, secretKey: string | undefined): Promise<{ events: number; fingerprint?: string }> {

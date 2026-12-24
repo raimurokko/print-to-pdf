@@ -14,7 +14,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
@@ -120,6 +120,7 @@ function placementFails(): MoveFs {
     unlinkSync: (p) => unlinkSync(p),
     lstatSync: (p) => lstatSync(p, { bigint: true }),
     readdirSync: (p) => readdirSync(p),
+    writeFileSync: (p, d, o) => writeFileSync(p, d, o),
   };
 }
 

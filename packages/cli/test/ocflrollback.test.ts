@@ -14,8 +14,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, type BigIntStats } from 'node:fs';
-import { appendFile, chmod, cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, type BigIntStats, writeFileSync } from 'node:fs';
+import { appendFile, chmod, cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -25,6 +25,7 @@ import { cliMessages } from '../src/messages.ts';
 import { checkOcflCase, claimCaseTarget, importLegacyCase, NODE_MOVE_FS, readOcflCase, type MoveFs } from '../src/ocflcase.ts';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
+import { cutRename, lostMarkerReply, noNewMarker, renumberedLink } from './support/faults.ts';
 import { renumberingFs, writeWholeSecond } from './support/stepfs.ts';
 
 let root = '';
@@ -128,6 +129,7 @@ function steps(plan: { failAt?: number; code?: string; failTakeBack?: boolean; f
       unlinkSync: (p) => unlinkSync(p),
       lstatSync: (p) => lstatSync(p, { bigint: true }),
       readdirSync: (p) => readdirSync(p),
+      writeFileSync: (p, d, o) => writeFileSync(p, d, o),
     },
   };
 }
@@ -311,9 +313,11 @@ describe('a move that fails at one step takes back everything', () => {
         await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
       },
     });
-    await assert.rejects(importLegacyCase(source, t, { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === 'exists');
+    // Windows answers EPERM, which does not say why: the marker stays then.
+    const unsure = process.platform === 'win32';
+    await assert.rejects(importLegacyCase(source, t, { fs: s.fs }), (e: unknown) => (e as { reason?: string }).reason === (unsure ? 'foreign-left' : 'exists'));
     assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine', "the other entry and its file stay");
-    assert.deepEqual(await readdir(t), ['ocfl'], 'what the run placed, its marker and its working folder are gone');
+    assert.deepEqual((await readdir(t)).sort(), unsure ? ['.incomplete', 'ocfl'] : ['ocfl'], 'what the run placed and its working folder are gone');
     await sourceIntact();
   });
 
@@ -396,7 +400,7 @@ describe('a move that fails at one step takes back everything', () => {
     }
   });
 
-  it('treats any failed move onto an existing entry as taken (EPERM on Windows) and keeps it', async () => {
+  it('keeps an existing entry, and the marker, when a failed move does not say why (EPERM on Windows)', async () => {
     const t = await target('taken-eperm', false);
     const s = steps({
       beforeRename: async (to) => {
@@ -417,9 +421,143 @@ describe('a move that fails at one step takes back everything', () => {
         });
       },
     };
-    await assert.rejects(importLegacyCase(source, t, { fs }), (e: unknown) => (e as { reason?: string }).reason === 'exists');
+    await assert.rejects(importLegacyCase(source, t, { fs }), (e: unknown) => (e as { reason?: string }).reason === 'foreign-left');
     assert.equal(await readFile(join(t, 'ocfl', 'user.txt'), 'utf8'), 'mine');
-    assert.deepEqual(await readdir(t), ['ocfl']);
+    assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'ocfl']);
+  });
+
+  it('says that a name is taken, and leaves no marker, when the entry there cannot be its own', async () => {
+    // The entry of someone else turns up in the very moment of the move.
+    // "text": a file, "folder": a folder with a file of theirs in it.
+    const cases = [['ocfl', 'folder', 'ENOTEMPTY'], ['ocfl', 'folder', 'EEXIST'], ['ocfl', 'text', 'ENOTDIR'], ['case.json', 'folder', 'EISDIR'], ['case.json', 'text', 'link EEXIST'], ['case.json', 'text', 'link ENOTSUP'], ['case.json', 'folder', 'link EEXIST']] as const;
+    for (const [which, what, answer] of cases) {
+      const t = await target(`taken-${which}-${what}-${answer}`, false);
+      const s = steps();
+      const theirs = what === 'text' ? join(t, which) : join(t, which, 'user.txt');
+      const turnsUp = async (code: string): Promise<never> => {
+        if (what === 'folder') await mkdir(join(t, which));
+        await writeFile(theirs, 'mine');
+        throw fsError(code);
+      };
+      const byLink = answer.startsWith('link ');
+      const fs: MoveFs = {
+        ...s.fs,
+        link: async (a, b) => (basename(b) !== which ? s.fs.link(a, b) : byLink ? turnsUp(answer.slice(5)) : Promise.reject(fsError('ENOTSUP'))),
+        rename: async (a, b) => (basename(b) === which && !byLink ? turnsUp(answer) : s.fs.rename(a, b)),
+      };
+      const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+      assert.equal(e?.reason, 'exists', `${which}, ${what}, ${answer}: ${e?.message}`);
+      assert.equal(await readFile(theirs, 'utf8'), 'mine');
+      assert.deepEqual(await readdir(t), [which]);
+    }
+    await sourceIntact();
+  });
+
+  it('keeps the marker when a drive renames by copying and stops half way, whatever it answers', async () => {
+    for (const code of ['EIO', 'EPERM', 'ENOTEMPTY', 'EEXIST']) {
+      for (const which of ['ocfl', 'case.json']) {
+        for (const part of [true, false]) {
+          const t = await target(`cut-${code}-${which}-${part ? 'part' : 'empty'}`, false);
+          const base = steps().fs;
+          const fs = cutRename({ ...base, link: async () => Promise.reject(fsError('ENOTSUP')) }, which, code, part);
+          const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+          assert.equal(e?.reason, 'foreign-left', `${code}, ${which}: ${e?.message}`);
+          assert.match(e?.message ?? '', new RegExp(which.replace('.', '\\.'), 'u'), 'the entry is named');
+          assert.deepEqual((await readdir(t)).sort(), ['.incomplete', which].sort(), `${code}, ${which}`);
+        }
+      }
+    }
+    await sourceIntact();
+  });
+
+  it('keeps the marker when a second name was made, an error came back, and it shows another number', async () => {
+    for (const code of ['EIO', 'EPERM', 'ENOTSUP', 'EEXIST']) {
+      for (const which of ['case.json', 'AKTE.txt']) {
+        const t = await target(`relink-${code}-${which}`, false);
+        const e = await importLegacyCase(source, t, { fs: renumberedLink(steps().fs, which, code) }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+        assert.equal(e?.reason, 'foreign-left', `${code}, ${which}: ${e?.message}`);
+        assert.deepEqual((await readdir(t)).sort(), ['.incomplete', which].sort(), `${code}, ${which}`);
+      }
+    }
+    await sourceIntact();
+  });
+
+  it('counts the marker as removed when it is gone although an error came back', async () => {
+    const t = await target('lost-mark', false);
+    await importLegacyCase(source, t, { fs: lostMarkerReply(steps().fs) });
+    assert.equal(await neverPartWithoutMarker(t), 'whole');
+    // Also while taking back: nothing is left, and nothing else is said.
+    const u = await target('lost-mark-back', false);
+    const e = await importLegacyCase(source, u, { fs: lostMarkerReply(steps({ failAt: lastPlace(), code: 'ENOSPC' }).fs) }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+    assert.equal(e?.reason, 'move-failed', e?.message);
+    await targetAsBefore(u, false);
+    await sourceIntact();
+  });
+
+  it('makes a missing marker anew before it takes back and before it says that the marker stays', async () => {
+    const at = stepNames.indexOf('rm', lastPlace()) + 1;
+    for (const when of ['before', 'during'] as const) {
+      for (const what of ['failing step', 'other file'] as const) {
+        const t = await target(`mark-gone-${when}-${what}`, false);
+        const mark = join(t, '.incomplete');
+        let atStart = false;
+        const s = steps({
+          failAt: at,
+          ...(what === 'failing step' ? { failTakeBackStep: 2 } : {}),
+          onTakeBack: async () => {
+            atStart = await exists(mark);
+            if (when === 'during') await rm(mark);
+            if (what === 'other file') await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+          },
+        });
+        let first = true;
+        const fs: MoveFs = {
+          ...s.fs,
+          rm: async (p, o) => {
+            // Someone removes the marker right before the step that fails.
+            if (first && when === 'before') await rm(mark);
+            first = false;
+            return s.fs.rm(p, o);
+          },
+        };
+        const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+        assert.equal(atStart, true, `${when}, ${what}: marked while it takes back`);
+        assert.equal(e?.reason, what === 'failing step' ? 'incomplete' : 'foreign-left', e?.message);
+        assert.equal(await neverPartWithoutMarker(t), 'marked', `${when}, ${what}`);
+      }
+    }
+    await sourceIntact();
+  });
+
+  it('never says that the marker stays when it is missing and cannot be made anew', async () => {
+    const at = stepNames.indexOf('rm', lastPlace()) + 1;
+    for (const what of ['failing step', 'other file', 'link'] as const) {
+      // Making a link needs a right of its own on Windows.
+      if (what === 'link' && process.platform === 'win32') continue;
+      for (const lang of ['de', 'en'] as const) {
+        const t = await target(`no-mark-${what}-${lang}`, false);
+        const mark = join(t, '.incomplete');
+        const s = steps({
+          failAt: at,
+          ...(what === 'failing step' ? { failTakeBackStep: 2 } : {}),
+          onTakeBack: async () => {
+            await rm(mark);
+            if (what === 'link') await symlink(join(root, 'nowhere'), mark);
+            if (what !== 'failing step') await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+          },
+        });
+        const err: string[] = [];
+        const code = await run(['case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], env, { out: () => undefined, err: (x) => err.push(x) }, { moveFs: what === 'link' ? s.fs : noNewMarker(s.fs) });
+        const text = err.join('\n');
+        assert.notEqual(code, 0);
+        assert.match(text, lang === 'de' ? /gescheitert, .* Die Markierung \.incomplete fehlt und ließ sich nicht neu anlegen: .* entschlüsselte\. .* räumen Sie ihn auf/u : /failed, .* the marker \.incomplete is missing and could not be made again: .* decrypted\. .* clean it up/u);
+        assert.ok(text.includes(t), text);
+        if (what !== 'failing step') assert.ok(text.includes('ocfl/user.txt'), text);
+        assert.doesNotMatch(text, /\.incomplete (bleibt|stays)|als unfertig markiert|marked as unfinished/u);
+        assert.equal(await exists(join(root, 'nowhere')), false, 'a link is never followed');
+      }
+    }
+    await sourceIntact();
   });
 
   it('never replaces a file of the same name put into the target during the move, and keeps it', async () => {
@@ -651,13 +789,11 @@ describe('a move that fails at one step takes back everything', () => {
           lstatSync: (p) => disguise(p, lstatSync(p, { bigint: true })),
         };
         const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
-        // After a link both names have the same file number if the step went
-        // through, so an entry with that number may be the run's: the
-        // marker stays. After a rename the old name shows it is not.
-        const unsure = kind === 'link' && (differs === 'size' || differs === 'mtimeNs');
-        assert.equal(e?.reason, unsure ? 'foreign-left' : 'exists', `${kind}, ${differs}: ${e?.message}`);
+        // The error does not say that the name was taken: the other file is
+        // left alone, and the marker stays.
+        assert.equal(e?.reason, 'foreign-left', `${kind}, ${differs}: ${e?.message}`);
         assert.equal(await readFile(place, 'utf8'), 'USER FILE', `${kind}, ${differs}`);
-        assert.deepEqual((await readdir(t)).sort(), unsure ? ['.incomplete', 'AKTE.txt'] : ['AKTE.txt'], `${kind}, ${differs}`);
+        assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'AKTE.txt'], `${kind}, ${differs}`);
       }
     }
     await sourceIntact();
@@ -1085,6 +1221,49 @@ describe('a move that is stopped', () => {
     assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'case.json']);
     assert.match(r.err, /left in .*case\.json/u);
     assert.doesNotMatch(r.err, /^incomplete /mu, 'no step of taking back failed');
+    await sourceIntact();
+  });
+
+  it('on a signal, keeps the marker for an entry a failed move may have left, and says nothing false about it', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    // Held where taking back starts: the move of the entry has just failed.
+    for (const [fault, entry] of [['cut', 'ocfl'], ['relink', 'case.json']] as const) {
+      const t = await target(`signal-${fault}`, false);
+      const r = await stopAndWait(spawn(process.execPath, [CHILD, source, t, 'rm', '0', fault], { stdio: ['ignore', 'pipe', 'pipe'] }), fault, 'SIGINT');
+      assert.equal(r.code, 130, r.err);
+      assert.deepEqual((await readdir(t)).sort(), ['.incomplete', entry].sort(), fault);
+      assert.match(r.err, new RegExp(`^left in .*${entry.replace('.', '\\.')}`, 'mu'));
+      assert.doesNotMatch(r.err, /^unmarked /mu);
+    }
+    // The marker is gone, only the reply was lost: all is taken back.
+    const t = await target('signal-lostmark', false);
+    const r = await stopAndWait(spawn(process.execPath, [CHILD, source, t, 'rm', '0', 'lostmark'], { stdio: ['ignore', 'pipe', 'pipe'] }), 'lostmark', 'SIGINT');
+    assert.equal(r.code, 130, r.err);
+    assert.equal(r.err, '');
+    await targetAsBefore(t, false);
+    await sourceIntact();
+  });
+
+  it('on a signal, makes a missing marker anew, or says that it could not', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    for (const fault of ['watch', 'nomark'] as const) {
+      // 0: a file of someone else is left; 2: removing a placed entry fails.
+      for (const k of [0, 2]) {
+        const lang = k === 0 ? 'de' : 'en';
+        const t = await target(`signal-${fault}-${k}`, false);
+        const child = spawn(process.execPath, [OPEN_CHILD, `move:rm:${k}:${fault}`, 'case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+        const r = await stopAndWait(child, `${fault}, failing removal ${k}`, 'SIGINT', async () => {
+          await rm(join(t, '.incomplete'));
+          if (k === 0) await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+        });
+        assert.equal(r.code, 130, r.err);
+        const left = k === 0 ? ['ocfl/user.txt'] : [];
+        const m = cliMessages(lang);
+        assert.equal(r.err.trim(), fault === 'nomark' ? m.caseStopUnmarked(t, left) : k === 0 ? m.caseStopLeft(t, left) : m.caseStopIncomplete(t));
+        assert.equal(await exists(join(t, '.incomplete')), fault === 'watch');
+        assert.doesNotMatch(m.caseStopUnmarked(t, left), /\.incomplete (bleibt|stays)/u);
+      }
+    }
+    assert.match(cliMessages('de').caseStopUnmarked('/t', ['a']), /^Abgebrochen\. .* Die Markierung \.incomplete fehlt und ließ sich nicht neu anlegen: \/t \(a\)\. .* entschlüsselte/u);
+    assert.match(cliMessages('en').caseStopUnmarked('/t', []), /^Stopped\. .* the marker \.incomplete is missing and could not be made again: \/t\. .* decrypted/u);
     await sourceIntact();
   });
 
