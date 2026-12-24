@@ -772,7 +772,13 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           // learns of the claim the moment the marker exists.
           let claimed: Awaited<ReturnType<typeof claimCaseTarget>> | undefined;
           let forgetClaim = onSignal(() => {
-            if (claimed !== undefined) releaseCaseTargetSync(claimed, hooks.moveFs);
+            if (claimed === undefined) return;
+            try {
+              releaseCaseTargetSync(claimed, hooks.moveFs);
+            } catch {
+              // The marker stays; the user is told so.
+              stopLeft(claimed.target, [], true);
+            }
           });
           const claim = await claimCaseTarget(resolve(finalTarget), hooks.moveFs, (c) => {
             claimed = c;

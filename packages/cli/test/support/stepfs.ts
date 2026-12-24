@@ -8,7 +8,8 @@
  *   code, never through an option or environment variable of the tool.
  */
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
-import { link, lstat, mkdir, readdir, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, readdir, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
+import { sep } from 'node:path';
 import type { MoveFs } from '../../src/ocflcase.ts';
 
 /**
@@ -42,18 +43,54 @@ export function stepFs(stop: number | string, failSync: number, after = false): 
   };
   return {
     mkdir: async (p, o) => step('mkdir', async () => void (await mkdir(p, o))),
-    writeFile: async (p, d, o) => step('writeFile', () => writeFile(p, d, o)),
+    writeFile: async (p, d, o) => step('writeFile', () => writeWholeSecond(p, d, o)),
     rename: async (a, b) => step('rename', () => rename(a, b)),
     link: async (a, b) => step('link', () => link(a, b)),
     rm: async (p, o) => step('rm', () => rm(p, o)),
     rmdir: async (p) => step('rmdir', () => rmdir(p)),
     unlink: async (p) => step('unlink', () => unlink(p)),
-    lstat: async (p) => lstat(p),
+    lstat: async (p) => lstat(p, { bigint: true }),
     readdir: async (p) => readdir(p),
     rmSync: (p, o) => syncStep(() => rmSync(p, o)),
     rmdirSync: (p) => syncStep(() => rmdirSync(p)),
     unlinkSync: (p) => syncStep(() => unlinkSync(p)),
-    lstatSync: (p) => lstatSync(p),
+    lstatSync: (p) => lstatSync(p, { bigint: true }),
     readdirSync: (p) => readdirSync(p),
+  };
+}
+
+/**
+ * Writes a file and sets its change time to a whole second, which a test
+ * can later set back exactly (a fraction of a second cannot be, on every
+ * system); then only the status change time shows a change.
+ */
+export async function writeWholeSecond(path: string, data: string | Uint8Array, options: { flag: string; mode: number }): Promise<void> {
+  await writeFile(path, data, options);
+  const second = Math.floor(Date.now() / 1000) - 5;
+  await utimes(path, second, second);
+}
+
+/**
+ * The same steps on a file system like FAT on Windows: no hard links, and
+ * an entry gets a new file number when it is renamed (with "deep" the
+ * entries in a renamed folder, too).
+ */
+export function renumberingFs(fs: MoveFs, deep: boolean): MoveFs {
+  const renamed = new Set<string>();
+  const seen = <T extends { ino: bigint }>(path: string, info: T): T => {
+    const moved = renamed.has(path) || (deep && [...renamed].some((r) => path.startsWith(`${r}${sep}`)));
+    // Set on the object itself, so its methods (isDirectory) stay.
+    if (moved) info.ino += 1n << 60n;
+    return info;
+  };
+  return {
+    ...fs,
+    link: async () => Promise.reject(Object.assign(new Error('EISDIR: injected'), { code: 'EISDIR' })),
+    rename: async (a, b) => {
+      await fs.rename(a, b);
+      renamed.add(b);
+    },
+    lstat: async (path) => seen(path, await fs.lstat(path)),
+    lstatSync: (path) => seen(path, fs.lstatSync(path)),
   };
 }

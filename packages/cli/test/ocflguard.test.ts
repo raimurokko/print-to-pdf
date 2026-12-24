@@ -321,12 +321,12 @@ describe('the claim on a target', () => {
       rm: async (p, o) => rm(p, o),
       rmdir: async (p) => rmdir(p),
       unlink: async (p) => unlink(p),
-      lstat: async (p) => lstat(p),
+      lstat: async (p) => lstat(p, { bigint: true }),
       readdir: async (p) => readdir(p),
       rmSync: (p, o) => rmSync(p, o),
       rmdirSync: (p) => rmdirSync(p),
       unlinkSync: (p) => unlinkSync(p),
-      lstatSync: (p) => lstatSync(p),
+      lstatSync: (p) => lstatSync(p, { bigint: true }),
       readdirSync: (p) => readdirSync(p),
     };
   }

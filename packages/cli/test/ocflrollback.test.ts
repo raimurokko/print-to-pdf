@@ -14,16 +14,18 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync } from 'node:fs';
+import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, type BigIntStats } from 'node:fs';
 import { appendFile, chmod, cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, checkCase, initCase } from '../src/case.ts';
-import { checkOcflCase, claimCaseTarget, importLegacyCase, readOcflCase, type MoveFs } from '../src/ocflcase.ts';
+import { cliMessages } from '../src/messages.ts';
+import { checkOcflCase, claimCaseTarget, importLegacyCase, NODE_MOVE_FS, readOcflCase, type MoveFs } from '../src/ocflcase.ts';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
+import { renumberingFs, writeWholeSecond } from './support/stepfs.ts';
 
 let root = '';
 let source = '';
@@ -101,7 +103,7 @@ function steps(plan: { failAt?: number; code?: string; failTakeBack?: boolean; f
     takeBackSteps: () => backSteps,
     fs: {
       mkdir: async (p, o) => step('mkdir', async () => void (await mkdir(p, o))),
-      writeFile: async (p, d, o) => step('writeFile', () => writeFile(p, d, o)),
+      writeFile: async (p, d, o) => step('writeFile', () => writeWholeSecond(p, d, o)),
       rename: async (a, b) =>
         step('rename', async () => {
           await plan.beforeRename?.(b);
@@ -119,12 +121,12 @@ function steps(plan: { failAt?: number; code?: string; failTakeBack?: boolean; f
       rm: async (p, o) => step('rm', () => rm(p, o)),
       rmdir: async (p) => step('rmdir', () => rmdir(p)),
       unlink: async (p) => step('unlink', () => unlink(p)),
-      lstat: async (p) => lstat(p),
+      lstat: async (p) => lstat(p, { bigint: true }),
       readdir: async (p) => readdir(p),
       rmSync: (p, o) => rmSync(p, o),
       rmdirSync: (p) => rmdirSync(p),
       unlinkSync: (p) => unlinkSync(p),
-      lstatSync: (p) => lstatSync(p),
+      lstatSync: (p) => lstatSync(p, { bigint: true }),
       readdirSync: (p) => readdirSync(p),
     },
   };
@@ -152,23 +154,15 @@ async function exists(p: string): Promise<boolean> {
  */
 async function sameSizeSetBack(file: string, text: string, setBack: boolean): Promise<void> {
   const before = await lstat(file, { bigint: true });
-  const plain = await lstat(file);
-  assert.equal(Buffer.byteLength(text), plain.size, 'the same size');
+  assert.equal(BigInt(Buffer.byteLength(text)), before.size, 'the same size');
   await new Promise((resolve) => setTimeout(resolve, 20));
   await writeFile(file, text);
   if (!setBack) return;
-  // Seconds as a floating point number lose a few nanoseconds; nearby
-  // values are tried until the time reads exactly as before.
-  const atime = Number(before.atimeNs) / 1e9;
-  for (let k = 0; k < 200; k += 1) {
-    const step = ((k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2)) * 1e-7;
-    await utimes(file, atime, Number(before.mtimeNs) / 1e9 + step);
-    if ((await lstat(file)).mtimeMs === plain.mtimeMs) break;
-  }
-  // NTFS keeps times in steps of 100 ns and Windows rounds the value it is
-  // given, so there the change time may stay a little off; the change is
-  // then also seen by it, and the test still shows that the file stays.
-  if (process.platform !== 'win32') assert.equal((await lstat(file)).mtimeMs, plain.mtimeMs, 'the change time is exactly as before');
+  // The run's files carry a whole second as change time (writeWholeSecond),
+  // so it can be set back exactly on every system.
+  const second = Number(before.mtimeNs / 1_000_000_000n);
+  await utimes(file, second, second);
+  assert.equal((await lstat(file, { bigint: true })).mtimeNs, before.mtimeNs, 'the change time is exactly as before');
 }
 
 /** The source is unchanged and still passes its check. */
@@ -526,6 +520,160 @@ describe('a move that fails at one step takes back everything', () => {
     await sourceIntact();
   });
 
+  it('knows its own entries again where a rename gives them a new number (FAT on Windows), and takes them back', async () => {
+    // How many steps such a move takes: files are renamed there, too.
+    const counted = steps();
+    await importLegacyCase(source, join(root, 'renumbered-whole'), { fs: renumberingFs(counted.fs, true) });
+    assert.equal((await checkOcflCase(join(root, 'renumbered-whole'))).ok, true);
+    assert.ok(!counted.names.includes('link') && counted.names.filter((x) => x === 'rename').length >= 3, counted.names.join(','));
+    for (const deep of [false, true]) {
+      for (let i = counted.names.indexOf('rename') + 1; i <= counted.names.length; i += 1) {
+        const t = await target(`renumbered-${deep ? 'deep' : 'top'}-${i}`, false);
+        const e = await importLegacyCase(source, t, { fs: renumberingFs(steps({ failAt: i, code: 'ENOSPC' }).fs, deep) }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+        assert.equal(e?.reason, 'move-failed', `step ${i}: ${e?.message}`);
+        assert.equal(await neverPartWithoutMarker(t), 'none', `step ${i}: no part of the case is left`);
+        await targetAsBefore(t, false);
+      }
+    }
+    await sourceIntact();
+  });
+
+  it('keeps, where a rename gives new numbers, what someone else put in or put in its place', async () => {
+    const at = 'AKTE.txt';
+    for (const what of ['file-in-folder', 'replaced-file', 'changed-later'] as const) {
+      const t = await target(`renumbered-foreign-${what}`, false);
+      const base = steps();
+      const fs = renumberingFs(base.fs, true);
+      const real = fs.rename;
+      const rmStep = fs.rm;
+      fs.rename = async (a, b) => {
+        await real(a, b);
+        if (what === 'file-in-folder' && basename(b) === 'ocfl') await writeFile(join(b, 'user.txt'), 'mine');
+        if (what === 'replaced-file' && basename(b) === at) {
+          await rm(b);
+          await writeFile(b, 'mine');
+        }
+      };
+      let failed = false;
+      fs.rm = async (p, o) => {
+        if (failed) return rmStep(p, o);
+        failed = true;
+        // Everything is placed and recorded anew: a later change shows.
+        if (what === 'changed-later') await sameSizeSetBack(join(t, at), `${(await readFile(join(t, at), 'utf8')).slice(0, -1)}X`, true);
+        throw fsError('ENOSPC');
+      };
+      const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+      assert.equal(e?.reason, 'foreign-left', `${what}: ${e?.message}`);
+      assert.deepEqual(await readdir(t), [what === 'file-in-folder' ? 'ocfl' : at], what);
+      if (what === 'file-in-folder') assert.deepEqual(await readdir(join(t, 'ocfl')), ['user.txt']);
+      if (what === 'replaced-file') assert.equal(await readFile(join(t, at), 'utf8'), 'mine');
+      if (what === 'changed-later') assert.match(await readFile(join(t, at), 'utf8'), /X$/u);
+    }
+    await sourceIntact();
+  });
+
+  it('takes a new file number only after a rename that left no old name behind', async () => {
+    // Someone replaces the placed file with an exact copy (same bytes and
+    // change time, another file number): after a link the number must be the
+    // old one, and after a rename the old name must be gone.
+    for (const how of ['link', 'rename'] as const) {
+      const t = await target(`copy-in-place-${how}`, false);
+      const place = join(t, 'AKTE.txt');
+      const base = steps();
+      const copy = async (from: string): Promise<void> => {
+        await writeFile(place, await readFile(from));
+        const second = Number((await lstat(from, { bigint: true })).mtimeNs / 1_000_000_000n);
+        await utimes(place, second, second);
+      };
+      const fs: MoveFs = {
+        ...base.fs,
+        link: async (a, b) => {
+          if (b !== place) return base.fs.link(a, b);
+          if (how === 'rename') throw fsError('EPERM');
+          return copy(a);
+        },
+        rename: async (a, b) => (b === place ? copy(a) : base.fs.rename(a, b)),
+        rm: async (p, o) => {
+          // The first removal comes after everything is placed.
+          if (base.names.includes('rm')) return base.fs.rm(p, o);
+          base.names.push('rm');
+          throw fsError('ENOSPC');
+        },
+      };
+      const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+      assert.equal(e?.reason, 'foreign-left', `${how}: ${e?.message}`);
+      assert.deepEqual(await readdir(t), ['AKTE.txt'], `${how}: the copy is not the run's and stays`);
+    }
+    await sourceIntact();
+  });
+
+  it("never takes someone else's entry for its own because the file number looks the same", async () => {
+    // The step fails without doing anything while an entry of someone else
+    // turns up at the new name. It shares all but one of the marks the run
+    // knows its entries by; one difference is enough.
+    const marks = ['dev', 'ino', 'size', 'mtimeNs'] as const;
+    for (const kind of ['link', 'rename'] as const) {
+      for (const differs of [...marks, ...(kind === 'rename' ? (['old-name'] as const) : [])]) {
+        const t = await target(`look-alike-${kind}-${differs}`, false);
+        const base = steps();
+        const place = join(t, 'AKTE.txt');
+        let own: BigIntStats | undefined;
+        let there = false;
+        const disguise = (path: string, info: BigIntStats): BigIntStats => {
+          if (path !== place || own === undefined || !there) return info;
+          // A file number one apart beyond 2^53: equal as plain numbers.
+          for (const m of marks) info[m] = m === differs ? own[m] + 1n : own[m];
+          return info;
+        };
+        const fails = async (from: string, to: string): Promise<void> => {
+          assert.equal(to, place);
+          own = await fs.lstat(from);
+          await writeFile(place, 'USER FILE');
+          there = true;
+          throw fsError('EIO');
+        };
+        const fs: MoveFs = {
+          ...base.fs,
+          link: async (a, b) => (basename(b) !== 'AKTE.txt' ? base.fs.link(a, b) : kind === 'link' ? fails(a, b) : Promise.reject(fsError('EPERM'))),
+          rename: async (a, b) => (basename(b) === 'AKTE.txt' ? fails(a, b) : base.fs.rename(a, b)),
+          lstat: async (p) => {
+            const info = await lstat(p, { bigint: true });
+            if (basename(p) === 'AKTE.txt' && p !== place) info.ino = (1n << 60n) + 2n;
+            return disguise(p, info);
+          },
+          lstatSync: (p) => disguise(p, lstatSync(p, { bigint: true })),
+        };
+        const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+        assert.equal(e?.reason, 'exists', `${kind}, ${differs}: ${e?.message}`);
+        assert.equal(await readFile(place, 'utf8'), 'USER FILE', `${kind}, ${differs}`);
+        assert.deepEqual(await readdir(t), ['AKTE.txt'], `${kind}, ${differs}`);
+      }
+    }
+    await sourceIntact();
+  });
+
+  it('has done every step that changes the target when the call returns, so no signal finds one half done', async () => {
+    const dir = await mkdtemp(join(root, 'sync-steps-'));
+    const at = (n: string): string => join(dir, n);
+    const now = (n: string): boolean => lstatSync(at(n), { throwIfNoEntry: false }) !== undefined;
+    // Not awaited before looking: a step still running would not show yet.
+    const waits: Promise<unknown>[] = [NODE_MOVE_FS.mkdir(at('d'), {})];
+    assert.ok(now('d'), 'mkdir');
+    waits.push(NODE_MOVE_FS.writeFile(at('f'), 'x', { flag: 'wx', mode: 0o644 }));
+    assert.ok(now('f'), 'writeFile');
+    waits.push(NODE_MOVE_FS.link(at('f'), at('g')));
+    assert.ok(now('g'), 'link');
+    waits.push(NODE_MOVE_FS.rename(at('g'), at('h')));
+    assert.ok(now('h') && !now('g'), 'rename');
+    waits.push(NODE_MOVE_FS.unlink(at('h')));
+    assert.ok(!now('h'), 'unlink');
+    waits.push(NODE_MOVE_FS.rmdir(at('d')));
+    assert.ok(!now('d'), 'rmdir');
+    waits.push(NODE_MOVE_FS.rm(at('f'), { force: true }));
+    assert.ok(!now('f'), 'rm');
+    await Promise.all(waits);
+  });
+
   it('never moves onto a name that turns up right before the move (a folder, or a file without hard links)', async () => {
     // A foreign empty folder at "ocfl", or a file at "case.json", appears
     // just as the name is checked; it must not be replaced.
@@ -546,7 +694,7 @@ describe('a move that fails at one step takes back everything', () => {
               else await writeFile(p, 'USER FILE');
             }
           }
-          return lstat(p);
+          return lstat(p, { bigint: true });
         },
       };
       await assert.rejects(importLegacyCase(source, t, { fs }), (e: unknown) => (e as { reason?: string }).reason === 'exists', which);
@@ -747,6 +895,17 @@ describe('a move that is stopped', () => {
     await sourceIntact();
   });
 
+  it('takes back, on a signal, entries that got a new number when they were renamed', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const t = await target('signal-renumbered', false);
+    // Held at the first removal: everything is placed.
+    const child = spawn(process.execPath, [CHILD, source, t, 'rm', '0', 'renumber'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = await stopAndWait(child, 'rm (new numbers)', 'SIGINT');
+    assert.equal(r.code, 130, r.err);
+    assert.equal(r.err, '', 'nothing is taken for an entry of someone else');
+    await targetAsBefore(t, false);
+    await sourceIntact();
+  });
+
   it('takes the claim back when stopped while it clears a working folder left by a killed run', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
     const t = await target('claim-window', true);
     const left = join(t, '.ptp-move-00000000-0000-4000-8000-000000000000');
@@ -937,15 +1096,41 @@ describe('an opening that is stopped', () => {
     // of the taking back fails (1: the working folder, 2 and on: entries
     // the run placed, then the marker, then the folder it made).
     const at = lastPlace();
+    let marked = 0;
     for (let k = 0; k <= 4; k += 1) {
+      const lang = k % 2 === 0 ? 'en' : 'de';
       const t = join(root, `stop-move-${k}`);
-      const child = spawn(process.execPath, [OPEN_CHILD, `move:${at}:${k}`, 'case', 'open', locked, t, '--passphrase', 'env:PP', '--lang', 'en', '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [OPEN_CHILD, `move:${at}:${k}`, 'case', 'open', locked, t, '--passphrase', 'env:PP', '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
       const r = await stopAndWait(child, `move ${at}, failing removal ${k}`, 'SIGINT');
       assert.equal(r.code, 130, r.err);
-      assert.match(r.err, /The opening is now in the log/u, 'the user is told the opening was recorded');
+      assert.match(r.err, lang === 'en' ? /The opening is now in the log/u : /Das Öffnen steht jetzt im Protokoll/u, 'the user is told the opening was recorded');
       const state = await neverPartWithoutMarker(t);
       if (k === 0) assert.equal(state, 'none', 'with nothing failing, everything is taken back');
+      // The user is told that the marker stays exactly when it does.
+      assert.equal(r.err.includes(cliMessages(lang).caseStopIncomplete(t)), state === 'marked', `removal ${k}: ${r.err}`);
+      if (state === 'marked') marked += 1;
       assert.equal(await exists(join(locked, '.lock')), false);
+    }
+    assert.ok(marked >= 2, 'seen in both languages');
+  });
+
+  it('gives the claim back when stopped while claiming, and says so if the marker stays', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    const plain = join(root, 'stop-claim-plain');
+    assert.equal((await cli(['case', 'init', plain])).code, 0);
+    const locked = join(root, 'stop-claim-locked');
+    assert.equal((await cli(['case', 'encrypt', plain, locked, '--passphrase', 'env:PP'])).code, 0);
+    for (const [k, lang] of [[0, 'en'], [1, 'en'], [1, 'de']] as const) {
+      const t = await target(`stop-claim-${k}-${lang}`, false);
+      const left = '.ptp-move-00000000-0000-4000-8000-000000000000';
+      await mkdir(join(t, left), { recursive: true });
+      await writeFile(join(t, left, '.incomplete'), '');
+      // Held while the claim clears the old working folder: the marker is
+      // written, the claim has not returned yet.
+      const child = spawn(process.execPath, [OPEN_CHILD, `move:rm:${k}`, 'case', 'open', locked, t, '--passphrase', 'env:PP', '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, `claiming, failing removal ${k}`, 'SIGINT');
+      assert.equal(r.code, 130, r.err);
+      assert.deepEqual((await readdir(t)).sort(), k === 0 ? [left] : ['.incomplete', left].sort());
+      assert.equal(r.err.trim(), k === 0 ? '' : cliMessages(lang).caseStopIncomplete(t));
     }
   });
 });

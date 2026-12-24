@@ -17,7 +17,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { linkSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type BigIntStats } from 'node:fs';
 import { link, lstat, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { onSignal } from './cleanup.ts';
@@ -879,13 +879,14 @@ export interface MoveFs {
   rm(path: string, options: { recursive?: boolean; force?: boolean }): Promise<void>;
   rmdir(path: string): Promise<void>;
   unlink(path: string): Promise<void>;
-  lstat(path: string): Promise<Stats>;
+  /** Exact numbers (bigint): on Windows file numbers go beyond what a plain number holds. */
+  lstat(path: string): Promise<BigIntStats>;
   readdir(path: string): Promise<string[]>;
   /** The same steps, synchronous, for taking back on a stop signal. */
   rmSync(path: string, options: { recursive?: boolean; force?: boolean }): void;
   rmdirSync(path: string): void;
   unlinkSync(path: string): void;
-  lstatSync(path: string): Stats;
+  lstatSync(path: string): BigIntStats;
   readdirSync(path: string): string[];
 }
 
@@ -897,7 +898,7 @@ export interface MoveFs {
  *   when a stop signal is handled: the signal step sees what happened, and
  *   nothing appears after it has taken back. Reading stays asynchronous.
  */
-const NODE_MOVE_FS: MoveFs = {
+export const NODE_MOVE_FS: MoveFs = {
   mkdir: async (p, o) => void mkdirSync(p, o),
   writeFile: async (p, d, o) => writeFileSync(p, d, o),
   rename: async (a, b) => renameSync(a, b),
@@ -905,12 +906,12 @@ const NODE_MOVE_FS: MoveFs = {
   rm: async (p, o) => rmSync(p, o),
   rmdir: async (p) => rmdirSync(p),
   unlink: async (p) => unlinkSync(p),
-  lstat: async (p) => lstat(p),
+  lstat: async (p) => lstat(p, { bigint: true }),
   readdir: async (p) => readdir(p),
   rmSync,
   rmdirSync,
   unlinkSync,
-  lstatSync: (p) => lstatSync(p),
+  lstatSync: (p) => lstatSync(p, { bigint: true }),
   readdirSync: (p) => readdirSync(p),
 };
 
@@ -918,17 +919,40 @@ const NODE_MOVE_FS: MoveFs = {
  * What this run made, by path relative to the target: file system identity
  * and, for files, size, change time (mtime) and status change time (ctime).
  */
-type MoveJournal = Map<string, { readonly dev: number; readonly ino: number; readonly dir: boolean; readonly size: number; readonly mtimeMs: number; readonly ctimeMs: number }>;
+type MoveJournal = Map<string, JournalEntry>;
+
+/** One entry of the journal (see MoveJournal). */
+interface JournalEntry {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly dir: boolean;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+}
 
 /**
  * What: The journal entry of an entry as it is now (see MoveJournal).
  * Why: The journal is written once from the finished working folder and
  *   renewed for an entry right after it is placed (placing sets its status
  *   change time).
- * Security/quality: lstat values only; links are recorded, not followed.
+ * Security/quality: Exact lstat values only (bigint, so two file numbers
+ *   never look alike through rounding); links are recorded, not followed.
  */
-function journalEntry(info: Stats): MoveJournal extends Map<string, infer E> ? E : never {
-  return { dev: info.dev, ino: info.ino, dir: info.isDirectory(), size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs };
+function journalEntry(info: BigIntStats): JournalEntry {
+  return { dev: info.dev, ino: info.ino, dir: info.isDirectory(), size: info.size, mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs };
+}
+
+/**
+ * What: Tells whether an entry still looks as recorded, whatever its file
+ *   number: same device and kind and, for a file, same size and change time.
+ * Why: Some file systems give an entry a new number when it is moved
+ *   (FAT on Windows), so the number alone cannot always be asked for.
+ * Security/quality: Never enough by itself to call an entry the run's own;
+ *   used together with the file number or right after a rename that worked.
+ */
+function looksAsRecorded(made: JournalEntry, info: BigIntStats): boolean {
+  return made.dev === info.dev && made.dir === info.isDirectory() && (made.dir || (made.size === info.size && made.mtimeNs === info.mtimeNs));
 }
 
 /**
@@ -946,7 +970,7 @@ async function journalOf(work: string): Promise<MoveJournal> {
       if (rel === '' && name === INCOMPLETE_MARK) continue;
       const path = join(dir, name);
       const key = rel === '' ? name : `${rel}/${name}`;
-      const info = await lstat(path);
+      const info = await lstat(path, { bigint: true });
       journal.set(key, journalEntry(info));
       if (info.isDirectory()) await walk(path, key);
     }
@@ -966,10 +990,59 @@ async function journalOf(work: string): Promise<MoveJournal> {
  *   placing was under way: placing itself sets its status change time, so
  *   for it only identity, size and change time count.
  */
-function madeByRun(journal: MoveJournal, rel: string, info: Stats, moving?: string): boolean {
+function madeByRun(journal: MoveJournal, rel: string, info: BigIntStats, moving?: string): boolean {
   const made = journal.get(rel);
-  if (made === undefined || made.dev !== info.dev || made.ino !== info.ino || made.dir !== info.isDirectory()) return false;
-  return made.dir || (made.size === info.size && made.mtimeMs === info.mtimeMs && (rel === moving || made.ctimeMs === info.ctimeMs));
+  if (made === undefined || made.ino !== info.ino || !looksAsRecorded(made, info)) return false;
+  return made.dir || rel === moving || made.ctimeNs === info.ctimeNs;
+}
+
+/**
+ * What: Records an entry anew right after it was placed without an error:
+ *   its new status change time and, if it was renamed and the file system
+ *   gave it a new number, that number (for a folder also those of the
+ *   run's entries in it).
+ * Why: Placing sets the status change time, and FAT on Windows numbers a
+ *   file by its place in the folder. Without this the run would not know
+ *   its own entries again when it takes them back, and part of a decrypted
+ *   case would stay without its marker.
+ * Security/quality: Runs synchronously, straight after the step, so no stop
+ *   signal can come between. A new number is taken only after a rename
+ *   that reported success, onto a name that was free, once the old name is
+ *   gone, and only for an entry that looks as recorded; entries that are
+ *   not in the journal are never added. An entry that kept its number but
+ *   changed is not recorded anew, so it still counts as someone else's.
+ */
+function renewPlaced(fs: MoveFs, journal: MoveJournal, from: string, to: string, name: string, renamed: boolean): void {
+  const info = lstatOrNone(fs, to);
+  const made = journal.get(name);
+  if (info === undefined || made === undefined) return;
+  if (madeByRun(journal, name, info, name)) {
+    journal.set(name, journalEntry(info));
+    return;
+  }
+  if (!renamed || lstatOrNone(fs, from) !== undefined) return;
+  const renew = (rel: string, path: string): void => {
+    const was = journal.get(rel);
+    const now = lstatOrNone(fs, path);
+    if (was === undefined || now === undefined || !looksAsRecorded(was, now)) return;
+    if (was.ino !== now.ino) journal.set(rel, journalEntry(now));
+    if (was.dir) for (const n of fs.readdirSync(path)) renew(`${rel}/${n}`, join(path, n));
+  };
+  renew(name, to);
+}
+
+/**
+ * What: lstat, or nothing if there is no such entry (synchronous).
+ * Why: "Not there" is an ordinary answer when an entry is looked for again.
+ * Security/quality: Any other error counts as "not seen" too, so an entry
+ *   that cannot be read is never recorded as the run's.
+ */
+function lstatOrNone(fs: MoveFs, path: string): BigIntStats | undefined {
+  try {
+    return fs.lstatSync(path);
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -994,16 +1067,20 @@ const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISD
  *   (FAT, exFAT) a file is moved like a folder: onto a name that was free
  *   just before. Only an entry made in that same instant could be replaced
  *   then (for a folder only an empty one, as a rename never replaces a
- *   folder with content).
+ *   folder with content). Returns whether the entry was renamed (it may
+ *   then have a new file number, see renewPlaced).
  */
-async function placeEntry(fs: MoveFs, from: string, to: string): Promise<void> {
+async function placeEntry(fs: MoveFs, from: string, to: string): Promise<boolean> {
   const source = await fs.lstat(from);
+  const recorded = journalEntry(source);
   // A step may go through and still report an error (a network drive whose
   // reply was lost): the entry at the new name is then this very one, by
-  // device and inode, and the step counts as done.
-  const landed = async (): Promise<boolean> => {
+  // device, file number, size and change time, and the step counts as
+  // done; after a rename the old name must be gone, too.
+  const landed = async (step: 'link' | 'rename'): Promise<boolean> => {
     const now = await fs.lstat(to).catch(() => undefined);
-    return now !== undefined && now.dev === source.dev && now.ino === source.ino;
+    if (now === undefined || now.ino !== recorded.ino || !looksAsRecorded(recorded, now)) return false;
+    return step === 'link' || (await fs.lstat(from).then(() => false, (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT'));
   };
   const taken = async (error?: unknown): Promise<never> => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code ?? 'EEXIST';
@@ -1012,28 +1089,30 @@ async function placeEntry(fs: MoveFs, from: string, to: string): Promise<void> {
   const free = async (): Promise<void> => {
     if ((await fs.lstat(to).catch(() => undefined)) !== undefined) await taken();
   };
-  const moveOnto = async (): Promise<void> => {
+  const moveOnto = async (): Promise<true> => {
     await free();
     await fs.rename(from, to).catch(async (error: unknown) => {
-      if (await landed()) return;
+      if (await landed('rename')) return;
       // Something else already there (EEXIST or ENOTEMPTY, on Windows
       // EPERM) means the place is taken, whatever code the system gives.
       if ((await fs.lstat(to).catch(() => undefined)) !== undefined) await taken(error);
       throw error;
     });
+    return true;
   };
   if (source.isDirectory()) return moveOnto();
   let linked = true;
   await fs.link(from, to).catch(async (error: unknown) => {
-    if (await landed()) return;
+    if (await landed('link')) return;
     if ((error as NodeJS.ErrnoException).code === 'EEXIST' || (await fs.lstat(to).catch(() => undefined)) !== undefined) await taken(error);
     // No hard links on this file system (FAT, exFAT): moved onto a free
     // name instead. Any other error (no space, no permission) is the move's.
     if (!NO_HARD_LINKS.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
     linked = false;
   });
-  if (linked) await fs.unlink(from);
-  else await moveOnto();
+  if (!linked) return moveOnto();
+  await fs.unlink(from);
+  return false;
 }
 
 /**
@@ -1072,7 +1151,7 @@ async function removeMade(fs: MoveFs, journal: MoveJournal, target: string, rel:
  */
 function removeMadeSync(fs: MoveFs, journal: MoveJournal, target: string, rel: string, foreign: string[], moving?: string): void {
   const path = join(target, ...rel.split('/'));
-  let info: Stats;
+  let info: BigIntStats;
   try {
     info = fs.lstatSync(path);
   } catch {
@@ -1250,8 +1329,8 @@ function madeFolders(claim: CaseTargetClaim): string[] {
  *   releaseCaseTarget), synchronously.
  * Why: "case open" holds a claim while it decrypts; Ctrl+C then must not
  *   leave the marker behind.
- * Security/quality: Errors are swallowed (the process ends); a marker that
- *   stays keeps the target refused.
+ * Security/quality: Throws if the marker cannot be removed, so the signal
+ *   step can say so; the target is then still refused by every command.
  */
 export function releaseCaseTargetSync(claim: CaseTargetClaim, fs: MoveFs = NODE_MOVE_FS): void {
   fs.rmSync(join(claim.target, INCOMPLETE_MARK), { force: true });
@@ -1354,16 +1433,17 @@ export async function importLegacyCase(source: string, target: string, options: 
       for (const name of (await readdir(work)).filter((n) => n !== INCOMPLETE_MARK)) {
         moving = name;
         placed.push(name);
+        let renamed: boolean;
         try {
-          await placeEntry(fs, join(work, name), join(finalTarget, name));
+          renamed = await placeEntry(fs, join(work, name), join(finalTarget, name));
         } catch (error) {
           if (error instanceof CaseError && error.reason === 'exists') placed.pop();
           throw error;
         }
-        // Placing a file sets its status change time: recorded anew, so
-        // from here on any later change shows.
-        const now = await fs.lstat(join(finalTarget, name)).catch(() => undefined);
-        if (now !== undefined && madeByRun(journal, name, now, name)) journal.set(name, journalEntry(now));
+        // Placing sets a file's status change time and may give an entry a
+        // new number: recorded anew at once, so from here on any later
+        // change shows and the run still knows its own entries.
+        renewPlaced(fs, journal, join(work, name), join(finalTarget, name), name, renamed);
         moving = undefined;
       }
       await fs.rm(work, { recursive: true, force: true });
