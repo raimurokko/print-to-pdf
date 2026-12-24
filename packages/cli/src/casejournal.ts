@@ -15,6 +15,7 @@ import { lstat, open, readFile, rename, rm, stat, writeFile } from 'node:fs/prom
 import { join } from 'node:path';
 import { CASE_FILE } from '@print-to-pdf/core';
 import { onSignal } from './cleanup.ts';
+import { freeLock, type LockFs, NODE_LOCK_FS, takeLock } from './filelock.ts';
 import { checkSignatures, SIGNATURES, signState, stampHashes, type SigningInfo } from './casesign.ts';
 import { CASE_RECIPIENT, CryptError, KEYS, LOCK_FILE, PENDING_FILE, type Pending, RECIPIENTS, SEAL_FILE, SIGNING_AGE, STALE_LOCK_MS, type SealLine, sha, linesOf } from './caseformat.ts';
 
@@ -237,31 +238,29 @@ async function finishPending(dir: string, fingerprint?: string): Promise<'none' 
  *   capture device and a reseal on a shared drive) would overwrite each
  *   other's work.
  * Security/quality: The lock is created exclusively (it fails if it
- *   exists) and always removed afterwards, also on a stop signal (only if
+ *   exists) and removed afterwards, also on a stop signal (only if
  *   it is still this run's own). A lock is taken over at once when it names
  *   this computer and a process that no longer runs, otherwise after 15
  *   minutes, so a crash never blocks the case for long. A step cut short is
  *   finished or dropped from its journal by the next run. The seal is
  *   still compared before it is replaced, as a second guard.
  */
-async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>): Promise<T> {
+async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>, fs: LockFs = NODE_LOCK_FS): Promise<T> {
   const lock = join(dir, LOCK_FILE);
   const body = `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString() })}\n`;
-  try {
-    await writeFile(lock, body, { flag: 'wx', mode: 0o644 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+  await takeLock(fs, lock, body, 0o644, async (tries) => {
     // Never followed: a link or folder in its place is refused; a stale
     // lock is removed and created anew, exclusively.
     const info = await lstat(lock).catch(() => undefined);
     if (info !== undefined && !info.isFile()) throw new CryptError('broken', `${LOCK_FILE} is not a plain file`);
-    const age = info === undefined || (await heldByDeadProcess(lock)) ? STALE_LOCK_MS : Date.now() - info.mtimeMs;
+    if (info !== undefined && (Date.now() - info.mtimeMs >= STALE_LOCK_MS || (await heldByDeadProcess(lock)))) return true;
+    // Gone since the try to create it: try again, but remove nothing, as
+    // the next lock there belongs to another run.
+    if (info === undefined && tries <= 200) return false;
     // A lock another run may still hold is no fault of the case: its own
     // reason lets the message say so plainly instead of blaming the case.
-    if (age < STALE_LOCK_MS) throw new CryptError('locked', LOCK_FILE);
-    await rm(lock, { force: true });
-    await writeFile(lock, body, { flag: 'wx', mode: 0o644 });
-  }
+    throw new CryptError('locked', LOCK_FILE);
+  });
   // On a stop signal the lock goes too, but only while it is still this
   // run's own (never another run's that took it over).
   const forget = onSignal(() => {
@@ -270,8 +269,9 @@ async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>): Promise<
   try {
     return await work();
   } finally {
+    // Unregistered last, so a stop while waiting to free it is covered.
+    await freeLock(fs, lock);
     forget();
-    await rm(lock, { force: true });
   }
 }
 
@@ -309,11 +309,11 @@ async function heldByDeadProcess(lock: string): Promise<boolean> {
 }
 
 /** Runs a change under the case lock, after finishing a step cut short. */
-export async function withCaseLock<T>(dir: string, work: () => Promise<T>): Promise<T> {
+export async function withCaseLock<T>(dir: string, work: () => Promise<T>, fs: LockFs = NODE_LOCK_FS): Promise<T> {
   return withCaseLockRaw(dir, async () => {
     await finishPending(dir);
     return work();
-  });
+  }, fs);
 }
 
 /**

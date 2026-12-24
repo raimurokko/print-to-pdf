@@ -25,10 +25,11 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { slh_dsa_sha2_128s as slh } from '@noble/post-quantum/slh-dsa.js';
+import { freeLock, type LockFs, NODE_LOCK_FS, takeLock, whileBusy } from './filelock.ts';
 
 /** Name of the signature method, as written into case.json. */
 export const SIGNING_ALG = 'slh-dsa-sha2-128s';
@@ -534,27 +535,26 @@ export async function readPin(caseId: string, locations: readonly string[], env:
  * Security/quality:
  *   - Folder 0700, file 0600; an exclusive lock file around reading and
  *     writing, so two runs never lose each other's pins; new file and
- *     rename.
+ *     rename. If that fails, the new file is removed again and the old
+ *     store stays as it was.
+ *   - A lock that cannot be removed does not turn a stored pin into an
+ *     error, nor hide an earlier one: the next run removes it once it is
+ *     30 seconds old, or reports why it cannot.
  *   - Merged with what is stored: for the same fingerprint the further
  *     state and the "verified" mark are kept, so an older run never moves
  *     a pin back. Another fingerprint replaces the pin only when asked.
  */
-export async function writePin(caseId: string, locations: readonly string[], pin: Pin, env: NodeJS.ProcessEnv = process.env, replace = false): Promise<void> {
+export async function writePin(caseId: string, locations: readonly string[], pin: Pin, env: NodeJS.ProcessEnv = process.env, replace = false, fs: LockFs = NODE_LOCK_FS): Promise<void> {
   const file = pinFile(env);
   await mkdir(join(file, '..'), { recursive: true, mode: 0o700 });
   const lock = `${file}.lock`;
-  for (let i = 0; ; i += 1) {
-    try {
-      await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const age = await stat(lock).then((x) => Date.now() - x.mtimeMs, () => 0);
-      if (age > 30_000) await rm(lock, { force: true });
-      else if (i > 200) throw new Error(`the pin file is locked by another run: ${lock}`);
-      else await new Promise((r) => setTimeout(r, 25));
-    }
-  }
+  // A lock older than 30 seconds is left over from a stopped run.
+  await takeLock(fs, lock, String(process.pid), 0o600, async (tries) => {
+    const age = await stat(lock).then((x) => Date.now() - x.mtimeMs, () => 0);
+    if (age > 30_000) return true;
+    if (tries > 200) throw new Error(`the pin file is locked by another run: ${lock}`);
+    return false;
+  });
   try {
     const store = await readStore(env);
     const old = store.cases[caseId];
@@ -562,10 +562,15 @@ export async function writePin(caseId: string, locations: readonly string[], pin
     else if (old.fingerprint === pin.fingerprint) store.cases[caseId] = { ...(pin.seq >= old.seq ? pin : old), verified: old.verified || pin.verified };
     for (const l of locations) store.locations[l] = [...new Set([...(store.locations[l] ?? []), caseId])];
     const tmp = `${file}.${randomUUID()}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(store, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
-    await rename(tmp, file);
+    try {
+      await fs.create(tmp, `${JSON.stringify(store, null, 2)}\n`, 0o600);
+      await whileBusy(fs, () => fs.rename(tmp, file));
+    } catch (error) {
+      await whileBusy(fs, () => fs.remove(tmp)).catch(() => undefined);
+      throw error;
+    }
   } finally {
-    await rm(lock, { force: true });
+    await freeLock(fs, lock);
   }
 }
 

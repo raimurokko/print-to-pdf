@@ -72,8 +72,8 @@ const hasLock = (dir: string): Promise<boolean> => lstat(join(dir, '.lock')).the
  *   ends early, so a fault fails the test instead of hanging it; callers
  *   kill the child in `finally`.
  */
-async function holdLock(dir: string): Promise<ChildProcessWithoutNullStreams> {
-  const child = spawn(process.execPath, [CHILD, dir], { stdio: ['pipe', 'pipe', 'pipe'] });
+async function holdLock(dir: string, mode = 'work'): Promise<ChildProcessWithoutNullStreams> {
+  const child = spawn(process.execPath, [CHILD, dir, mode], { stdio: ['pipe', 'pipe', 'pipe'] });
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('the child did not take the lock in time')), CHILD_WAIT_MS);
@@ -159,6 +159,18 @@ describe('the lock of an encrypted case', () => {
       assert.equal(await stop(child, 'SIGINT'), 130);
       assert.equal(await hasLock(dir), false, 'no lock left');
       assert.equal(await withCaseLock(dir, async () => 'ok'), 'ok');
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+
+  it('is given free by a signal also while the run still waits to free it', { ...CHILD_TEST, skip: NO_SIGNALS }, async () => {
+    const dir = await folder('signal-freeing');
+    const child = await holdLock(dir, 'freeing');
+    try {
+      assert.ok(await hasLock(dir), 'the lock is still there');
+      assert.equal(await stop(child, 'SIGINT'), 130);
+      assert.equal(await hasLock(dir), false, 'no lock left');
     } finally {
       child.kill('SIGKILL');
     }

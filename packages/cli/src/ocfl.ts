@@ -40,6 +40,7 @@ import {
   type OcflInventory,
   type VersionFiles,
 } from '@print-to-pdf/core';
+import { freeLock, type LockFs, NODE_LOCK_FS, takeLock } from './filelock.ts';
 
 /** Folder of the storage root inside a case. */
 export const OCFL_FOLDER = 'ocfl';
@@ -159,26 +160,21 @@ async function finishObject(folder: string, stagingRoot: string, id?: string): P
  *   same head.
  * Security/quality: A lock file created "must not exist" in the staging
  *   folder; one older than a minute is taken as left by a stopped run.
+ *   Exported for tests; the file steps can be replaced there.
  */
-async function withObjectLock<T>(stagingRoot: string, id: string, work: () => Promise<T>): Promise<T> {
+export async function withObjectLock<T>(stagingRoot: string, id: string, work: () => Promise<T>, fs: LockFs = NODE_LOCK_FS): Promise<T> {
   await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
   const lock = join(stagingRoot, `lock-${await ocflDigest(id)}`);
-  for (let i = 0; ; i += 1) {
-    try {
-      await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      const age = await stat(lock).then((x) => Date.now() - x.mtimeMs, () => 0);
-      if (age > 60_000) await rm(lock, { force: true });
-      else if (i > 400) throw new OcflError(`${id} is being changed by another run`);
-      else await new Promise((r) => setTimeout(r, 25));
-    }
-  }
+  await takeLock(fs, lock, String(process.pid), 0o600, async (tries) => {
+    const age = await stat(lock).then((x) => Date.now() - x.mtimeMs, () => 0);
+    if (age > 60_000) return true;
+    if (tries > 400) throw new OcflError(`${id} is being changed by another run`);
+    return false;
+  });
   try {
     return await work();
   } finally {
-    await rm(lock, { force: true });
+    await freeLock(fs, lock);
   }
 }
 
