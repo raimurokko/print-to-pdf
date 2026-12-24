@@ -22,10 +22,10 @@ import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, checkCase, initCase } from '../src/case.ts';
 import { cliMessages } from '../src/messages.ts';
-import { checkOcflCase, claimCaseTarget, importLegacyCase, NODE_MOVE_FS, readOcflCase, type MoveFs } from '../src/ocflcase.ts';
+import { checkOcflCase, claimCaseTarget, importLegacyCase, keepMarker, NODE_MOVE_FS, readOcflCase, releaseCaseTarget, releaseCaseTargetSync, type MoveFs } from '../src/ocflcase.ts';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
-import { cutRename, lostMarkerReply, noNewMarker, renumberedLink } from './support/faults.ts';
+import { answeringAt, cutRename, lostMarkerReply, noNewMarker, renumberedLink } from './support/faults.ts';
 import { renumberingFs, writeWholeSecond } from './support/stepfs.ts';
 
 let root = '';
@@ -38,6 +38,8 @@ const SP = 'signatur-passwort-456';
 const CODES = ['EACCES', 'ENOSPC', 'EXDEV', 'EBUSY'] as const;
 const CHILD = join(import.meta.dirname, 'support', 'move-child.ts');
 const OPEN_CHILD = join(import.meta.dirname, 'support', 'open-child.ts');
+/** chmod does not lock a folder on Windows, and root may read anyway. */
+const NO_LOCKING = process.platform === 'win32' ? 'chmod does not lock folders on Windows' : process.getuid?.() === 0 ? 'root may read locked folders' : false;
 /** Longest wait for a child process, so a missing exit fails instead of hanging. */
 const CHILD_LIMIT_MS = 60_000;
 
@@ -482,6 +484,144 @@ describe('a move that fails at one step takes back everything', () => {
     await sourceIntact();
   });
 
+  it('says "taken" for an entry in place of its own only if that entry cannot be its own', async () => {
+    // The step answers with "code" after "make" put something at the new name.
+    const text = async (from: string, to: string, change: (s: string) => string): Promise<void> => writeFile(to, change(await readFile(from, 'utf8')));
+    const copy = async (from: string, to: string): Promise<void> => cp(from, to, { recursive: true });
+    const cases: ReadonlyArray<{ name: string; which: 'case.json' | 'ocfl'; code: string; make: (from: string, to: string) => Promise<void>; see?: (there: BigIntStats, own: BigIntStats) => void; unlisted?: true; reason: string }> = [
+      { name: 'a part, and an error that does not say "taken"', which: 'case.json', code: 'EIO', make: async (_a, b) => writeFile(b, '{'), reason: 'foreign-left' },
+      { name: 'the same file number, another change time', which: 'case.json', code: 'EEXIST', make: async (a, b) => link(a, b), see: (i) => void (i.mtimeNs += 1n), reason: 'foreign-left' },
+      { name: 'another size, the same change time', which: 'case.json', code: 'EEXIST', make: async (a, b) => text(a, b, () => 'short'), see: (i, own) => void (i.mtimeNs = own.mtimeNs), reason: 'exists' },
+      { name: 'the same size, another change time', which: 'case.json', code: 'EEXIST', make: async (a, b) => text(a, b, (s) => s.replace(/./u, 'X')), reason: 'exists' },
+      { name: 'a folder that cannot be listed', which: 'ocfl', code: 'ENOTEMPTY', make: copy, unlisted: true, reason: 'foreign-left' },
+      {
+        name: 'its own entries with one of someone else among them',
+        which: 'ocfl',
+        code: 'ENOTEMPTY',
+        make: async (a, b) => {
+          await copy(a, b);
+          await writeFile(join(b, 'user.txt'), 'mine');
+        },
+        reason: 'foreign-left',
+      },
+      {
+        name: 'the old name is gone',
+        which: 'ocfl',
+        code: 'ENOTEMPTY',
+        make: async (a, b) => {
+          await rename(a, `${a}-x`);
+          await mkdir(b);
+          await writeFile(join(b, 'part'), 'x');
+        },
+        reason: 'foreign-left',
+      },
+      { name: 'nothing is there', which: 'ocfl', code: 'ENOTEMPTY', make: async () => undefined, reason: 'move-failed' },
+    ];
+    for (const [i, c] of cases.entries()) {
+      const t = await target(`whose-${i}`, false);
+      const fs = answeringAt(steps().fs, join(t, c.which), c.code, c.make, c.see);
+      const e = await importLegacyCase(source, t, { fs: c.unlisted === undefined ? fs : { ...fs, readdir: async (p) => (p === join(t, c.which) ? Promise.reject(fsError('EIO')) : fs.readdir(p)) } }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
+      assert.equal(e?.reason, c.reason, `${c.name}: ${e?.message}`);
+      if (c.reason === 'move-failed') await targetAsBefore(t, false);
+      else assert.deepEqual((await readdir(t)).sort(), c.reason === 'exists' ? [c.which] : ['.incomplete', c.which].sort(), c.name);
+    }
+    await sourceIntact();
+  });
+
+  it('never counts a marker it cannot look at as removed', async () => {
+    const hidden = (fs: MoveFs, mark: string): MoveFs => {
+      const no = (p: string): void => {
+        if (p === mark) throw fsError('EIO');
+      };
+      return {
+        ...fs,
+        rm: async (p, o) => {
+          no(p);
+          return fs.rm(p, o);
+        },
+        rmSync: (p, o) => {
+          no(p);
+          fs.rmSync(p, o);
+        },
+        lstatSync: (p) => {
+          no(p);
+          return fs.lstatSync(p);
+        },
+      };
+    };
+    // A whole move: the marker stays, so the run must not say that it is done.
+    const t = await target('hidden-mark', false);
+    await assert.rejects(importLegacyCase(source, t, { fs: hidden(steps().fs, join(t, '.incomplete')) }), (e: unknown) => (e as { reason?: string }).reason === 'incomplete');
+    assert.equal(await neverPartWithoutMarker(t), 'marked');
+    // Giving a claim back, on an error and on a stop signal.
+    const u = await target('hidden-mark-claim', true);
+    const claim = await claimCaseTarget(u);
+    const fs = hidden(NODE_MOVE_FS, join(claim.target, '.incomplete'));
+    await assert.rejects(releaseCaseTarget(claim, fs), /EIO/u);
+    assert.throws(() => releaseCaseTargetSync(claim, fs), /EIO/u);
+    assert.equal(await exists(join(u, '.incomplete')), true);
+    await sourceIntact();
+  });
+
+  it('gives a claim back, folder included, when only the reply about its marker was lost', async () => {
+    for (const how of ['error', 'signal'] as const) {
+      const t = await target(`lost-mark-claim-${how}`, false);
+      const claim = await claimCaseTarget(t);
+      if (how === 'error') await releaseCaseTarget(claim, lostMarkerReply(NODE_MOVE_FS));
+      else releaseCaseTargetSync(claim, lostMarkerReply(NODE_MOVE_FS));
+      await targetAsBefore(t, false);
+    }
+  });
+
+  it('tells a missing marker from one it cannot look at', async () => {
+    // What making it answers, what looking at it answers, what is then known.
+    const table = [
+      ['EEXIST', 'file', 'there'], ['EEXIST', 'EIO', 'there'], ['EEXIST', 'ENOENT', 'missing'], ['EEXIST', 'link', 'missing'],
+      ['EACCES', 'file', 'there'], ['EACCES', 'ENOENT', 'missing'], ['EACCES', 'link', 'missing'], ['EACCES', 'EACCES', 'unknown'], ['EIO', 'EIO', 'unknown'],
+    ] as const;
+    const t = await target('mark-state', true);
+    assert.equal(keepMarker(t), 'there', 'made anew');
+    const file = lstatSync(join(t, '.incomplete'), { bigint: true });
+    // Making a link needs a right of its own on Windows, so it is only shown.
+    const linked = Object.assign(Object.create(file) as BigIntStats, { isSymbolicLink: () => true });
+    for (const [make, look, known] of table) {
+      const fs: MoveFs = {
+        ...NODE_MOVE_FS,
+        writeFileSync: () => {
+          throw fsError(make);
+        },
+        lstatSync: () => {
+          if (look === 'file') return file;
+          if (look === 'link') return linked;
+          throw fsError(look);
+        },
+      };
+      assert.equal(keepMarker(t, fs), known, `${make}, ${look}`);
+    }
+  });
+
+  it('says that the marker could not be checked when the target cannot be read any more', { skip: NO_LOCKING }, async () => {
+    const at = stepNames.indexOf('rm', lastPlace()) + 1;
+    for (const lang of ['de', 'en'] as const) {
+      const t = await target(`mark-locked-${lang}`, false);
+      const err: string[] = [];
+      let code: number;
+      try {
+        // Really locked, when the run starts to take back.
+        code = await run(['case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], env, { out: () => undefined, err: (x) => err.push(x) }, { moveFs: steps({ failAt: at, onTakeBack: () => chmod(t, 0) }).fs });
+      } finally {
+        await chmod(t, 0o755);
+      }
+      const text = err.join('\n');
+      assert.notEqual(code, 0);
+      assert.match(text, lang === 'de' ? /gescheitert, .* Ob die Markierung \.incomplete da ist, konnte nicht geprüft werden: .* entschlüsselte\. .* räumen Sie ihn auf/u : /failed, .* it could not be checked whether the marker \.incomplete is there: .* decrypted\. .* clean it up/u);
+      assert.ok(text.includes(t), text);
+      assert.doesNotMatch(text, /\.incomplete (bleibt|stays|fehlt|is missing)/u);
+      assert.equal(await neverPartWithoutMarker(t), 'marked');
+    }
+    await sourceIntact();
+  });
+
   it('counts the marker as removed when it is gone although an error came back', async () => {
     const t = await target('lost-mark', false);
     await importLegacyCase(source, t, { fs: lostMarkerReply(steps().fs) });
@@ -758,8 +898,9 @@ describe('a move that fails at one step takes back everything', () => {
     // knows its entries by; one difference is enough.
     const marks = ['dev', 'ino', 'size', 'mtimeNs'] as const;
     for (const kind of ['link', 'rename'] as const) {
-      for (const differs of [...marks, ...(kind === 'rename' ? (['old-name'] as const) : [])]) {
-        const t = await target(`look-alike-${kind}-${differs}`, false);
+      // With EEXIST the step even says that the name is taken: still in doubt.
+      for (const [code, differs] of (['EIO', 'EEXIST'] as const).flatMap((c) => [...marks, ...(kind === 'rename' ? (['old-name'] as const) : [])].map((d) => [c, d] as const))) {
+        const t = await target(`look-alike-${kind}-${code}-${differs}`, false);
         const base = steps();
         const place = join(t, 'AKTE.txt');
         let own: BigIntStats | undefined;
@@ -775,7 +916,7 @@ describe('a move that fails at one step takes back everything', () => {
           own = await fs.lstat(from);
           await writeFile(place, 'USER FILE');
           there = true;
-          throw fsError('EIO');
+          throw fsError(code);
         };
         const fs: MoveFs = {
           ...base.fs,
@@ -789,11 +930,11 @@ describe('a move that fails at one step takes back everything', () => {
           lstatSync: (p) => disguise(p, lstatSync(p, { bigint: true })),
         };
         const e = await importLegacyCase(source, t, { fs }).then(() => undefined, (x: unknown) => x as Error & { reason?: string });
-        // The error does not say that the name was taken: the other file is
-        // left alone, and the marker stays.
-        assert.equal(e?.reason, 'foreign-left', `${kind}, ${differs}: ${e?.message}`);
-        assert.equal(await readFile(place, 'utf8'), 'USER FILE', `${kind}, ${differs}`);
-        assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'AKTE.txt'], `${kind}, ${differs}`);
+        // It cannot be told whose the file is: it is left alone, and the
+        // marker stays.
+        assert.equal(e?.reason, 'foreign-left', `${kind}, ${code}, ${differs}: ${e?.message}`);
+        assert.equal(await readFile(place, 'utf8'), 'USER FILE', `${kind}, ${code}, ${differs}`);
+        assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'AKTE.txt'], `${kind}, ${code}, ${differs}`);
       }
     }
     await sourceIntact();
@@ -1267,6 +1408,25 @@ describe('a move that is stopped', () => {
     await sourceIntact();
   });
 
+  it('on a signal, says that the marker could not be checked when the target cannot be read', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : NO_LOCKING }, async () => {
+    for (const lang of ['de', 'en'] as const) {
+      const t = await target(`signal-locked-${lang}`, false);
+      const child = spawn(process.execPath, [OPEN_CHILD, 'move:rm', 'case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let r: Awaited<ReturnType<typeof stopAndWait>>;
+      try {
+        r = await stopAndWait(child, 'locked target', 'SIGINT', () => chmod(t, 0));
+      } finally {
+        await chmod(t, 0o755);
+      }
+      assert.equal(r.code, 130, r.err);
+      assert.equal(r.err.trim(), cliMessages(lang).caseStopMarkerUnknown(t, []));
+      assert.equal(await neverPartWithoutMarker(t), 'marked');
+    }
+    assert.match(cliMessages('de').caseStopMarkerUnknown('/t', ['a']), /^Abgebrochen\. .* konnte nicht geprüft werden: \/t \(a\)\. .* entschlüsselte/u);
+    assert.match(cliMessages('en').caseStopMarkerUnknown('/t', []), /^Stopped\. .* could not be checked .*: \/t\. .* decrypted/u);
+    await sourceIntact();
+  });
+
   it('takes the claim back when stopped while it clears a working folder left by a killed run', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
     const t = await target('claim-window', true);
     const left = join(t, '.ptp-move-00000000-0000-4000-8000-000000000000');
@@ -1487,16 +1647,30 @@ describe('an opening that is stopped', () => {
     assert.equal((await cli(['case', 'init', plain])).code, 0);
     const locked = join(root, 'stop-claim-locked');
     assert.equal((await cli(['case', 'encrypt', plain, locked, '--passphrase', 'env:PP'])).code, 0);
-    for (const [k, lang] of [[0, 'en'], [1, 'en'], [1, 'de']] as const) {
-      const t = await target(`stop-claim-${k}-${lang}`, false);
+    // "link": the marker was replaced by a link; "locked": the target
+    // cannot be read any more. Then nothing false is said about the marker.
+    for (const [k, lang, what] of [[0, 'en', ''], [1, 'en', ''], [1, 'de', ''], [1, 'en', 'link'], [0, 'de', 'locked']] as const) {
+      if (what === 'locked' && NO_LOCKING !== false) continue;
+      const t = await target(`stop-claim-${k}-${lang}-${what}`, false);
       const left = '.ptp-move-00000000-0000-4000-8000-000000000000';
       await mkdir(join(t, left), { recursive: true });
       await writeFile(join(t, left, '.incomplete'), '');
       // Held while the claim clears the old working folder: the marker is
       // written, the claim has not returned yet.
       const child = spawn(process.execPath, [OPEN_CHILD, `move:rm:${k}`, 'case', 'open', locked, t, '--passphrase', 'env:PP', '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
-      const r = await stopAndWait(child, `claiming, failing removal ${k}`, 'SIGINT');
+      const r = await stopAndWait(child, `claiming, failing removal ${k}`, 'SIGINT', async () => {
+        if (what === 'locked') await chmod(t, 0);
+        if (what !== 'link') return;
+        await rm(join(t, '.incomplete'));
+        await symlink(join(root, 'nowhere'), join(t, '.incomplete'));
+      }).finally(() => chmod(t, 0o755));
       assert.equal(r.code, 130, r.err);
+      if (what !== '') {
+        const m = cliMessages(lang);
+        assert.equal(r.err.trim(), what === 'link' ? m.caseStopUnmarked(t, []) : m.caseStopMarkerUnknown(t, []));
+        assert.equal(await exists(join(t, '.incomplete')), true, 'what is there stays');
+        continue;
+      }
       assert.deepEqual((await readdir(t)).sort(), k === 0 ? [left] : ['.incomplete', left].sort());
       assert.equal(r.err.trim(), k === 0 ? '' : cliMessages(lang).caseStopIncomplete(t));
       if (k !== 0) assert.match(r.err, STUCK[lang], r.err);

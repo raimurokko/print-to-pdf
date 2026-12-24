@@ -19,8 +19,6 @@ import { cliMessages } from '../src/messages.ts';
 import { OcflError, withObjectLock } from '../src/ocfl.ts';
 import { endWithTheTests, LOCK_TEST, PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
 
-endWithTheTests();
-
 let root = '';
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ptp-busy-'));
@@ -28,6 +26,7 @@ before(async () => {
 after(async () => {
   if (root !== '') await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
+endWithTheTests();
 
 type Run = (dir: string, work: () => Promise<string>, fs?: LockFs) => Promise<string>;
 
@@ -284,6 +283,7 @@ describe('the lock of an encrypted case that vanishes', () => {
       },
       wait: async () => {
         waits += 1;
+        await PATIENT_FS.wait(0);
       },
     };
     await assert.rejects(withCaseLock(await folder(), async () => 'done', fs), (e: unknown) => e instanceof CryptError && e.reason === 'locked');

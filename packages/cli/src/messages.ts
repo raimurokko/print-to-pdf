@@ -171,7 +171,7 @@ export interface CliMessages {
   readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
-  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'storage-findings' | 'move-failed' | 'foreign-left' | 'unmarked', detail: string) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'storage-findings' | 'move-failed' | 'foreign-left' | 'unmarked' | 'marker-unknown', detail: string) => string;
   readonly plainSignProblem: (reason: 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase', detail: string) => string;
   readonly plainSigned: (fingerprint: string, seq: number, created: boolean) => string;
   readonly caseDeviceAdded: (seq: number, fingerprint: string) => string;
@@ -190,6 +190,8 @@ export interface CliMessages {
   readonly caseStopIncomplete: (target: string) => string;
   /** On a stop signal: something may be left, and the marker is missing. */
   readonly caseStopUnmarked: (target: string, left: readonly string[]) => string;
+  /** On a stop signal: something may be left, and the marker could not be checked. */
+  readonly caseStopMarkerUnknown: (target: string, left: readonly string[]) => string;
   /** The storage folder of a case stored in OCFL is gone. */
   readonly caseStorageMissing: (folder: string) => string;
   readonly caseOpenMaybeRecorded: (source: string) => string;
@@ -679,6 +681,7 @@ const de: CliMessages = {
       'move-failed': `Umzug bzw. Öffnen ist gescheitert (z. B. keine Schreibrechte oder Laufwerk voll). Was das Werkzeug im Ziel abgelegt hatte, wurde zurückgenommen: ${detail}`,
       'foreign-left': `Umzug bzw. Öffnen ist gescheitert. Das Werkzeug hat zurückgenommen, was sicher von ihm stammt. Bei diesen Einträgen ist das nicht sicher (von jemand anderem angelegt, seitdem geändert oder nicht lesbar); sie bleiben deshalb liegen: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen.`,
       unmarked: `Umzug bzw. Öffnen ist gescheitert, und das Zurücknehmen ist nicht ganz gelungen. Achtung: Die Markierung .incomplete fehlt und ließ sich nicht neu anlegen: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Andere Befehle erkennen den Ordner vielleicht nicht als unfertig. Benutzen Sie ihn nicht als Akte, und räumen Sie ihn auf.`,
+      'marker-unknown': `Umzug bzw. Öffnen ist gescheitert, und das Zurücknehmen ist nicht ganz gelungen. Achtung: Ob die Markierung .incomplete da ist, konnte nicht geprüft werden: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Fehlt sie, erkennen andere Befehle den Ordner nicht als unfertig. Benutzen Sie ihn nicht als Akte, und räumen Sie ihn auf.`,
       'not-intact': `Die Akte ist nicht unversehrt (case check fehlgeschlagen); nichts wurde verschlüsselt: ${detail}`,
       encrypted: `Diese Akte ist verschlüsselt. Dieser Schritt geht nur in einer geöffneten Kopie (case open) oder, wo vorgesehen, mit dem Schlüssel der Akte: ${detail}`,
       legacy: `Diese Akte hat noch das ältere Ordner-Format. Sie lässt sich prüfen, aber nicht mehr ergänzen. Bitte zuerst in das neue Format umziehen: print-to-pdf case migrate ${detail} <neuer Ordner>`,
@@ -702,6 +705,7 @@ const de: CliMessages = {
   caseOpenStoppedNoCopy: (target) => `Abgebrochen. Die offene Kopie wurde nicht angelegt: ${target}`,
   caseStopIncomplete: (target) => `Abgebrochen. Das Zurücknehmen ist nicht ganz gelungen; die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen: ${target}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte.`,
   caseStopUnmarked: (target, left) => `Abgebrochen. Das Zurücknehmen ist nicht ganz gelungen. Achtung: Die Markierung .incomplete fehlt und ließ sich nicht neu anlegen: ${target}${left.length > 0 ? ` (${left.join(', ')})` : ''}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Andere Befehle erkennen den Ordner vielleicht nicht als unfertig. Benutzen Sie ihn nicht als Akte, und räumen Sie ihn auf.`,
+  caseStopMarkerUnknown: (target, left) => `Abgebrochen. Das Zurücknehmen ist nicht ganz gelungen. Achtung: Ob die Markierung .incomplete da ist, konnte nicht geprüft werden: ${target}${left.length > 0 ? ` (${left.join(', ')})` : ''}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Fehlt sie, erkennen andere Befehle den Ordner nicht als unfertig. Benutzen Sie ihn nicht als Akte, und räumen Sie ihn auf.`,
   caseStorageMissing: (folder) => `Der Speicherordner fehlt: ${folder}`,
   caseStopLeft: (target, left) => `Abgebrochen. Bei diesen Einträgen in ${target} ist nicht sicher, dass sie vom Werkzeug stammen (von jemand anderem angelegt, seitdem geändert oder nicht lesbar); sie bleiben deshalb liegen: ${left.join(', ')}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen.`,
   caseOpenMaybeRecorded: (source) => `Abgebrochen. Das Öffnen steht womöglich schon im Protokoll der verschlüsselten Akte; eine offene Kopie wurde nicht angelegt. Prüfen mit: case check ${source}`,
@@ -1203,6 +1207,7 @@ const en: CliMessages = {
       'move-failed': `The move or opening failed (for example no permission to write, or the disk is full). What the tool had put into the target was taken back: ${detail}`,
       'foreign-left': `The move or opening failed. The tool took back what is surely its own. For these entries that is not sure (made by someone else, changed since, or not readable), so they stay where they are: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. The marker .incomplete stays, and every command refuses the folder until you clean it up.`,
       unmarked: `The move or opening failed, and taking back did not fully work. Attention: the marker .incomplete is missing and could not be made again: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. Other commands may not see that the folder is unfinished. Do not use it as a case, and clean it up.`,
+      'marker-unknown': `The move or opening failed, and taking back did not fully work. Attention: it could not be checked whether the marker .incomplete is there: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. If it is missing, other commands do not see that the folder is unfinished. Do not use it as a case, and clean it up.`,
       'not-intact': `The case is not intact (case check failed); nothing was encrypted: ${detail}`,
       encrypted: `This case is encrypted. This step works only in an opened copy (case open) or, where provided, with the case's key: ${detail}`,
       legacy: `This case still has the older folder layout. It can be checked but no longer extended. Please move it to the new layout first: print-to-pdf case migrate ${detail} <new folder>`,
@@ -1226,6 +1231,7 @@ const en: CliMessages = {
   caseOpenStoppedNoCopy: (target) => `Stopped. The open copy was not made: ${target}`,
   caseStopIncomplete: (target) => `Stopped. Taking back did not fully work; the marker .incomplete stays, and every command refuses the folder until you clean it up: ${target}. Contents of the case from this run may be there; with case open they are decrypted.`,
   caseStopUnmarked: (target, left) => `Stopped. Taking back did not fully work. Attention: the marker .incomplete is missing and could not be made again: ${target}${left.length > 0 ? ` (${left.join(', ')})` : ''}. Contents of the case from this run may be there; with case open they are decrypted. Other commands may not see that the folder is unfinished. Do not use it as a case, and clean it up.`,
+  caseStopMarkerUnknown: (target, left) => `Stopped. Taking back did not fully work. Attention: it could not be checked whether the marker .incomplete is there: ${target}${left.length > 0 ? ` (${left.join(', ')})` : ''}. Contents of the case from this run may be there; with case open they are decrypted. If it is missing, other commands do not see that the folder is unfinished. Do not use it as a case, and clean it up.`,
   caseStorageMissing: (folder) => `The storage folder is missing: ${folder}`,
   caseStopLeft: (target, left) => `Stopped. For these entries in ${target} it is not sure that the tool made them (made by someone else, changed since, or not readable), so they stay where they are: ${left.join(', ')}. Contents of the case from this run may be there; with case open they are decrypted. The marker .incomplete stays, and every command refuses the folder until you clean it up.`,
   caseOpenMaybeRecorded: (source) => `Stopped. The opening may already be in the log of the encrypted case; no open copy was made. Check with: case check ${source}`,

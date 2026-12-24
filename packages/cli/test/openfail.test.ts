@@ -25,7 +25,7 @@ import { cliMessages } from '../src/messages.ts';
 import type { MoveFs } from '../src/ocflcase.ts';
 import { moveFailedError, run, type RunHooks } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
-import { refusing } from './support/busyfs.ts';
+import { endWithTheTests, LOCK_TEST, refusing } from './support/busyfs.ts';
 
 let root = '';
 let env: NodeJS.ProcessEnv = {};
@@ -46,6 +46,7 @@ before(async () => {
 after(async () => {
   if (root !== '') await rm(root, { recursive: true, force: true });
 });
+endWithTheTests();
 
 /** A fresh folder name under the test root (test helper). */
 function fresh(name: string): string {
@@ -252,7 +253,7 @@ describe('an opening that is stopped', () => {
 });
 
 describe('a lock file the command could not delete', () => {
-  it('is named at the end, in the language of the command, also with a proxy, and the result stands', async () => {
+  it('is named at the end, in the language of the command, also with a proxy, and the result stands', { timeout: 4 * LOCK_TEST.timeout }, async () => {
     const locked = await lockedCase();
     for (const lang of ['de', 'en'] as const) {
       const elsewhere = fresh(`left-lock-${lang}`);

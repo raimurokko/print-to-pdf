@@ -1077,8 +1077,10 @@ function goneSync(fs: MoveFs, path: string): boolean {
  * What: The codes with which a file system says it has no hard links.
  * Why: FAT and exFAT give EPERM or ENOTSUP on macOS and Linux, and on
  *   Windows EISDIR; there a file is moved onto a free name instead.
- * Security/quality: Only asked for a file, and only once nothing is at its
- *   new name; any other code (no space, no permission) fails the move.
+ * Security/quality: Only asked for a file. It is moved instead only if its
+ *   new name is provably free; if something is there, these codes count as
+ *   "taken" only for an entry that cannot be the run's (see placeEntry).
+ *   Any other code (no space, no permission) fails the move.
  */
 const NO_HARD_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EISDIR']);
 
@@ -1144,7 +1146,8 @@ async function placeEntry(fs: MoveFs, from: string, to: string): Promise<boolean
     const code = (error as NodeJS.ErrnoException).code ?? '';
     const here = await fs.lstat(from).catch(() => undefined);
     const there = await fs.lstat(to).catch(() => undefined);
-    // Without hard links nothing was made, so an entry there is no copy.
+    // A code that says "no hard links" should mean that nothing was made.
+    // That is not relied on: mayBeOwn still looks at the entry.
     const says = step === 'link' ? code === 'EEXIST' || NO_HARD_LINKS.has(code) : NAME_TAKEN.has(code);
     if (!says || there === undefined || !same(here) || (await mayBeOwn(step, there))) throw error;
     throw taken(code);
@@ -1236,24 +1239,51 @@ function removeMadeSync(fs: MoveFs, journal: MoveJournal, target: string, rel: s
 }
 
 /**
+ * What: What is known about a target's marker: it is there, it is missing,
+ *   or it could not be checked.
+ * Why: A folder that cannot be read says nothing about its marker, and the
+ *   user must not be told that it is missing, nor that it stays.
+ * Security/quality: "there" and "missing" are only said when shown; every
+ *   caller must deal with the third case, as the type names it.
+ */
+export type MarkerState = 'there' | 'missing' | 'unknown';
+
+/**
  * What: Makes sure the target carries its ".incomplete" marker: makes it
- *   anew if it is missing; returns whether it is there.
+ *   anew if it is missing; returns what is known about it afterwards.
  * Why: Someone else may have removed the marker during the run. While
  *   anything of a case may be in the target, it must not look like a whole
- *   case, and no message may say that the marker stays if it does not.
+ *   case, and no message may say that the marker stays if it does not, or
+ *   that it is missing if it is only out of reach.
  * Security/quality: Made with "wx", so nothing is replaced and no link is
- *   followed; a link in its place does not count, as it may lead nowhere.
+ *   followed; a link in its place counts as missing, as it may lead
+ *   nowhere. If it cannot be looked at, EEXIST still shows that something
+ *   has its name; any other error leaves it open ("unknown").
  *   Synchronous, so it also works while a stop signal ends the process.
  */
-export function keepMarker(target: string, fs: MoveFs = NODE_MOVE_FS): boolean {
+export function keepMarker(target: string, fs: MoveFs = NODE_MOVE_FS): MarkerState {
   const mark = join(target, INCOMPLETE_MARK);
   try {
     fs.writeFileSync(mark, '', { flag: 'wx', mode: 0o644 });
-    return true;
-  } catch {
-    const there = lstatOrNone(fs, mark);
-    return there !== undefined && !there.isSymbolicLink();
+    return 'there';
+  } catch (refused) {
+    try {
+      return fs.lstatSync(mark).isSymbolicLink() ? 'missing' : 'there';
+    } catch (unseen) {
+      if (isGone(unseen)) return 'missing';
+      return (refused as NodeJS.ErrnoException).code === 'EEXIST' ? 'there' : 'unknown';
+    }
   }
+}
+
+/**
+ * What: The reason to report when something may be left in the target: the
+ *   given one while the marker is there, otherwise what is wrong with it.
+ * Why: The given reasons say that the marker stays.
+ * Security/quality: Nothing is said about the marker that was not shown.
+ */
+function reasonWith(marker: MarkerState, reason: 'foreign-left' | 'incomplete'): CaseError['reason'] {
+  return marker === 'there' ? reason : marker === 'missing' ? 'unmarked' : 'marker-unknown';
 }
 
 /**
@@ -1477,18 +1507,19 @@ export function releaseCaseTargetSync(claim: CaseTargetClaim, fs: MoveFs = NODE_
  *     the names it placed stays and is named ("foreign-left"; on a stop
  *     signal through options.onStopLeft, which must write synchronously;
  *     its last two arguments say that a step of taking back failed, and
- *     that the marker is there), and then the marker stays, too: the run cannot rule out that contents of its
- *     own, decrypted ones after "case open", are among them. Entries are
- *     placed without replacing anything (placeEntry). If a step fails, or
+ *     what is known about the marker), and then the marker stays, too: the
+ *     run cannot rule out that contents of its own, decrypted ones after
+ *     "case open", are among them. Entries are placed without replacing
+ *     anything (placeEntry). If a step fails, or
  *     the process is killed outright, the marker stays and every command
  *     refuses the case, so a cut-short run never leaves a case that looks
- *     whole. If the marker is missing and cannot be made anew, the user is
- *     told so ("unmarked").
+ *     whole. If the marker is missing and cannot be made anew, or cannot be
+ *     checked, the user is told so ("unmarked", "marker-unknown").
  *   - options.claimed: a claim the caller made already (claimCaseTarget);
  *     the run then owns it and gives it back on failure.
  *   - options.fs replaces the file system steps in tests only (MoveFs).
  */
-export async function importLegacyCase(source: string, target: string, options: { lists?: TrustedLists; signingPassphrase?: string; now?: Date; env?: NodeJS.ProcessEnv; note?: string; fs?: MoveFs; claimed?: CaseTargetClaim; onStopLeft?: (target: string, left: readonly string[], incomplete: boolean, marked: boolean) => void } = {}): Promise<{ caseId: string; members: number; events: number; fingerprint?: string; setAside: readonly string[] }> {
+export async function importLegacyCase(source: string, target: string, options: { lists?: TrustedLists; signingPassphrase?: string; now?: Date; env?: NodeJS.ProcessEnv; note?: string; fs?: MoveFs; claimed?: CaseTargetClaim; onStopLeft?: (target: string, left: readonly string[], incomplete: boolean, marker: MarkerState) => void } = {}): Promise<{ caseId: string; members: number; events: number; fingerprint?: string; setAside: readonly string[] }> {
   const fs = options.fs ?? NODE_MOVE_FS;
   const finalTarget = resolve(target);
   let claim = options.claimed;
@@ -1570,7 +1601,7 @@ export async function importLegacyCase(source: string, target: string, options: 
     } catch (error) {
       const left = await takeBack(owned, error);
       // Entries not provably the run's stay, are named, and keep the marker.
-      if (left.length > 0) throw new CaseError(keepMarker(finalTarget, fs) ? 'foreign-left' : 'unmarked', `${finalTarget}: ${left.join(', ')}`);
+      if (left.length > 0) throw new CaseError(reasonWith(keepMarker(finalTarget, fs), 'foreign-left'), `${finalTarget}: ${left.join(', ')}`);
       throw moveFailed(error, finalTarget);
     }
     if (result.fingerprint !== undefined) {
@@ -1595,7 +1626,8 @@ export async function importLegacyCase(source: string, target: string, options: 
    *   it went: if a step fails or an entry is left, the marker stays (every
    *   command refuses the case) and the error names the folder. If the
    *   marker went missing, it is made anew, before the first step and again
-   *   before the error; if that fails, the error says so ("unmarked").
+   *   before the error; if that fails, or it cannot be checked, the error
+   *   says so ("unmarked", "marker-unknown").
    */
   async function takeBack(owned: CaseTargetClaim, cause: unknown): Promise<string[]> {
     const foreign: string[] = [];
@@ -1606,7 +1638,7 @@ export async function importLegacyCase(source: string, target: string, options: 
       if (foreign.length > 0) return foreign;
       await dropMarker(finalTarget, fs);
     } catch (error) {
-      throw new CaseError(keepMarker(finalTarget, fs) ? 'incomplete' : 'unmarked', `${finalTarget} (${(cause as Error).message}; taking back failed: ${(error as Error).message})`);
+      throw new CaseError(reasonWith(keepMarker(finalTarget, fs), 'incomplete'), `${finalTarget} (${(cause as Error).message}; taking back failed: ${(error as Error).message})`);
     }
     await removeMadeFolders(owned, fs);
     return foreign;
@@ -1636,7 +1668,7 @@ export async function importLegacyCase(source: string, target: string, options: 
       for (const name of placed) removeMadeSync(fs, journal, finalTarget, name, foreign, moving);
       if (foreign.length === 0) releaseCaseTargetSync(claim, fs);
     } catch (error) {
-      // The user is told so, what else stays, and whether the marker is there.
+      // The user is told so, what else stays, and how the marker stands.
       options.onStopLeft?.(finalTarget, foreign, true, keepMarker(finalTarget, fs));
       throw error;
     }

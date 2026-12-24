@@ -32,7 +32,7 @@ import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.
 import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase } from './case.ts';
 import { checkAnyCase, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
 import { isOcflCase, type CaseStore } from './casestore.ts';
-import { importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, keepMarker, releaseCaseTarget, releaseCaseTargetSync, type MoveFs, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
+import { importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, keepMarker, releaseCaseTarget, releaseCaseTargetSync, type MarkerState, type MoveFs, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { onSignal, removeOnSignal } from './cleanup.ts';
@@ -302,13 +302,14 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   //   was stopped by a signal (not provably its own, or changed), and says
   //   so when a step of taking back failed ("incomplete"). Either way the
   //   marker stays, and both messages say that; if it is missing and could
-  //   not be made anew, another message says so instead.
+  //   not be made anew, or could not be checked, another message says so
+  //   instead.
   // Why: Taking back on Ctrl+C never removes them, so the user must learn
   //   what stays; the process ends right after, so it writes at once.
   // Security/quality: Written straight to the error output, nothing else.
-  const stopLeft = (target: string, left: readonly string[], incomplete: boolean, marked: boolean): void => {
-    if (!marked) {
-      writeSync(2, `${m.caseStopUnmarked(target, left)}\n`);
+  const stopLeft = (target: string, left: readonly string[], incomplete: boolean, marker: MarkerState): void => {
+    if (marker !== 'there') {
+      writeSync(2, `${marker === 'missing' ? m.caseStopUnmarked(target, left) : m.caseStopMarkerUnknown(target, left)}\n`);
       return;
     }
     if (incomplete) writeSync(2, `${m.caseStopIncomplete(target)}\n`);
@@ -787,7 +788,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
             try {
               releaseCaseTargetSync(claimed, hooks.moveFs);
             } catch {
-              // The user is told so, and whether the marker is there.
+              // The user is told so, and how the marker stands.
               stopLeft(claimed.target, [], true, keepMarker(claimed.target, hooks.moveFs));
             }
           });

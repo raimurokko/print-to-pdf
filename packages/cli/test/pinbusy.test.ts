@@ -17,8 +17,6 @@ import { pinAt, readPin, writePin } from '../src/casesign.ts';
 import type { LockFs } from '../src/filelock.ts';
 import { endWithTheTests, LOCK_TEST, PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
 
-endWithTheTests();
-
 let root = '';
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ptp-pins-'));
@@ -26,6 +24,7 @@ before(async () => {
 after(async () => {
   if (root !== '') await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
+endWithTheTests();
 
 const STORE = 'case-pins.json';
 const LOCK = `${STORE}.lock`;

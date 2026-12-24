@@ -6,7 +6,7 @@
  * Security/quality: Test fixture only, never part of the tool; passed in by
  *   code, never through an option or environment variable of the tool.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, writeFileSync, writeSync } from 'node:fs';
+import { type BigIntStats, cpSync, existsSync, mkdirSync, readdirSync, writeFileSync, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { MoveFs } from '../../src/ocflcase.ts';
 
@@ -63,6 +63,26 @@ export function cutRename(fs: MoveFs, which: string, code: string, part: boolean
       throw coded(code);
     },
   };
+}
+
+/**
+ * Placing the entry at "place" runs "make" instead of the step (a file's
+ * link, a folder's rename) and answers with "code"; from then on "see" may
+ * change what the new name shows, given what the run's own entry showed.
+ */
+export function answeringAt(fs: MoveFs, place: string, code: string, make: (from: string, to: string) => Promise<void>, see: (there: BigIntStats, own: BigIntStats) => void = () => undefined): MoveFs {
+  let own: BigIntStats | undefined;
+  const step = (real: MoveFs['link']): MoveFs['link'] => async (a, b) => {
+    if (b !== place) return real(a, b);
+    own = await fs.lstat(a);
+    await make(a, b);
+    throw coded(code);
+  };
+  const seen = (path: string, info: BigIntStats): BigIntStats => {
+    if (path === place && own !== undefined) see(info, own);
+    return info;
+  };
+  return { ...fs, link: step(fs.link), rename: step(fs.rename), lstat: async (p) => seen(p, await fs.lstat(p)), lstatSync: (p) => seen(p, fs.lstatSync(p)) };
 }
 
 /** The link to "which" goes through but reports the given code, and the new name shows a file number of its own. */

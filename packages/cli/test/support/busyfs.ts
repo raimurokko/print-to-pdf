@@ -3,12 +3,13 @@
  * Why: The short refusals of Windows (EPERM, EBUSY) cannot be brought about
  *   on demand, and tests must cover them on every system.
  * Security/quality: Every step not refused is the real one, so what is left
- *   on disk can be checked. Pauses are counted, not waited; a refusal by
- *   the system itself is waited out here, so it never uses up the tries a
- *   test counts.
+ *   on disk can be checked. Pauses are counted, not waited, but each lets
+ *   timers run once: a loop without an end would otherwise keep even the
+ *   time limit of its test from firing. A refusal by the system itself is
+ *   waited out here, so it never uses up the tries a test counts.
  */
 import { after } from 'node:test';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { setImmediate as turn, setTimeout as sleep } from 'node:timers/promises';
 import { type LockFs, NODE_LOCK_FS } from '../../src/filelock.ts';
 
 /** Longest time for one lock test; each normally takes well under a second. */
@@ -19,7 +20,9 @@ export const LOCK_TEST = { timeout: 15_000 };
  *   for a lock still go on.
  * Why: A time limit fails a test but does not stop what it started; a try
  *   without an end would keep the process, and so the whole run, for good.
- * Security/quality: The timer alone keeps nothing alive, so a file whose
+ * Security/quality: Call it after the hook that removes the test's files:
+ *   hooks run in the order they were given, so the seconds only start once
+ *   that is done. The timer alone keeps nothing alive, so a file whose
  *   work is done ends at once with its own result; only a file that still
  *   works is ended, as failed.
  */
@@ -51,7 +54,7 @@ export const PATIENT_FS: LockFs = {
   create: (path, text, mode) => patient(() => NODE_LOCK_FS.create(path, text, mode)),
   rename: (from, to) => patient(() => NODE_LOCK_FS.rename(from, to)),
   remove: (path) => patient(() => NODE_LOCK_FS.remove(path)),
-  wait: async () => undefined,
+  wait: async () => turn(),
 };
 
 /** Refuses each named step as often as given, with the given error code. */
@@ -76,6 +79,7 @@ export function refusing(code: string, times: Partial<Record<Step, number>>, onW
       wait: async (ms) => {
         waits += 1;
         waited += ms;
+        await turn();
         await onWait();
       },
     },
@@ -101,6 +105,7 @@ export function vanishing(): { fs: LockFs; steps: string[] } {
       },
       wait: async () => {
         steps.push('wait');
+        await turn();
       },
     },
   };

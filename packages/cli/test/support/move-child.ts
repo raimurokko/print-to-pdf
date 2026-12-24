@@ -34,6 +34,6 @@ const unread: MoveFs = {
 await importLegacyCase(source, target, {
   fs: after === 'renumber' ? renumberingFs(steps, true) : after === 'unread' ? unread : (FAULTS[after ?? ''] ?? ((f: MoveFs) => f))(steps),
   // Entries left on a stop signal are written out, so the parent sees them.
-  onStopLeft: (t, left, incomplete, marked) => writeSync(2, `${marked ? '' : `unmarked ${t}\n`}${incomplete ? `incomplete ${t}\n` : ''}${left.length > 0 ? `left in ${t}: ${left.join(', ')}\n` : ''}`),
+  onStopLeft: (t, left, incomplete, marker) => writeSync(2, `${marker === 'there' ? '' : marker === 'missing' ? `unmarked ${t}\n` : `marker unknown ${t}\n`}${incomplete ? `incomplete ${t}\n` : ''}${left.length > 0 ? `left in ${t}: ${left.join(', ')}\n` : ''}`),
 });
 process.stdout.write('done\n');
