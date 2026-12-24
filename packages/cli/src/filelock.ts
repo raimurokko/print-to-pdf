@@ -141,9 +141,12 @@ const leftInCommand = new AsyncLocalStorage<Map<string, LockFs>>();
  * Why: Otherwise the process would take its own left lock for one of
  *   another run.
  * Security/quality: Only a lock that still holds exactly what this process
- *   wrote goes (each holder writes a text of its own), never one another
- *   run has put there since. The entry is taken out before the first wait,
- *   so two calls at once can never both remove, one of them a new lock.
+ *   wrote goes (each holder writes a text of its own), not one another run
+ *   has put there before it is read. The entry is taken out before the
+ *   first wait, so two calls at once never both come here. A second call
+ *   then judges the lock by its age alone (isStale): once the left lock
+ *   counts as old, both can remove, and the later one may meet a new lock.
+ *   So one process must not take the same lock twice at the same time.
  */
 async function clearLeft(fs: LockFs, lock: string): Promise<void> {
   const text = left.get(lock);

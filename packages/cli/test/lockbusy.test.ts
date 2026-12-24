@@ -17,7 +17,9 @@ import { CryptError } from '../src/caseformat.ts';
 import { type LockFs, namingLeftLocks, NODE_LOCK_FS } from '../src/filelock.ts';
 import { cliMessages } from '../src/messages.ts';
 import { OcflError, withObjectLock } from '../src/ocfl.ts';
-import { PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
+import { endWithTheTests, LOCK_TEST, PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
+
+endWithTheTests();
 
 let root = '';
 before(async () => {
@@ -55,7 +57,7 @@ async function leaveOld(path: string): Promise<void> {
 for (const { name, run, held } of LOCKS) {
   describe(`the lock of an ${name}`.replace('an storage', 'a storage'), () => {
     for (const code of ['EPERM', 'EBUSY']) {
-      it(`waits out a short ${code} when taking and freeing it`, async () => {
+      it(`waits out a short ${code} when taking and freeing it`, LOCK_TEST, async () => {
         const dir = await folder();
         const busy = refusing(code, { 'create lock': 5, 'remove lock': 5 });
         assert.equal(await run(dir, async () => ((await readdir(dir)).length === 1 ? 'held' : 'not held'), busy.fs), 'held');
@@ -63,7 +65,7 @@ for (const { name, run, held } of LOCKS) {
         assert.deepEqual(await readdir(dir), []);
       });
 
-      it(`names a lasting ${code} and never starts the work`, async () => {
+      it(`names a lasting ${code} and never starts the work`, LOCK_TEST, async () => {
         const dir = await folder();
         let started = false;
         const busy = refusing(code, { 'create lock': Infinity });
@@ -77,13 +79,13 @@ for (const { name, run, held } of LOCKS) {
       });
     }
 
-    it('reports any other error at once', async () => {
+    it('reports any other error at once', LOCK_TEST, async () => {
       const denied = refusing('EACCES', { 'create lock': Infinity });
       await assert.rejects(run(await folder(), async () => '', denied.fs), { code: 'EACCES' });
       assert.equal(denied.waits(), 0);
     });
 
-    it('keeps the result of finished work, and the error of failed work, when the lock stays', async () => {
+    it('keeps the result of finished work, and the error of failed work, when the lock stays', LOCK_TEST, async () => {
       const dir = await folder();
       assert.equal(await run(dir, async () => 'done', refusing('EPERM', { 'remove lock': Infinity }).fs), 'done');
       assert.equal((await readdir(dir)).length, 1);
@@ -93,7 +95,7 @@ for (const { name, run, held } of LOCKS) {
       }, refusing('EPERM', { 'remove lock': Infinity }).fs), /the work failed/u);
     });
 
-    it('removes an old lock although it is refused for a moment, and names a lasting refusal', async () => {
+    it('removes an old lock although it is refused for a moment, and names a lasting refusal', LOCK_TEST, async () => {
       const dir = await folder();
       const path = await lockPath(run, dir);
       await leaveOld(path);
@@ -106,7 +108,7 @@ for (const { name, run, held } of LOCKS) {
       assert.equal(await readFile(path, 'utf8'), 'left over');
     });
 
-    it('is tried again, and nothing removed, when it vanished before it could be looked at', async () => {
+    it('is tried again, and nothing removed, when it vanished before it could be looked at', LOCK_TEST, async () => {
       const seen = vanishing();
       assert.equal(await run(await folder(), async () => {
         assert.deepEqual(seen.steps, ['wait']);
@@ -115,7 +117,7 @@ for (const { name, run, held } of LOCKS) {
       assert.deepEqual(seen.steps, ['wait', 'remove']);
     });
 
-    it('is cleared by the next step of the same process when it could not be freed', async () => {
+    it('is cleared by the next step of the same process when it could not be freed', LOCK_TEST, async () => {
       const dir = await folder();
       const stuck = (): LockFs => refusing('EPERM', { 'remove lock': Infinity }).fs;
       assert.equal(await run(dir, async () => 'first', stuck()), 'first');
@@ -137,7 +139,7 @@ for (const { name, run, held } of LOCKS) {
       assert.deepEqual(await readdir(dir), []);
     });
 
-    it('is cleared by one step only when two find it, so none removes the new lock of the other', async () => {
+    it('is cleared by one step only when two find it, so none removes the new lock of the other', LOCK_TEST, async () => {
       const dir = await folder();
       await run(dir, async () => 'first', refusing('EPERM', { 'remove lock': Infinity }).fs);
       let atWork = 0;
@@ -163,6 +165,8 @@ for (const { name, run, held } of LOCKS) {
       let removals = 0;
       const first = run(dir, work, {
         ...PATIENT_FS,
+        // Really waits: the second step may be at work for a while.
+        wait: NODE_LOCK_FS.wait,
         remove: async (path) => {
           removals += 1;
           if (removals === 1) {
@@ -180,7 +184,7 @@ for (const { name, run, held } of LOCKS) {
       if (both[1].status === 'rejected') assert.ok(held(both[1].reason), String(both[1].reason));
     });
 
-    it('holds a text of its own each time, even within one moment', async () => {
+    it('holds a text of its own each time, even within one moment', LOCK_TEST, async () => {
       mock.timers.enable({ apis: ['Date'], now: Date.now() });
       try {
         const dir = await folder();
@@ -191,7 +195,31 @@ for (const { name, run, held } of LOCKS) {
       }
     });
 
-    it('is not removed by that next step once another run has taken it over', async () => {
+    it('is waited for by that next step while it is refused, and no longer a matter once it is gone', LOCK_TEST, async () => {
+      const dir = await folder();
+      const stuck = (): LockFs => refusing('EPERM', { 'remove lock': Infinity }).fs;
+      await run(dir, async () => 'first', stuck());
+      const busy = refusing('EPERM', { 'remove lock': 5 });
+      assert.equal(await run(dir, async () => 'done', busy.fs), 'done');
+      assert.equal(busy.waits(), 5);
+      await run(dir, async () => 'first', stuck());
+      const lasting = refusing('EPERM', { 'remove lock': Infinity });
+      await assert.rejects(run(dir, async () => 'no', lasting.fs), { code: 'EPERM' });
+      assert.ok(lasting.waited() >= 800 && lasting.waited() <= 1500, `about a second: ${lasting.waited()} ms`);
+      // Someone deleted the file by hand before the end of the command:
+      // nothing to name.
+      const named: string[] = [];
+      await namingLeftLocks((l) => named.push(l), async () => {
+        const other = await folder();
+        assert.equal(await run(other, async () => 'done', stuck()), 'done');
+        const files = await readdir(other);
+        assert.equal(files.length, 1);
+        await rm(join(other, files[0] as string));
+      });
+      assert.deepEqual(named, []);
+    });
+
+    it('is not removed by that next step once another run has taken it over', LOCK_TEST, async () => {
       const dir = await folder();
       await run(dir, async () => 'first', refusing('EPERM', { 'remove lock': Infinity }).fs);
       const path = join(dir, (await readdir(dir))[0] as string);
@@ -200,7 +228,7 @@ for (const { name, run, held } of LOCKS) {
       assert.equal(await readFile(path, 'utf8'), 'of another run');
     });
 
-    it('is named at the end of the command if it is still there, only then, and only by its own command', async () => {
+    it('is named at the end of the command if it is still there, only then, and only by its own command', LOCK_TEST, async () => {
       const dir = await folder();
       const named: string[] = [];
       const others: string[] = [];
@@ -229,7 +257,7 @@ for (const { name, run, held } of LOCKS) {
       assert.deepEqual(await readdir(later), []);
     });
 
-    it('never removes the new lock of another run that came first', async () => {
+    it('never removes the new lock of another run that came first', LOCK_TEST, async () => {
       const dir = await folder();
       const path = await lockPath(run, dir);
       await leaveOld(path);
@@ -247,7 +275,7 @@ for (const { name, run, held } of LOCKS) {
 }
 
 describe('the lock of an encrypted case that vanishes', () => {
-  it('is reported as locked if it never can be read or taken', async () => {
+  it('is reported as locked if it never can be read or taken', LOCK_TEST, async () => {
     let waits = 0;
     const fs: LockFs = {
       ...PATIENT_FS,
@@ -264,7 +292,7 @@ describe('the lock of an encrypted case that vanishes', () => {
 });
 
 describe('the pause between two tries', () => {
-  it('really waits', async () => {
+  it('really waits', LOCK_TEST, async () => {
     const start = performance.now();
     await NODE_LOCK_FS.wait(50);
     assert.ok(performance.now() - start >= 45);

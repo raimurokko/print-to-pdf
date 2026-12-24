@@ -251,7 +251,7 @@ describe('an opening that is stopped', () => {
 });
 
 describe('a lock file the command could not delete', () => {
-  it('is named at the end, in the language of the command, and the result stands', async () => {
+  it('is named at the end, in the language of the command, also with a proxy, and the result stands', async () => {
     const locked = await lockedCase();
     for (const lang of ['de', 'en'] as const) {
       const elsewhere = fresh(`left-lock-${lang}`);
@@ -260,7 +260,7 @@ describe('a lock file the command could not delete', () => {
       const pause = async (point: string): Promise<void> => {
         if (point === 'open-claimed') await withCaseLock(elsewhere, async () => undefined, refusing('EPERM', { 'remove lock': Infinity }).fs);
       };
-      const r = await cli(['case', 'open', locked, fresh(`left-lock-copy-${lang}`), '--passphrase', 'env:PP'], { pause }, lang);
+      const r = await cli(['case', 'open', locked, fresh(`left-lock-copy-${lang}`), '--passphrase', 'env:PP', ...(lang === 'en' ? ['--proxy', 'socks5://127.0.0.1:9'] : [])], { pause }, lang);
       // Every real lock in the command was free; only this one is named.
       assert.equal(r.code, 0, r.text);
       assert.deepEqual(r.text.split('\n').filter((l) => l.includes('.lock')), [cliMessages(lang).lockLeft(join(elsewhere, '.lock'))]);

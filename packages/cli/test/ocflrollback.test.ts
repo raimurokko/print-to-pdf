@@ -1062,6 +1062,7 @@ describe('a move that is stopped', () => {
     assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'AKTE.txt', 'ocfl'], 'everything else the run made is gone, the marker stays');
     assert.match(r.err, /left in .*AKTE\.txt/u, 'the entries left are named');
     assert.match(r.err, /ocfl\/user\.txt/u);
+    assert.doesNotMatch(r.err, /^incomplete /mu, 'no step of taking back failed');
     await sourceIntact();
   });
 
@@ -1083,6 +1084,7 @@ describe('a move that is stopped', () => {
     assert.equal(r.code, 130, r.err);
     assert.deepEqual((await readdir(t)).sort(), ['.incomplete', 'case.json']);
     assert.match(r.err, /left in .*case\.json/u);
+    assert.doesNotMatch(r.err, /^incomplete /mu, 'no step of taking back failed');
     await sourceIntact();
   });
 

@@ -15,7 +15,9 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { pinAt, readPin, writePin } from '../src/casesign.ts';
 import type { LockFs } from '../src/filelock.ts';
-import { PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
+import { endWithTheTests, LOCK_TEST, PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
+
+endWithTheTests();
 
 let root = '';
 before(async () => {
@@ -41,7 +43,7 @@ const pin = pinAt('ptp-fp1-new', ['l'], true);
 describe('storing a pin while files are busy', () => {
   for (const code of ['EPERM', 'EBUSY']) {
     for (const name of ['create lock', 'rename', 'remove lock'] as const) {
-      it(`waits out a short ${code} at "${name}" and stores the pin`, async () => {
+      it(`waits out a short ${code} at "${name}" and stores the pin`, LOCK_TEST, async () => {
         const { dir, env } = await folder();
         const busy = refusing(code, { [name]: 5 });
         await writePin('new', [], pin, env, false, busy.fs);
@@ -52,7 +54,7 @@ describe('storing a pin while files are busy', () => {
     }
 
     for (const name of ['create lock', 'rename'] as const) {
-      it(`gives up on a lasting ${code} at "${name}", names it and leaves nothing behind`, async () => {
+      it(`gives up on a lasting ${code} at "${name}", names it and leaves nothing behind`, LOCK_TEST, async () => {
         const { dir, env } = await folder();
         const busy = refusing(code, { [name]: Infinity });
         await assert.rejects(writePin('new', [], pin, env, false, busy.fs), (e: NodeJS.ErrnoException) => e.code === code && !/locked by another run/u.test(e.message));
@@ -64,7 +66,7 @@ describe('storing a pin while files are busy', () => {
     }
   }
 
-  it('reports any other error at once, without waiting', async () => {
+  it('reports any other error at once, without waiting', LOCK_TEST, async () => {
     for (const name of ['create lock', 'create tmp', 'rename'] as const) {
       const { dir, env } = await folder();
       const full = refusing('ENOSPC', { [name]: Infinity });
@@ -74,7 +76,7 @@ describe('storing a pin while files are busy', () => {
     }
   });
 
-  it('removes the new file when writing it fails half way', async () => {
+  it('removes the new file when writing it fails half way', LOCK_TEST, async () => {
     const { dir, env } = await folder();
     const fs: LockFs = {
       ...PATIENT_FS,
@@ -88,7 +90,7 @@ describe('storing a pin while files are busy', () => {
     assert.equal((await readPin('old', [], env)).pin?.fingerprint, 'ptp-fp1-old');
   });
 
-  it('writes a text of its own into the lock each time', async () => {
+  it('writes a text of its own into the lock each time', LOCK_TEST, async () => {
     const { env } = await folder();
     const texts: string[] = [];
     const fs: LockFs = {
@@ -103,7 +105,7 @@ describe('storing a pin while files are busy', () => {
     assert.equal(new Set(texts).size, 2);
   });
 
-  it('never takes a lock it cannot look at for an old one', async () => {
+  it('never takes a lock it cannot look at for an old one', LOCK_TEST, async () => {
     const { env } = await folder();
     const seen = vanishing();
     await writePin('new', [], pin, env, false, seen.fs);
@@ -111,20 +113,20 @@ describe('storing a pin while files are busy', () => {
     assert.deepEqual(seen.steps, ['wait', 'remove']);
   });
 
-  it('waits out a short refusal when it removes the new file after a failed rename', async () => {
+  it('waits out a short refusal when it removes the new file after a failed rename', LOCK_TEST, async () => {
     const { dir, env } = await folder();
     const busy = refusing('EPERM', { rename: Infinity, 'remove tmp': 3 });
     await assert.rejects(writePin('new', [], pin, env, false, busy.fs), /refused, rename/u);
     assert.deepEqual(await readdir(dir), [STORE]);
   });
 
-  it('keeps the first error when cleaning up fails as well', async () => {
+  it('keeps the first error when cleaning up fails as well', LOCK_TEST, async () => {
     const { env } = await folder();
     const busy = refusing('EPERM', { rename: Infinity, 'remove tmp': Infinity, 'remove lock': Infinity });
     await assert.rejects(writePin('new', [], pin, env, false, busy.fs), /refused, rename/u);
   });
 
-  it('counts a stored pin as stored when only the lock stays, and another process clears it later', async () => {
+  it('counts a stored pin as stored when only the lock stays, and another process clears it later', LOCK_TEST, async () => {
     const { dir, env } = await folder();
     await writePin('new', [], pin, env, false, refusing('EPERM', { 'remove lock': Infinity }).fs);
     assert.equal((await readPin('new', [], env)).pin?.fingerprint, 'ptp-fp1-new');
@@ -139,7 +141,16 @@ describe('storing a pin while files are busy', () => {
     assert.deepEqual(await readdir(dir), [STORE]);
   });
 
-  it('says "locked" only for a real lock, and keeps that lock', async () => {
+  it('stores the next pin at once although its own last lock had stayed', LOCK_TEST, async () => {
+    const { dir, env } = await folder();
+    await writePin('new', [], pin, env, false, refusing('EPERM', { 'remove lock': Infinity }).fs);
+    assert.deepEqual(await readdir(dir), [STORE, LOCK]);
+    await writePin('next', [], pin, env, false, PATIENT_FS);
+    assert.ok((await readPin('next', [], env)).pin !== undefined);
+    assert.deepEqual(await readdir(dir), [STORE]);
+  });
+
+  it('says "locked" only for a real lock, and keeps that lock', LOCK_TEST, async () => {
     const { dir, env } = await folder();
     await writeFile(join(dir, LOCK), '1');
     const { fs } = refusing('EPERM', { 'create lock': 3 });
