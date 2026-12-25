@@ -11,22 +11,21 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, before, describe, it, mock } from 'node:test';
+import { before, describe, it, mock } from 'node:test';
 import { withCaseLock } from '../src/casejournal.ts';
 import { CryptError } from '../src/caseformat.ts';
 import { type LockFs, namingLeftLocks, NODE_LOCK_FS } from '../src/filelock.ts';
 import { cliMessages } from '../src/messages.ts';
 import { OcflError, withObjectLock } from '../src/ocfl.ts';
-import { endWithTheTests, LOCK_TEST, PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
+import { cleanUpAndEnd, LOCK_TEST, PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
 
 let root = '';
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ptp-busy-'));
 });
-after(async () => {
+cleanUpAndEnd(async () => {
   if (root !== '') await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
-endWithTheTests();
 
 type Run = (dir: string, work: () => Promise<string>, fs?: LockFs) => Promise<string>;
 

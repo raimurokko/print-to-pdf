@@ -6,7 +6,7 @@
  * Security/quality: Test fixture only, never part of the tool; passed in by
  *   code, never through an option or environment variable of the tool.
  */
-import { type BigIntStats, cpSync, existsSync, mkdirSync, readdirSync, writeFileSync, writeSync } from 'node:fs';
+import { type BigIntStats, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { MoveFs } from '../../src/ocflcase.ts';
 
@@ -116,6 +116,42 @@ export function watchMarker(fs: MoveFs): MoveFs {
   };
 }
 
+/**
+ * What: Runs "act" on the target right after the run has removed its
+ *   working folder there, both on an error and on a stop signal.
+ * Why: The marker is looked at before that and again at the end; only a
+ *   change in between shows that the second look really happens and that
+ *   its answer, not the first one, is what the user is told.
+ * Security/quality: Acts only on the parent of a working folder with the
+ *   run's own prefix, so only on a test's target.
+ */
+export function onceWorkGoes(fs: MoveFs, act: (target: string) => void): MoveFs {
+  const then = (p: string): void => {
+    if (basename(p).startsWith('.ptp-move-')) act(dirname(p));
+  };
+  return {
+    ...fs,
+    rm: async (p, o) => {
+      await fs.rm(p, o);
+      then(p);
+    },
+    rmSync: (p, o) => {
+      fs.rmSync(p, o);
+      then(p);
+    },
+  };
+}
+
+/** The target cannot be read any more once the working folder is gone; the test gives the rights back. */
+export function lockedLate(fs: MoveFs): MoveFs {
+  return onceWorkGoes(fs, (target) => chmodSync(target, 0));
+}
+
+/** Someone removes the target's marker once the working folder is gone. */
+export function markerGoneLate(fs: MoveFs): MoveFs {
+  return onceWorkGoes(fs, (target) => rmSync(join(target, MARK)));
+}
+
 /** The faults child processes can be started with, by name. */
 export const FAULTS: Readonly<Record<string, (fs: MoveFs) => MoveFs>> = {
   nomark: noNewMarker,
@@ -123,4 +159,6 @@ export const FAULTS: Readonly<Record<string, (fs: MoveFs) => MoveFs>> = {
   cut: (fs) => cutRename(fs, 'ocfl', 'EIO', true),
   relink: (fs) => renumberedLink(fs, 'case.json', 'EIO'),
   watch: watchMarker,
+  locklate: lockedLate,
+  gonelate: markerGoneLate,
 };

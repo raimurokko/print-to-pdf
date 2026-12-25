@@ -18,14 +18,14 @@ import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } 
 import { chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, custodyFileName, custodyStampFolder, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { withCaseLock } from '../src/casejournal.ts';
 import { cliMessages } from '../src/messages.ts';
 import type { MoveFs } from '../src/ocflcase.ts';
 import { moveFailedError, run, type RunHooks } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
-import { endWithTheTests, LOCK_TEST, refusing } from './support/busyfs.ts';
+import { cleanUpAndEnd, refusing } from './support/busyfs.ts';
 
 let root = '';
 let env: NodeJS.ProcessEnv = {};
@@ -34,6 +34,12 @@ const SP = 'signatur-passwort-456';
 const OPEN_CHILD = join(import.meta.dirname, 'support', 'open-child.ts');
 /** Longest wait for a child process, so a missing exit fails instead of hanging. */
 const CHILD_LIMIT_MS = 60_000;
+/**
+ * Longest time for the test with a lock that stays: it makes, encrypts and
+ * opens whole cases, which takes seconds and on a busy computer over a
+ * minute; the limit is only there for a try that never ends.
+ */
+const LEFT_LOCK_LIMIT_MS = 180_000;
 const NO_SIGNALS = process.platform === 'win32' ? 'no catchable stop signals on Windows' : false;
 /** chmod does not lock a folder on Windows, and root may write anyway. */
 const NO_LOCKING = process.platform === 'win32' ? 'chmod does not lock folders on Windows' : process.getuid?.() === 0 ? 'root may write into read-only folders' : false;
@@ -43,10 +49,9 @@ before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ptp-openfail-'));
   env = { PRINT_TO_PDF_CONFIG_DIR: join(root, 'cfg'), PP, SP };
 });
-after(async () => {
+cleanUpAndEnd(async () => {
   if (root !== '') await rm(root, { recursive: true, force: true });
 });
-endWithTheTests();
 
 /** A fresh folder name under the test root (test helper). */
 function fresh(name: string): string {
@@ -253,7 +258,7 @@ describe('an opening that is stopped', () => {
 });
 
 describe('a lock file the command could not delete', () => {
-  it('is named at the end, in the language of the command, also with a proxy, and the result stands', { timeout: 4 * LOCK_TEST.timeout }, async () => {
+  it('is named at the end, in the language of the command, also with a proxy, and the result stands', { timeout: LEFT_LOCK_LIMIT_MS }, async () => {
     const locked = await lockedCase();
     for (const lang of ['de', 'en'] as const) {
       const elsewhere = fresh(`left-lock-${lang}`);

@@ -25,7 +25,7 @@ import { cliMessages } from '../src/messages.ts';
 import { checkOcflCase, claimCaseTarget, importLegacyCase, keepMarker, NODE_MOVE_FS, readOcflCase, releaseCaseTarget, releaseCaseTargetSync, type MoveFs } from '../src/ocflcase.ts';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
-import { answeringAt, cutRename, lostMarkerReply, noNewMarker, renumberedLink } from './support/faults.ts';
+import { answeringAt, cutRename, lockedLate, lostMarkerReply, noNewMarker, renumberedLink } from './support/faults.ts';
 import { renumberingFs, writeWholeSecond } from './support/stepfs.ts';
 
 let root = '';
@@ -198,6 +198,19 @@ async function neverPartWithoutMarker(t: string): Promise<'none' | 'marked' | 'w
   if (ours.length === 0) return 'none';
   assert.equal((await checkOcflCase(t)).ok, true, `${t}: entries without a marker must be a whole case (${ours.join(', ')})`);
   return 'whole';
+}
+
+/**
+ * The entries a message names between "open" and "close", in its order;
+ * they must be exactly those left in the target, the marker aside (test
+ * helper). The order is that of the file system, so it is not compared.
+ */
+async function leftNamed(t: string, text: string, open: string, close: string): Promise<string[]> {
+  const named = text.split(open)[1]?.split(close)[0]?.split(', ') ?? [];
+  const left = (await readdir(t)).filter((n) => n !== '.incomplete');
+  assert.ok(left.includes('case.json') && left.includes('ocfl'), left.join(', '));
+  assert.deepEqual([...named].sort(), left.sort(), text);
+  return named;
 }
 
 /** Runs the command line; exit code and error text (test helper). */
@@ -617,6 +630,28 @@ describe('a move that fails at one step takes back everything', () => {
       assert.match(text, lang === 'de' ? /gescheitert, .* Ob die Markierung \.incomplete da ist, konnte nicht geprüft werden: .* entschlüsselte\. .* räumen Sie ihn auf/u : /failed, .* it could not be checked whether the marker \.incomplete is there: .* decrypted\. .* clean it up/u);
       assert.ok(text.includes(t), text);
       assert.doesNotMatch(text, /\.incomplete (bleibt|stays|fehlt|is missing)/u);
+      assert.equal(await neverPartWithoutMarker(t), 'marked');
+    }
+    await sourceIntact();
+  });
+
+  it('names what stays, too, when the target cannot be read any more while it takes back', { skip: NO_LOCKING }, async () => {
+    const at = stepNames.indexOf('rm', lastPlace()) + 1;
+    for (const lang of ['de', 'en'] as const) {
+      const t = await target(`mark-late-${lang}`, false);
+      const err: string[] = [];
+      let code: number;
+      try {
+        // Locked only once the working folder is gone: taking back goes on,
+        // but can neither look at the placed entries nor at the marker.
+        code = await run(['case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], env, { out: () => undefined, err: (x) => err.push(x) }, { moveFs: lockedLate(steps({ failAt: at }).fs) });
+      } finally {
+        await chmod(t, 0o755);
+      }
+      const text = err.join('\n');
+      assert.notEqual(code, 0);
+      const named = await leftNamed(t, text, `${t}: `, '. ');
+      assert.ok(text.includes(cliMessages(lang).caseProblem('marker-unknown', `${t}: ${named.join(', ')}`)), text);
       assert.equal(await neverPartWithoutMarker(t), 'marked');
     }
     await sourceIntact();
@@ -1424,6 +1459,36 @@ describe('a move that is stopped', () => {
     }
     assert.match(cliMessages('de').caseStopMarkerUnknown('/t', ['a']), /^Abgebrochen\. .* konnte nicht geprüft werden: \/t \(a\)\. .* entschlüsselte/u);
     assert.match(cliMessages('en').caseStopMarkerUnknown('/t', []), /^Stopped\. .* could not be checked .*: \/t\. .* decrypted/u);
+    await sourceIntact();
+  });
+
+  it('on a signal, names what stays, too, when the target cannot be read any more while it takes back', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : NO_LOCKING }, async () => {
+    for (const lang of ['de', 'en'] as const) {
+      const t = await target(`signal-late-${lang}`, false);
+      const child = spawn(process.execPath, [OPEN_CHILD, 'move:rm:0:locklate', 'case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, 'target locked late', 'SIGINT').finally(() => chmod(t, 0o755));
+      assert.equal(r.code, 130, r.err);
+      const named = await leftNamed(t, r.err, `${t} (`, ')');
+      assert.equal(r.err.trim(), cliMessages(lang).caseStopMarkerUnknown(t, named));
+      assert.equal(await neverPartWithoutMarker(t), 'marked');
+    }
+    await sourceIntact();
+  });
+
+  it('on a signal, makes a marker anew that goes missing while it takes back', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    // 0: a file of someone else is left; 2: removing a placed entry fails.
+    for (const k of [0, 2]) {
+      const lang = k === 0 ? 'de' : 'en';
+      const t = await target(`signal-gone-late-${k}`, false);
+      const child = spawn(process.execPath, [OPEN_CHILD, `move:rm:${k}:gonelate`, 'case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, `marker gone late, failing removal ${k}`, 'SIGINT', async () => {
+        if (k === 0) await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
+      });
+      assert.equal(r.code, 130, r.err);
+      const m = cliMessages(lang);
+      assert.equal(r.err.trim(), k === 0 ? m.caseStopLeft(t, ['ocfl/user.txt']) : m.caseStopIncomplete(t));
+      assert.equal(await neverPartWithoutMarker(t), 'marked', 'the message says that the marker stays, so it is there');
+    }
     await sourceIntact();
   });
 

@@ -12,26 +12,31 @@ import { after } from 'node:test';
 import { setImmediate as turn, setTimeout as sleep } from 'node:timers/promises';
 import { type LockFs, NODE_LOCK_FS } from '../../src/filelock.ts';
 
-/** Longest time for one lock test; each normally takes well under a second. */
+/** Longest time for a test of the lock steps alone; each normally takes well under a second. */
 export const LOCK_TEST = { timeout: 15_000 };
 
 /**
- * What: Ends a test file some seconds after its last test, should a try
- *   for a lock still go on.
+ * What: Removes a test file's folder after its last test, and ends the
+ *   file some seconds later, should a try for a lock still go on.
  * Why: A time limit fails a test but does not stop what it started; a try
  *   without an end would keep the process, and so the whole run, for good.
- * Security/quality: Call it after the hook that removes the test's files:
- *   hooks run in the order they were given, so the seconds only start once
- *   that is done. The timer alone keeps nothing alive, so a file whose
- *   work is done ends at once with its own result; only a file that still
- *   works is ended, as failed.
+ *   One hook does both: after a hook that throws, the hooks given later do
+ *   not run, so a failed removal would otherwise leave no end in place.
+ * Security/quality: The seconds only start once the removal is done or has
+ *   failed; its error still fails the file. The timer alone keeps nothing
+ *   alive, so a file whose work is done ends at once with its own result;
+ *   only a file that still works is ended, as failed.
  */
-export function endWithTheTests(): void {
-  after(() => {
-    setTimeout(() => {
-      process.stderr.write('A try for a lock never ended.\n');
-      process.exit(1);
-    }, 5_000).unref();
+export function cleanUpAndEnd(cleanUp: () => Promise<void>): void {
+  after(async () => {
+    try {
+      await cleanUp();
+    } finally {
+      setTimeout(() => {
+        process.stderr.write('A try for a lock never ended.\n');
+        process.exit(1);
+      }, 5_000).unref();
+    }
   });
 }
 

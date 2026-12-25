@@ -12,19 +12,18 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { before, describe, it } from 'node:test';
 import { pinAt, readPin, writePin } from '../src/casesign.ts';
 import type { LockFs } from '../src/filelock.ts';
-import { endWithTheTests, LOCK_TEST, PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
+import { cleanUpAndEnd, LOCK_TEST, PATIENT_FS, refusing, vanishing } from './support/busyfs.ts';
 
 let root = '';
 before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ptp-pins-'));
 });
-after(async () => {
+cleanUpAndEnd(async () => {
   if (root !== '') await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
-endWithTheTests();
 
 const STORE = 'case-pins.json';
 const LOCK = `${STORE}.lock`;
