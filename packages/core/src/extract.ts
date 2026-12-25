@@ -514,7 +514,7 @@ export function pageFacts(raw: RawPage, pageUrl: string): PageFacts {
 export function cleanLongText(value: string, max: number): string {
   return value
     .replace(/\r\n?/gu, '\n')
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/gu, '')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, '')
     .slice(0, max);
 }
 

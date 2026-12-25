@@ -1,4 +1,4 @@
-# What: For a version tag (vX.Y.Z), runs all checks, builds the extension
+# What: For a version tag (vX.Y.Z) on a commit of main, runs all checks, builds the extension
 #   ZIP reproducibly, builds the Classic McEliece programs for Linux and
 #   macOS from pinned sources, adds the SBOMs, the test report and SHA256SUMS.txt,
 #   creates signed build-provenance attestations (Sigstore) for them and
@@ -6,8 +6,8 @@
 # Why: Anyone can then verify where a release file came from
 #   ("gh attestation verify") and rebuild the ZIP to the same checksum.
 #   The maintainer adds the notes and publishes the draft by hand.
-# Security/quality: Building and testing run third-party code (npm install
-#   scripts, the whole test suite), so those jobs get a read-only token and
+# Security/quality: Building and testing run third-party code (build tools,
+#   the whole test suite), so those jobs get a read-only token and
 #   no OIDC token. Only the short "publish" job may write releases and
 #   attestations; it runs no npm and no repository code, it only checks,
 #   attests and uploads the files the build handed over. Actions are pinned
@@ -20,7 +20,26 @@ on:
 permissions:
   contents: read
 jobs:
+  on-main:
+    # What: Stops the release if the tagged commit is not part of main.
+    # Why: Only main is protected and fully tested. Without this step a tag
+    #   on any other commit would give a properly signed release of code
+    #   nobody has reviewed.
+    # Security/quality: All other jobs wait for this one. It cannot stop
+    #   somebody who also changes this file in the tagged commit; who may
+    #   create tags is a setting of the repository.
+    name: Tag is on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tagged commit must be part of main
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
   mceliece:
+    needs: on-main
     # The Classic McEliece programs for Linux (x64) and macOS (arm64), built
     # from the pinned sources with libmceliece's own full test suite.
     strategy:
@@ -69,10 +88,13 @@ jobs:
     #   SHA256SUMS.txt; hands the finished set over as one artifact.
     # Why: Everything that runs npm or repository code happens here, apart
     #   from the job that holds write and signing rights.
-    # Security/quality: Read-only token, no id-token, so a malicious install
-    #   script or test cannot create releases, move tags or obtain a signed
-    #   attestation. It could still alter its own output; that is caught by
-    #   rebuilding the ZIP locally and comparing checksums before publishing.
+    # Security/quality: Read-only token, no id-token, so malicious code in a
+    #   package or test cannot create releases, move tags or obtain a signed
+    #   attestation. It could still alter its own output. Rebuilding the ZIP
+    #   locally and comparing checksums before publishing shows a tampered
+    #   build machine, but not a harmful package: that one would change both
+    #   builds in the same way. Against it stand the checks of the lock file
+    #   before every merge.
     needs: mceliece
     runs-on: ubuntu-latest
     timeout-minutes: 40

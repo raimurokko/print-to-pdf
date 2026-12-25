@@ -38,7 +38,7 @@ describe('pageFacts', () => {
         JSON.stringify({ '@context': 'https://schema.org', '@graph': [{ '@type': 'WebSite', name: 'x' }, { '@type': 'NewsArticle', datePublished: '2026-12-09T07:00:00Z', author: [{ '@type': 'Person', name: 'A. Autorin' }, 'B. Autor'], publisher: { name: 'Example Verlag' }, articleSection: ['IT-Sicherheit'], keywords: 'Ransomware, CVE' }] }),
       ],
       times: ['2026-01-01'],
-      links: [['https://a.example/x', ' Link‮ text '], ['javascript:alert(1)', 'bad'], ['https://user:pw@b.example/', 'creds'], ['https://a.example/x', 'dup'], ['data:text/html,x', '']],
+      links: [['https://a.example/x', ' Link\u202e text '], ['javascript:alert(1)', 'bad'], ['https://user:pw@b.example/', 'creds'], ['https://a.example/x', 'dup'], ['data:text/html,x', '']],
     }, PAGE);
     assert.deepEqual(facts.published, { value: '2026-12-09T07:00:00Z', origin: 'json-ld' });
     assert.deepEqual(facts.modified, { value: '2026-12-11T09:00:00+01:00', origin: 'meta:article:modified_time' });
@@ -94,7 +94,7 @@ describe('articleMarkdown', () => {
   });
 
   it('removes control and direction characters from long text but keeps lines', () => {
-    assert.equal(cleanLongText('a\r\nb\u0000c‮d\te', 100), 'a\nbcd\te');
+    assert.equal(cleanLongText('a\r\nb\u0000c\u202ed\te', 100), 'a\nbcd\te');
     assert.equal(cleanLongText('abcdef', 3), 'abc');
   });
 });

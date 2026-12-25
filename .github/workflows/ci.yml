@@ -8,6 +8,13 @@
 # Security/quality: Read-only token; every action pinned to a full commit
 #   SHA; no secrets used; the browser keeps its sandbox (on Linux the
 #   kernel setting that blocks it on the runner is relaxed instead).
+#   Every job that installs packages waits for the "guard" job.
+#   IMPORTANT: The job names below are entered as required checks for the
+#   main branch. Whoever renames, adds or removes a job must change that
+#   list too: a required check that no longer runs blocks every pull
+#   request, and one that is not on the list blocks nothing. The "guard" job
+#   must stay on it, because GitHub counts jobs skipped after its failure as
+#   passed.
 name: CI
 on:
   push:
@@ -16,11 +23,57 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# What: A new push to a pull request stops the run before it; every push to
+#   main has a run of its own.
+# Why: On main each run compares the lock file only with the state before its
+#   own push. A stopped run would leave a gap.
+# Security/quality: No state of main goes without a finished check.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 jobs:
+  guard:
+    # What: Checks the repository (names, contents, workflows, the whole
+    #   history) and the lock file of the dependencies.
+    # Why: Everything after this job runs code of others; a harmful file or
+    #   package must be found before that.
+    # Security/quality: Installs nothing, so no "npm ci" may be added here.
+    #   The lock file is compared with the target branch (pull request: first
+    #   parent of the merge commit) or with the state before the push. A run
+    #   started by hand checks all packages, and what is new since main.
+    #   Anything else fails. The repository check reads the commit itself, not
+    #   the files on disk.
+    name: Repository and lock file
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Repository check (same rules as the commit hooks, and more)
+        run: node scripts/check-repo.ts --commit HEAD
+      - name: Lock file check
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request) node scripts/lock-check.ts --base 'HEAD^1' ;;
+            push) node scripts/lock-check.ts --base "$BEFORE" ;;
+            workflow_dispatch)
+              node scripts/lock-check.ts --all
+              node scripts/lock-check.ts --base "$(git merge-base refs/remotes/origin/main HEAD)" ;;
+            *) echo "No rule for the event $EVENT." >&2; exit 1 ;;
+          esac
   test:
+    needs: guard
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     strategy:
       fail-fast: false
@@ -38,7 +91,7 @@ jobs:
       #   waiting for a runner, while "macos-26" jobs (as in the release
       #   build) started at once. A fixed label also keeps the test machine
       #   from changing without notice.
-      # Security/quality: The release build uses the same label, so the
+      # Security/quality: The release build has the same label, so the
       #   tests run on the same macOS as the programs that are shipped.
       matrix:
         os: [ubuntu-latest, macos-26, windows-latest]
@@ -59,9 +112,15 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run sbom:check
-      - name: Repository check (same rules as the commit hooks)
+      # What: Checks the registry's signatures and the provenance statements
+      #   of the installed packages.
+      # Why: The checksum in the lock file shows that a package is unchanged
+      #   since it was entered, not that the registry really published it.
+      # Security/quality: Needs the installed packages, so it runs here and
+      #   not in the guard job. Install scripts are off (.npmrc).
+      - name: Signatures of the packages
         if: matrix.os == 'ubuntu-latest' && matrix.node == 26
-        run: node scripts/check-repo.ts
+        run: npm audit signatures
       - name: Allow the Chrome sandbox on the Linux runner
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -140,6 +199,7 @@ jobs:
         run: '"$RUNNER_TEMP/lint/zizmor" --offline --format github .github/workflows'
 
   mceliece:
+    needs: guard
     # Builds the Classic McEliece programs from the pinned sources and runs
     # the encrypted-case tests that need them (pq+mce, mce only).
     name: Classic McEliece / ${{ matrix.os }}
@@ -171,6 +231,7 @@ jobs:
 
 
   ocfl:
+    needs: guard
     # Checks the case storage with two independent OCFL 1.1 validators, so a
     # case stays readable by tools other than this one. Sample cases are made
     # from fixed content (scripts/ocfl-sample.ts); no network for that step.

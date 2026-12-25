@@ -71,7 +71,7 @@ describe('XML reader', () => {
   });
 
   it('reads long white space inside tags and a byte order mark', () => {
-    const doc = parseXml(enc(`﻿<r${' '.repeat(5000)}a="1"\n${' '.repeat(300)}/>`));
+    const doc = parseXml(enc(`\ufeff<r${' '.repeat(5000)}a="1"\n${' '.repeat(300)}/>`));
     assert.equal(attributeOf(doc.root, 'a'), '1');
   });
 

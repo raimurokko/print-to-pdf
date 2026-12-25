@@ -80,7 +80,7 @@ npm run typecheck
 npm run check:repo -- --untracked
 ```
 
-`npm run check:repo` prüft das Repository nach denselben Regeln wie die Commit-Hooks; mit `--untracked` auch neue Dateien, die noch nicht zu git hinzugefügt sind. In der CI prüfen außerdem actionlint und zizmor die Workflow-Dateien.
+`npm run check:repo` prüft Dateien, Dateinamen und Workflows nach festen Regeln, in der ganzen Historie auch die Dateinamen und die Commit-Nachrichten; mit `--untracked` auch neue Dateien, die noch nicht zu git hinzugefügt sind, mit `--commit <Commit>` einen Commit, ohne ihn auszuchecken. `npm run check:lock -- --base origin/main` prüft das Lockfile: bei allen Paketen Quelle und Prüfsumme, bei neuen und geänderten auch Alter (mindestens 7 Tage) und Installationsskripte. Dafür fragt es die npm-Registry. In der CI prüfen außerdem actionlint und zizmor die Workflow-Dateien.
 
 **Verfahren:** Wie ein Beleg entsteht, was er zeigt und was nicht, und wie Dritte ihn ohne dieses Werkzeug prüfen, beschreibt die [Verfahrensdokumentation](docs/verfahren.md) (Entwurf, anwaltliche Durchsicht ausstehend). Jedem Release liegt ein Testbericht bei (`npm run report`). Ab Version 0.13 werden Release-Dateien in GitHub Actions gebaut, mit signiertem Herkunftsnachweis (`gh attestation verify`); das Zip der Erweiterung ist reproduzierbar (`npm run pack`).
 
@@ -176,7 +176,7 @@ npm run typecheck
 npm run check:repo -- --untracked
 ```
 
-`npm run check:repo` checks the repository with the same rules as the commit hooks; with `--untracked` it also checks new files that are not added to git yet. In CI, actionlint and zizmor also check the workflow files.
+`npm run check:repo` checks files, file names and workflows against fixed rules, and the file names and commit messages of the whole history; with `--untracked` it also checks new files that are not added to git yet, with `--commit <commit>` it checks a commit without checking it out. `npm run check:lock -- --base origin/main` checks the lock file: source and checksum of all packages, and for new and changed ones also age (at least 7 days) and install scripts. It asks the npm registry for this. In CI, actionlint and zizmor also check the workflow files.
 
 **Method:** how a capture is made, what it shows and what it does not, and how third parties check it without this tool is described in the [method document](docs/method.md) (draft, legal review pending). Every release comes with a test report (`npm run report`). From version 0.13, release files are built in GitHub Actions with a signed provenance statement (`gh attestation verify`); the extension ZIP is reproducible (`npm run pack`).
 

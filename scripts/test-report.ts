@@ -43,7 +43,7 @@ async function main(): Promise<void> {
   const commit = (await run('git', ['rev-parse', '--short', 'HEAD'])).output.trim().split('\n')[0] ?? '';
   const dirty = (await run('git', ['status', '--porcelain'])).output.trim() !== '';
   const tests = await run('npm', ['test']);
-  const workspaces = ['cli', 'core', 'extension-chrome'];
+  const workspaces = ['cli', 'core', 'extension-chrome', 'scripts'];
   const counts = [...tests.output.matchAll(/^ℹ (tests|pass|fail) (\d+)$/gmu)].map((m) => [m[1] as string, Number(m[2])] as const);
   const perPackage: Array<{ tests: number; pass: number; fail: number }> = [];
   for (let i = 0; i + 2 < counts.length; i += 3) perPackage.push({ tests: counts[i]?.[1] ?? 0, pass: counts[i + 1]?.[1] ?? 0, fail: counts[i + 2]?.[1] ?? 0 });
