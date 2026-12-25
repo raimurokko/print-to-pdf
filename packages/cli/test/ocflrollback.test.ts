@@ -25,7 +25,7 @@ import { cliMessages } from '../src/messages.ts';
 import { checkOcflCase, claimCaseTarget, importLegacyCase, keepMarker, NODE_MOVE_FS, readOcflCase, releaseCaseTarget, releaseCaseTargetSync, type MoveFs } from '../src/ocflcase.ts';
 import { run } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
-import { answeringAt, cutRename, lockedLate, lostMarkerReply, noNewMarker, renumberedLink } from './support/faults.ts';
+import { answeringAt, CHANGED, cutRename, lockedLate, lostMarkerReply, noNewMarker, renumberedLink } from './support/faults.ts';
 import { renumberingFs, writeWholeSecond } from './support/stepfs.ts';
 
 let root = '';
@@ -1481,13 +1481,43 @@ describe('a move that is stopped', () => {
       const lang = k === 0 ? 'de' : 'en';
       const t = await target(`signal-gone-late-${k}`, false);
       const child = spawn(process.execPath, [OPEN_CHILD, `move:rm:${k}:gonelate`, 'case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let made = 0n;
       const r = await stopAndWait(child, `marker gone late, failing removal ${k}`, 'SIGINT', async () => {
+        made = (await lstat(join(t, '.incomplete'), { bigint: true })).ctimeNs;
         if (k === 0) await writeFile(join(t, 'ocfl', 'user.txt'), 'mine');
       });
       assert.equal(r.code, 130, r.err);
       const m = cliMessages(lang);
       assert.equal(r.err.trim(), k === 0 ? m.caseStopLeft(t, ['ocfl/user.txt']) : m.caseStopIncomplete(t));
       assert.equal(await neverPartWithoutMarker(t), 'marked', 'the message says that the marker stays, so it is there');
+      assert.notEqual((await lstat(join(t, '.incomplete'), { bigint: true })).ctimeNs, made, 'a new file, so the marker really was gone in between');
+    }
+    await sourceIntact();
+  });
+
+  it('on a signal, says that the marker could not be checked when the target cannot be read right after the first look', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : NO_LOCKING }, async () => {
+    const t = await target('signal-early', false);
+    const child = spawn(process.execPath, [OPEN_CHILD, 'move:rm:0:lockearly', 'case', 'migrate', source, t, '--lang', 'en', '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const r = await stopAndWait(child, 'target locked early', 'SIGINT').finally(() => chmod(t, 0o755));
+    assert.equal(r.code, 130, r.err);
+    assert.equal(r.err.trim(), cliMessages('en').caseStopMarkerUnknown(t, []));
+    assert.equal(await neverPartWithoutMarker(t), 'marked');
+    await sourceIntact();
+  });
+
+  it('on a signal, says both when a step of taking back fails after an entry was left: not finished, and what stays', { skip: process.platform === 'win32' ? 'no catchable stop signals on Windows' : false }, async () => {
+    for (const lang of ['de', 'en'] as const) {
+      const t = await target(`signal-both-${lang}`, false);
+      const child = spawn(process.execPath, [OPEN_CHILD, 'move:rm:0:leftstuck', 'case', 'migrate', source, t, '--lang', lang, '--no-timestamp', '--no-device'], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, 'entry left, then a failing removal', 'SIGINT');
+      assert.equal(r.code, 130, r.err);
+      // Which file was placed first, and so changed, is up to the file system.
+      const changed: string[] = [];
+      for (const name of ['AKTE.txt', 'case.json']) if ((await readFile(join(t, name), 'utf8')).endsWith(CHANGED)) changed.push(name);
+      assert.equal(changed.length, 1, changed.join(', '));
+      const m = cliMessages(lang);
+      assert.equal(r.err.trim(), `${m.caseStopIncomplete(t)}\n${m.caseStopLeft(t, changed)}`);
+      assert.equal(await neverPartWithoutMarker(t), 'marked');
     }
     await sourceIntact();
   });

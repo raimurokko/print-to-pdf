@@ -6,11 +6,13 @@
  * Security/quality: Test fixture only, never part of the tool; passed in by
  *   code, never through an option or environment variable of the tool.
  */
-import { type BigIntStats, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, type BigIntStats, chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { MoveFs } from '../../src/ocflcase.ts';
 
 const MARK = '.incomplete';
+/** What leftThenStuck adds to the file it changes. */
+export const CHANGED = 'changed by someone else';
 
 /** An error with a file system code, as Node gives it. */
 export function coded(code: string): NodeJS.ErrnoException {
@@ -125,7 +127,7 @@ export function watchMarker(fs: MoveFs): MoveFs {
  * Security/quality: Acts only on the parent of a working folder with the
  *   run's own prefix, so only on a test's target.
  */
-export function onceWorkGoes(fs: MoveFs, act: (target: string) => void): MoveFs {
+function onceWorkGoes(fs: MoveFs, act: (target: string) => void): MoveFs {
   const then = (p: string): void => {
     if (basename(p).startsWith('.ptp-move-')) act(dirname(p));
   };
@@ -148,17 +150,63 @@ export function lockedLate(fs: MoveFs): MoveFs {
 }
 
 /** Someone removes the target's marker once the working folder is gone. */
-export function markerGoneLate(fs: MoveFs): MoveFs {
+function markerGoneLate(fs: MoveFs): MoveFs {
   return onceWorkGoes(fs, (target) => rmSync(join(target, MARK)));
 }
 
+/** On a stop signal the target cannot be read any more right before the working folder goes; the test gives the rights back. */
+function lockedEarly(fs: MoveFs): MoveFs {
+  return {
+    ...fs,
+    rmSync: (p, o) => {
+      if (basename(p).startsWith('.ptp-move-')) chmodSync(dirname(p), 0);
+      fs.rmSync(p, o);
+    },
+  };
+}
+
+/**
+ * What: On a stop signal, the file placed first has been changed, and the
+ *   file placed second cannot be removed.
+ * Why: So taking back has already left an entry when a step of it fails.
+ *   Entries are taken back in the order they were placed, and that order
+ *   is up to the file system; it is noted here, not assumed.
+ * Security/quality: The change is a real one, on the test's target only;
+ *   only the refused removal is injected.
+ */
+function leftThenStuck(fs: MoveFs): MoveFs {
+  const files: string[] = [];
+  const changing = onceWorkGoes(fs, () => appendFileSync(files[0] as string, CHANGED));
+  return {
+    ...changing,
+    link: async (a, b) => {
+      await fs.link(a, b);
+      files.push(b);
+    },
+    unlinkSync: (p) => {
+      if (p === files[1]) throw coded('EBUSY');
+      fs.unlinkSync(p);
+    },
+  };
+}
+
 /** The faults child processes can be started with, by name. */
-export const FAULTS: Readonly<Record<string, (fs: MoveFs) => MoveFs>> = {
+const FAULTS: Readonly<Record<string, (fs: MoveFs) => MoveFs>> = {
   nomark: noNewMarker,
   lostmark: lostMarkerReply,
   cut: (fs) => cutRename(fs, 'ocfl', 'EIO', true),
   relink: (fs) => renumberedLink(fs, 'case.json', 'EIO'),
   watch: watchMarker,
+  lockearly: lockedEarly,
   locklate: lockedLate,
   gonelate: markerGoneLate,
+  leftstuck: leftThenStuck,
 };
+
+/** The fault of that name, or none without a name; an unknown name throws, so no test passes because its fault was never on. */
+export function faultNamed(name: string | undefined): (fs: MoveFs) => MoveFs {
+  if (name === undefined || name === '') return (fs) => fs;
+  const fault = FAULTS[name];
+  if (fault === undefined) throw new Error(`no fault named ${name}`);
+  return fault;
+}
