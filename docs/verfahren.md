@@ -372,8 +372,12 @@ Jedem Release liegt ein **Testbericht** (`test-report.md`) bei, mit Prüfsumme i
 **Herkunft der Release-Dateien:** Release-Dateien werden ab Version 0.13 in GitHub Actions gebaut und mit einem signierten Herkunftsnachweis versehen (*build provenance*, Sigstore). Prüfen:
 
 ```bash
-gh attestation verify evidence-pdf-chrome-extension-vX.Y.Z.zip --repo raimurokko/print-to-pdf
+gh attestation verify evidence-pdf-chrome-extension-vX.Y.Z.zip --repo raimurokko/print-to-pdf \
+  --signer-workflow raimurokko/print-to-pdf/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
 ```
+
+Die beiden letzten Angaben legen fest, welcher Workflow dieses Projekts die Datei gebaut haben muss und aus welcher Version. Ohne sie würde ein Nachweis aus jedem anderen Workflow des Projekts genügen.
 
 **Reproduzierbar:** Das Zip der Erweiterung lässt sich aus dem Quelltext Byte für Byte nachbauen (feste Reihenfolge, feste Zeit aus dem Commit, ohne Kompression):
 

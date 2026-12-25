@@ -83,7 +83,7 @@ describe('chain of custody', () => {
   });
 
   it('cleans free text and refuses bad input', async () => {
-    const line = await nextCustodyLine(undefined, { at: 'x', captureId: ID, action: 'captured', actor: 'A‮b\u0007', manifestSha256: M });
+    const line = await nextCustodyLine(undefined, { at: 'x', captureId: ID, action: 'captured', actor: 'A\u202eb\u0007', manifestSha256: M });
     assert.equal(JSON.parse(line).actor, 'A b');
     await assert.rejects(nextCustodyLine(undefined, { at: 'x', captureId: ID, action: 'stolen' as never, manifestSha256: M }), /Unknown/u);
     await assert.rejects(nextCustodyLine(undefined, { at: 'x', captureId: ID, action: 'captured', manifestSha256: 'xyz' }), /Bad hash/u);

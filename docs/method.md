@@ -372,8 +372,12 @@ Every release comes with a **test report** (`test-report.md`), with checksum in 
 **Origin of release files:** from version 0.13, release files are built in GitHub Actions and carry a signed provenance statement (*build provenance*, Sigstore). To check:
 
 ```bash
-gh attestation verify evidence-pdf-chrome-extension-vX.Y.Z.zip --repo raimurokko/print-to-pdf
+gh attestation verify evidence-pdf-chrome-extension-vX.Y.Z.zip --repo raimurokko/print-to-pdf \
+  --signer-workflow raimurokko/print-to-pdf/.github/workflows/release.yml \
+  --source-ref refs/tags/vX.Y.Z
 ```
+
+The two last options say which workflow of this project must have made the file, and from which version tag. Without them, a statement from any other workflow of the project would be enough.
 
 **Reproducible:** the extension ZIP can be rebuilt from the source byte for byte (fixed order, fixed time from the commit, no compression):
 
