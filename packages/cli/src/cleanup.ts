@@ -12,7 +12,7 @@
 
 import { rmSync } from 'node:fs';
 
-const folders = new Set<string>();
+const tasks = new Set<() => void>();
 let installed = false;
 
 /** Signals that end the process and the exit code each one gives. */
@@ -23,20 +23,24 @@ const SIGNALS: ReadonlyArray<[NodeJS.Signals, number]> = [
 ];
 
 /**
- * What: Registers a folder for removal on a stop signal.
- * Why: See the module comment.
- * Security/quality: Returns a function that unregisters the folder once
- *   the caller has handled it, so nothing is removed twice or by mistake.
+ * What: Registers a synchronous clean-up step to run when the process is
+ *   stopped by a signal, in the order of registration.
+ * Why: Some runs must take back more than one folder when stopped (a case
+ *   move removes what it placed in the target and its marker).
+ * Security/quality: Each step runs once and its errors are swallowed, so
+ *   one failing step does not keep the others from running; the process
+ *   then ends with the signal's usual exit code. Returns a function that
+ *   unregisters the step once the caller has handled it.
  */
-export function removeOnSignal(folder: string): () => void {
-  folders.add(folder);
+export function onSignal(task: () => void): () => void {
+  tasks.add(task);
   if (!installed) {
     installed = true;
     for (const [signal, code] of SIGNALS) {
       process.once(signal, () => {
-        for (const f of folders) {
+        for (const t of tasks) {
           try {
-            rmSync(f, { recursive: true, force: true });
+            t();
           } catch {
             // nothing more can be done while the process ends
           }
@@ -46,6 +50,16 @@ export function removeOnSignal(folder: string): () => void {
     }
   }
   return () => {
-    folders.delete(folder);
+    tasks.delete(task);
   };
+}
+
+/**
+ * What: Registers a folder for removal on a stop signal.
+ * Why: See the module comment.
+ * Security/quality: Returns a function that unregisters the folder once
+ *   the caller has handled it, so nothing is removed twice or by mistake.
+ */
+export function removeOnSignal(folder: string): () => void {
+  return onSignal(() => rmSync(folder, { recursive: true, force: true }));
 }

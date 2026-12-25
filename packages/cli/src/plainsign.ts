@@ -67,7 +67,7 @@ interface PlainSigningSecret {
 }
 
 /** Why a signing step of a plain case failed. */
-export type PlainSignReason = 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged';
+export type PlainSignReason = 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase';
 
 /** A signing step that cannot be done. */
 export class PlainSignError extends Error {
@@ -168,16 +168,41 @@ export async function openPlainSigningKey(dir: string, caseId: string, caseJson:
  *   covers cannot be written.
  */
 export async function signLogState(dir: string, caseId: string, lines: readonly string[], caseJson: Uint8Array, secretKey: string, at: string, purpose: LogStatement['purpose']): Promise<string> {
+  const bytes = statementBytes(caseId, lines, caseJson, secretKey, at, purpose);
+  await mkdir(join(dir, SIGNATURES), { recursive: true, mode: 0o755 });
+  const file = join(dir, SIGNATURES, `${lines.length}.json`);
+  await moveAside(file);
+  await writeFile(file, bytes, { flag: 'wx', mode: 0o644 });
+  return file;
+}
+
+/**
+ * What: The bytes of a signed statement over the case log up to its last
+ *   line and case.json, as stored in "signatures/<seq>.json".
+ * Why: Cases stored in OCFL put the statement into the same version as
+ *   the line it covers; the folder layout writes it as a file.
+ * Security/quality: About 2.5 seconds (SLH-DSA-128s); the readable copy
+ *   is exactly the signed text.
+ */
+export function statementBytes(caseId: string, lines: readonly string[], caseJson: Uint8Array, secretKey: string, at: string, purpose: LogStatement['purpose']): Uint8Array {
   const last = lines[lines.length - 1];
   if (last === undefined) throw new RangeError('Nothing to sign');
   const statement: LogStatement = { schema: 'print-to-pdf/case-log-statement', schemaVersion: 1, caseId, seq: lines.length, lineSha256: sha(last), caseJsonSha256: sha(caseJson), purpose, at };
   const signed = JSON.stringify(statement);
   const record: SignedLogStatement = { statement, signature: Buffer.from(slh.sign(new TextEncoder().encode(signed), unb64(secretKey))).toString('base64'), signed };
-  await mkdir(join(dir, SIGNATURES), { recursive: true, mode: 0o755 });
-  const file = join(dir, SIGNATURES, `${lines.length}.json`);
-  await moveAside(file);
-  await writeFile(file, `${JSON.stringify(record)}\n`, { flag: 'wx', mode: 0o644 });
-  return file;
+  return new TextEncoder().encode(`${JSON.stringify(record)}\n`);
+}
+
+/** Where statements are read from: a case folder, or a list and a reader. */
+export type StatementSource = string | { readonly names: () => Promise<string[]>; readonly read: (name: string) => Promise<Uint8Array | undefined> };
+
+/** Lists and reads statement files from either kind of source. */
+function statementAccess(source: StatementSource): { names: () => Promise<string[]>; read: (name: string) => Promise<Uint8Array | undefined> } {
+  if (typeof source !== 'string') return source;
+  return {
+    names: () => readdir(join(source, SIGNATURES)).catch(() => [] as string[]),
+    read: (name) => readFile(join(source, SIGNATURES, name)).then((b) => new Uint8Array(b), () => undefined),
+  };
 }
 
 /**
@@ -274,7 +299,7 @@ export function hasSigningField(caseJson: Uint8Array): boolean {
  *     opened) register lines cannot be confirmed here; they are listed as
  *     unconfirmed.
  */
-export async function checkPlainSignatures(dir: string, caseId: string, lines: readonly string[], caseJson: Uint8Array, keyholderSeqs: readonly number[]): Promise<PlainSignatureCheck> {
+export async function checkPlainSignatures(dir: StatementSource, caseId: string, lines: readonly string[], caseJson: Uint8Array, keyholderSeqs: readonly number[]): Promise<PlainSignatureCheck> {
   const signing = plainSigningOf(caseJson);
   const problems: string[] = [];
   if (signing === undefined) {
@@ -283,12 +308,12 @@ export async function checkPlainSignatures(dir: string, caseId: string, lines: r
   }
   const valid = new Map<number, LogStatement>();
   let leftovers = 0;
-  const names = await readdir(join(dir, SIGNATURES)).catch(() => [] as string[]);
-  for (const name of names) {
+  const access = statementAccess(dir);
+  for (const name of await access.names()) {
     const match = /^([1-9][0-9]{0,8})\.json$/u.exec(name);
     if (match === null) continue;
     const n = Number(match[1]);
-    const statement = await readStatement(join(dir, SIGNATURES, name), signing.publicKey);
+    const statement = await readStatement(await access.read(name), signing.publicKey);
     const fits = statement !== undefined && statement.caseId === caseId && statement.seq === n && n <= lines.length && sha(lines[n - 1] as string) === statement.lineSha256;
     if (fits) valid.set(n, statement);
     else leftovers += 1;
@@ -307,9 +332,10 @@ export async function checkPlainSignatures(dir: string, caseId: string, lines: r
  * Security/quality: The readable copy must equal the signed text; the
  *   form is checked; any error gives undefined.
  */
-async function readStatement(file: string, publicKey: string): Promise<LogStatement | undefined> {
+async function readStatement(bytes: Uint8Array | undefined, publicKey: string): Promise<LogStatement | undefined> {
   try {
-    const record = JSON.parse(await readFile(file, 'utf8')) as SignedLogStatement;
+    if (bytes === undefined) return undefined;
+    const record = JSON.parse(new TextDecoder().decode(bytes)) as SignedLogStatement;
     if (typeof record.signed !== 'string' || typeof record.signature !== 'string') return undefined;
     if (!slh.verify(unb64(record.signature), new TextEncoder().encode(record.signed), unb64(publicKey))) return undefined;
     if (JSON.stringify(record.statement) !== record.signed) return undefined;
@@ -328,8 +354,8 @@ async function readStatement(file: string, publicKey: string): Promise<LogStatem
  *   for a statement.
  * Security/quality: Uses the same reading as the check.
  */
-export async function hasStatementFor(dir: string, caseId: string, lines: readonly string[], publicKey: string): Promise<boolean> {
+export async function hasStatementFor(dir: StatementSource, caseId: string, lines: readonly string[], publicKey: string): Promise<boolean> {
   const n = lines.length;
-  const statement = await readStatement(join(dir, SIGNATURES, `${n}.json`), publicKey);
+  const statement = await readStatement(await statementAccess(dir).read(`${n}.json`), publicKey);
   return statement !== undefined && statement.caseId === caseId && statement.seq === n && statement.lineSha256 === sha(lines[n - 1] as string);
 }

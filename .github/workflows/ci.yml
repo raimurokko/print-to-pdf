@@ -169,3 +169,49 @@ jobs:
         shell: bash
         run: PRINT_TO_PDF_MCELIECE_DIR="$RUNNER_TEMP/mce/mceliece-tools/bin" node --test packages/cli/test/casecrypt.test.ts
 
+
+  ocfl:
+    # Checks the case storage with two independent OCFL 1.1 validators, so a
+    # case stays readable by tools other than this one. Sample cases are made
+    # from fixed content (scripts/ocfl-sample.ts); no network for that step.
+    # The validators are test tools only, pinned by version: rocfl through
+    # Cargo with --locked (crate checksums from its lock file), ocfl-py from
+    # PyPI in its own virtual environment, with every dependency at the version
+    # in scripts/ocfl-py-constraints.txt. ocfl-py ends with code 0 even for
+    # an invalid root, so its last line is checked.
+    name: OCFL validators (ocfl-py, rocfl)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci
+      - name: Make sample cases
+        run: node scripts/ocfl-sample.ts "$RUNNER_TEMP/ocfl-samples"
+      - name: ocfl-py
+        shell: bash
+        env:
+          OCFL_PY_VERSION: 2.1.0
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/ocflpy"
+          "$RUNNER_TEMP/ocflpy/bin/pip" install --quiet --constraint scripts/ocfl-py-constraints.txt "ocfl-py==${OCFL_PY_VERSION}"
+          for name in empty full migrated signed; do
+            out=$("$RUNNER_TEMP/ocflpy/bin/ocfl-root.py" validate --root "$RUNNER_TEMP/ocfl-samples/$name/ocfl" --validate-objects --check-digests 2>&1)
+            echo "$out"
+            echo "$out" | tail -1 | grep -Eq ' is VALID$'
+          done
+      - name: rocfl
+        shell: bash
+        env:
+          ROCFL_VERSION: 1.7.0
+        run: |
+          set -euo pipefail
+          cargo install rocfl --version "$ROCFL_VERSION" --locked --root "$RUNNER_TEMP/rocfl"
+          for name in empty full migrated signed; do
+            "$RUNNER_TEMP/rocfl/bin/rocfl" -r "$RUNNER_TEMP/ocfl-samples/$name/ocfl" validate
+          done

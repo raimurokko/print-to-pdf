@@ -1052,6 +1052,8 @@ export async function encryptedCaseDevice(
  *   - The event is written first; if it cannot be written (another run
  *     holds the case, the medium is read-only, the case changed), nothing
  *     is opened.
+ *   - options.onRecorded is told of the recorded events before the case
+ *     is decrypted, so a caller can report them if the opening then fails.
  *   - Where the case cannot take a signed line at all (no signing key, a
  *     signature problem, a signing key that is not anchored, an older
  *     format), the case is still opened, as before, and the reason is
@@ -1062,7 +1064,7 @@ export async function openAndRecord(
   target: string,
   keys: CaseKeys,
   lists: TrustedLists | undefined,
-  options: { readonly fingerprint?: string; readonly location?: string; readonly actor?: string; readonly performerRole?: CaseFields['performerRole'] },
+  options: { readonly fingerprint?: string; readonly location?: string; readonly actor?: string; readonly performerRole?: CaseFields['performerRole']; readonly onRecorded?: (events: readonly CaseEvent[]) => void },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Awaited<ReturnType<typeof openCase>> & { recorded?: readonly CaseEvent[]; notRecorded?: string }> {
   const recorded = await recordCaseEvents(
@@ -1079,6 +1081,9 @@ export async function openAndRecord(
     { ...(lists === undefined ? {} : { lists }), ...(options.fingerprint === undefined ? {} : { fingerprint: options.fingerprint }), optional: true },
     env,
   );
+  // The caller learns of the record before decrypting starts, so it can
+  // say so if the opening then fails or is stopped.
+  if (!('skipped' in recorded)) options.onRecorded?.(recorded.events);
   const opened = await openCase(dir, target, keys, lists, options.fingerprint === undefined ? {} : { fingerprint: options.fingerprint });
   return { ...opened, ...('skipped' in recorded ? { notRecorded: recorded.skipped } : { recorded: recorded.events }) };
 }

@@ -28,7 +28,7 @@ import {
   selectorsToJson,
   type Selector,
 } from '@print-to-pdf/core';
-import { readCase } from './case.ts';
+import { readAnyCase } from './caseops.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
 import { readCaseSelectors, SearchError } from './search.ts';
 
@@ -41,7 +41,7 @@ async function current(dir: string): Promise<{ caseId: string; selectors: Select
   if ((await isEncryptedCase(dir)) || (await hasEncryptedFiles(dir))) throw new SearchError('encrypted', dir);
   let caseId: string;
   try {
-    caseId = (await readCase(dir)).info.caseId;
+    caseId = (await readAnyCase(dir)).caseId;
   } catch (error) {
     throw new SearchError('broken-case', (error as Error).message);
   }

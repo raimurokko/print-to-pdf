@@ -37,7 +37,7 @@ before(async () => {
   root = await mkdtemp(join(tmpdir(), 'ptp-crypt-'));
 });
 after(async () => {
-  if (root !== '') await rm(root, { recursive: true, force: true });
+  if (root !== '') await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const TITLE = 'Hafen Nord Geheimrecherche';
