@@ -23,7 +23,7 @@ import { before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, custodyFileName, custodyStampFolder, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { withCaseLock } from '../src/casejournal.ts';
 import { cliMessages } from '../src/messages.ts';
-import type { MoveFs } from '../src/ocflcase.ts';
+import { initOcflCase, type MoveFs } from '../src/ocflcase.ts';
 import { moveFailedError, run, type RunHooks } from '../src/run.ts';
 import { saveBundle } from '../src/writer.ts';
 import { cleanUpAndEnd, refusing } from './support/busyfs.ts';
@@ -255,6 +255,23 @@ describe('an opening that is stopped', () => {
     assert.match(r.err, /Das Öffnen steht jetzt im Protokoll/u, r.err);
     assert.ok(r.err.includes(`Abgebrochen. Die offene Kopie wurde nicht angelegt: ${target}`), r.err);
     assert.doesNotMatch(r.err, /Grund folgt/u);
+  });
+});
+
+describe('an encryption that is stopped', () => {
+  it('leaves no plain copy and no encrypted case behind', { skip: NO_SIGNALS }, async () => {
+    const d = fresh('to-encrypt');
+    await initOcflCase(d, { env });
+    for (const point of ['encrypt-copied', 'encrypt-checked', 'encrypt-written', 'encrypt-locking'] as const) {
+      const temp = fresh(`tmp-${point}`);
+      await mkdir(temp);
+      const target = fresh(`stopped-${point}`);
+      const child = spawn(process.execPath, [OPEN_CHILD, point, 'case', 'encrypt', d, target, '--passphrase', 'env:PP', '--lang', 'en', '--no-timestamp', '--no-device'], { env: { ...process.env, ...env, TMPDIR: temp }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const r = await stopAndWait(child, point, 'SIGINT');
+      assert.equal(r.code, 130, `${point}: ${r.err}`);
+      assert.deepEqual((await readdir(temp)).filter((x) => x.startsWith('ptp-case-')), [], `${point}: no private folder (plain text) is left`);
+      assert.equal(await exists(target), false, `${point}: nothing was encrypted`);
+    }
   });
 });
 

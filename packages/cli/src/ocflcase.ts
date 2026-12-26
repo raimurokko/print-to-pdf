@@ -52,15 +52,15 @@ import {
   type LineRef,
   type PerformerRole,
 } from '@print-to-pdf/core';
-import { CaseError, checkCase, deviceInput, deviceReport, onlyDeviceFindings, readCase, memberOf, plainPinId, pinLocations, registerSeqs, transferInput, who, type CaseCheck, type CaseFields, type DeviceOptions } from './case.ts';
-import { continuesPin, fingerprintOf, normaliseFingerprint, pinAt, readPin, writePin } from './casesign.ts';
+import { CaseError, checkCase, deviceInput, deviceReport, type GuardResult, onlyDeviceFindings, readCase, memberOf, keyholderPreflight, pinHolderLine, plainPinId, pinLocations, proveRegister, refuseLostKey, registerProof, type RegisterProof, registerSeqs, transferInput, who, type CaseCheck, type CaseFields, type DeviceOptions } from './case.ts';
+import { continuesPin, countingPin, fingerprintOf, normaliseFingerprint, pinAt, readPin, writePin } from './casesign.ts';
 import { CASE_README, CaseStore, chainLinePath, deviceFiles, isCaptureObjectPath, isLogObjectPath, logLinePath, OCFL_LAYOUT, objectId, stampFiles } from './casestore.ts';
 import { checkFolder, lineDeviceProblem, type SignedLine } from './check.ts';
 import { deviceField, type LineStamper } from './custody.ts';
 import { activeDevice, CASE_SIGNATURE_FOLDER, deviceFingerprint } from './device.ts';
 import { checkStorageRoot, initStorageRoot, OCFL_FOLDER, readHeadFile } from './ocfl.ts';
 import { verifyTimeStamp } from './timestamp.ts';
-import { checkPlainSignatures, createPlainSigningKey, hasSigningField, hasStatementFor, lineNonce, MIN_SIGNING_PASSPHRASE, openPlainSigningKey, PLAIN_SIGNING_FILE, PlainSignError, plainSigningOf, statementBytes } from './plainsign.ts';
+import { checkPlainSignatures, createPlainSigningKey, hasSigningField, hasStatementFor, lineNonce, MIN_SIGNING_PASSPHRASE, openPlainSigningKey, PLAIN_SIGNING_FILE, PlainSignError, plainSigningOf, statementBytes, statementFits } from './plainsign.ts';
 import type { TrustedLists } from './trustedlist.ts';
 
 /**
@@ -206,7 +206,7 @@ export const CASE_README_TEXT = [
  *   the case gets its key first, and the first line is confirmed by a
  *   statement in the same version; the pin of this device is set.
  */
-export async function initOcflCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper; signingPassphrase?: string } = {}): Promise<{ caseId: string; fingerprint?: string } & LineAdded> {
+export async function initOcflCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper; signingPassphrase?: string; env?: NodeJS.ProcessEnv } = {}): Promise<{ caseId: string; fingerprint?: string } & LineAdded> {
   await mkdir(dir, { recursive: true });
   if ((await readdir(dir)).some((n) => !n.startsWith('.'))) throw new CaseError('exists', dir);
   if (options.signingPassphrase !== undefined && [...options.signingPassphrase].length < MIN_SIGNING_PASSPHRASE) throw new PlainSignError('weak-passphrase', String(MIN_SIGNING_PASSPHRASE));
@@ -229,7 +229,7 @@ export async function initOcflCase(dir: string, options: { title?: string; actor
   const key = options.signingPassphrase === undefined ? undefined : await createPlainSigningKey(dir, caseId, options.signingPassphrase);
   const state = await readOcflCase(dir);
   const done = await appendOcflLine(state, { action: 'opened', ...who(options) }, now, options.stamp, key === undefined ? undefined : { secretKey: key.secretKey, purpose: 'state' });
-  if (key !== undefined) await writePin(plainPinId(caseId), await pinLocations(dir), pinAt(key.fingerprint, state.lines, true), process.env, true);
+  if (key !== undefined) await writePin(plainPinId(caseId), await pinLocations(dir), pinAt(key.fingerprint, state.lines, true), options.env ?? process.env, true);
   return { caseId, ...done, ...(key === undefined ? {} : { fingerprint: key.fingerprint }) };
 }
 
@@ -283,15 +283,48 @@ async function captureFiles(capture: string, withPrivateRecord: boolean): Promis
  *   the stamp or signature of a new line; the files stay where they are in
  *   the source and the caller names them to the user.
  */
-function setAsideChainLeftovers(files: Map<string, Uint8Array>, folder: string, chainLines: number): string[] {
+function setAsideChainLeftovers(files: Map<string, Uint8Array>, folder: string, chainLines: readonly string[]): string[] {
   const aside: string[] = [];
   for (const name of [...files.keys()]) {
-    const n = /^custody\/([1-9][0-9]{0,8})\.(?:[2-9]\.tsr|late\.tsr|tsr|dsig)$/u.exec(name)?.[1];
-    if (n === undefined || Number(n) <= chainLines) continue;
+    if (!name.startsWith('custody/') || /^custody\/[1-9][0-9]{0,8}\.json$/u.test(name)) continue;
+    if (!unusedChainFile(name.slice('custody/'.length), chainLines)) continue;
     files.delete(name);
     aside.push(`${custodyStampFolder(folder)}/${name.slice('custody/'.length)}`);
   }
   return aside.sort();
+}
+
+/**
+ * What: The device a case log or chain line names, if any.
+ * Why: A device signature or device record belongs only to lines that
+ *   name a device.
+ * Security/quality: A line that does not parse names no device.
+ */
+function deviceOfLine(line: string | undefined): string | undefined {
+  if (line === undefined) return undefined;
+  try {
+    const device = (JSON.parse(line) as { device?: unknown }).device;
+    return typeof device === 'string' ? device : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * What: Tells whether a stamp, device signature or device record next to a
+ *   chain (name without the "custody/" folder) belongs to no line of it:
+ *   a number past the chain's end, a device signature for a line that names
+ *   no device, or a device record no line names.
+ * Why: Such a file is never read by any check, so it would travel along
+ *   unseen, or later look as if it belonged to a line written after it.
+ * Security/quality: Stamps of an existing line (main, further, late) are
+ *   that line's; only the shape the chain can use counts at all.
+ */
+function unusedChainFile(name: string, chainLines: readonly string[]): boolean {
+  const n = /^([1-9][0-9]{0,8})\.(?:[2-9]\.tsr|late\.tsr|tsr|dsig)$/u.exec(name)?.[1];
+  if (n !== undefined) return Number(n) > chainLines.length || (name.endsWith('.dsig') && deviceOfLine(chainLines[Number(n) - 1]) === undefined);
+  const record = /^device-(.+)\.json$/u.exec(name)?.[1];
+  return record !== undefined && !chainLines.some((l) => deviceOfLine(l) === record);
 }
 
 /**
@@ -338,7 +371,7 @@ export async function importCapture(dir: string, capture: string, options: { cop
   let chainNotContinued: 'none' | 'broken' | undefined;
   let copiedStampFailed: number | undefined;
   const chainLines = taken.chain === undefined ? [] : taken.chain.split('\n').filter((l) => l !== '');
-  const setAside = setAsideChainLeftovers(files, member.folder, chainLines.length);
+  const setAside = setAsideChainLeftovers(files, member.folder, chainLines);
   if (taken.chain === undefined) chainNotContinued = options.copied ? 'none' : undefined;
   else {
     const check = await checkCustody(taken.chain, { captureId: member.captureId });
@@ -418,7 +451,7 @@ export async function ocflRemoveOrNote(dir: string, action: 'removed' | 'note', 
  *   not continue this device's pin.
  */
 async function preflight(state: OcflCaseState, env: NodeJS.ProcessEnv): Promise<void> {
-  const sig = await checkPlainSignatures(statementSource(state), state.store.info.caseId, state.lines, state.caseJson, registerSeqs(state.events));
+  const sig = await checkPlainSignatures(statementSource(state), state.store.info.caseId, state.lines, state.caseJson, registerSeqs(state.events), { stored: true });
   if (sig.problems.length > 0) throw new CaseError('broken', sig.problems.join('; '));
   const pin = (await readPin(plainPinId(state.store.info.caseId), await pinLocations(state.store.dir), env)).pin;
   if (pin !== undefined && (pin.fingerprint !== sig.fingerprint || !continuesPin(pin, state.lines))) throw new CaseError('broken', 'the case does not continue the state this device saw last (rolled back, replaced or other key)');
@@ -442,15 +475,17 @@ export function statementSource(state: Pick<OcflCaseState, 'logNames' | 'readLog
  * What: Registers a device in a case stored in OCFL, or revokes one.
  * Why: "case device … add|revoke".
  * Security/quality: Key-holder lines (see deviceInput and appendOcflLine);
- *   checked before signing (preflight).
+ *   checked before signing (preflight). The new state becomes this
+ *   device's pin (see pinHolderLine).
  */
-export async function ocflDevice(dir: string, action: 'add' | 'revoke', options: DeviceOptions & { passphrase: string; now?: Date; stamp?: LineStamper; env?: NodeJS.ProcessEnv }): Promise<LineAdded & { fingerprint?: string }> {
+export async function ocflDevice(dir: string, action: 'add' | 'revoke', options: DeviceOptions & { passphrase: string; now?: Date; stamp?: LineStamper; env?: NodeJS.ProcessEnv }): Promise<LineAdded & { fingerprint?: string; pinFailed?: string }> {
   const state = await readOcflCase(dir);
   const secretKey = await openPlainSigningKey(dir, state.store.info.caseId, state.caseJson, options.passphrase);
   await preflight(state, options.env ?? process.env);
   const { input, fingerprint } = deviceInput(state.events, action, options);
   const done = await appendOcflLine(state, input, options.now ?? new Date(), options.stamp, { secretKey, purpose: 'keyholder-line' });
-  return { ...done, ...(fingerprint === undefined ? {} : { fingerprint }) };
+  const pinned = await pinHolderLine(dir, state.store.info.caseId, state.caseJson, state.lines, options.env ?? process.env);
+  return { ...done, ...pinned, ...(fingerprint === undefined ? {} : { fingerprint }) };
 }
 
 /**
@@ -459,8 +494,9 @@ export async function ocflDevice(dir: string, action: 'add' | 'revoke', options:
  * Why: "case sign" on an unencrypted case.
  * Security/quality: As for the folder layout: never over problems or a
  *   state that does not continue the pin; a new key is refused while the
- *   case has register lines; the statement is one version of the log
- *   object holding only that statement.
+ *   case has register lines or when this device knows it as signed; the
+ *   statement is one version of the log object holding only that
+ *   statement.
  */
 export async function ocflSign(dir: string, passphrase: string, now: Date = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<{ fingerprint: string; seq: number; created: boolean }> {
   let state = await readOcflCase(dir);
@@ -468,6 +504,7 @@ export async function ocflSign(dir: string, passphrase: string, now: Date = new 
   let created = false;
   if (plainSigningOf(state.caseJson) === undefined) {
     if (hasSigningField(state.caseJson)) throw new PlainSignError('damaged', join(dir, CASE_FILE));
+    await refuseLostKey(state.store.info.caseId, env);
     if (state.events.some((e) => e.action === 'device-added' || e.action === 'device-revoked')) throw new CaseError('broken', 'the case has device register lines without a signing key; only the case they came from can confirm them');
     secretKey = (await createPlainSigningKey(dir, state.store.info.caseId, passphrase)).secretKey;
     created = true;
@@ -482,7 +519,7 @@ export async function ocflSign(dir: string, passphrase: string, now: Date = new 
     await state.store.commitLog(new Map([[`signatures/${state.lines.length}.json`, statementBytes(state.store.info.caseId, state.lines, state.caseJson, secretKey, iso(now), 'state')]]), now, state.cursor.head);
   }
   const fingerprint = fingerprintOf(state.store.info.caseId, signing);
-  await writePin(plainPinId(state.store.info.caseId), await pinLocations(dir), pinAt(fingerprint, state.lines, true), env, created);
+  await writePin(plainPinId(state.store.info.caseId), await pinLocations(dir), pinAt(fingerprint, state.lines, true), env);
   return { fingerprint, seq: state.lines.length, created };
 }
 
@@ -491,68 +528,111 @@ export async function ocflSign(dir: string, passphrase: string, now: Date = new 
  * Why: Same protection as guardPlainCase for the folder layout.
  * Security/quality: See guardPlainCase.
  */
-export async function guardOcflCase(dir: string, options: { expectedFingerprint?: string; replacePin?: boolean; highRisk?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<{ unregistered?: true }> {
+export async function guardOcflCase(dir: string, options: { expectedFingerprint?: string; replacePin?: boolean; highRisk?: boolean; env?: NodeJS.ProcessEnv; copyOf?: string; compareOnly?: boolean } = {}): Promise<GuardResult> {
   const env = options.env ?? process.env;
   const state = await readOcflCase(dir);
-  const locations = await pinLocations(dir);
+  const locations = await pinLocations(options.copyOf ?? dir);
   const known = await readPin(plainPinId(state.store.info.caseId), locations, env);
   const given = options.expectedFingerprint === undefined ? undefined : normaliseFingerprint(options.expectedFingerprint);
+  let later: Pick<GuardResult, 'remember'> = {};
   if (options.replacePin === true && given === undefined) throw new CaseError('broken', 'a new pin needs the case fingerprint (--case-fingerprint)');
   if (plainSigningOf(state.caseJson) === undefined) {
     if (hasSigningField(state.caseJson)) throw new CaseError('broken', 'case.json names a signing key of the wrong form');
     if (given !== undefined) throw new CaseError('broken', 'a case fingerprint was given, but the case has no signing key');
     if (known.pin !== undefined) throw new CaseError('broken', 'this device knows the case as signed, but it has no signing key now');
   } else {
-    const sig = await checkPlainSignatures(statementSource(state), state.store.info.caseId, state.lines, state.caseJson, registerSeqs(state.events));
+    const sig = await checkPlainSignatures(statementSource(state), state.store.info.caseId, state.lines, state.caseJson, registerSeqs(state.events), { stored: true });
     if (sig.problems.length > 0) throw new CaseError('broken', sig.problems.join('; '));
     const fingerprint = sig.fingerprint as string;
     if (given !== undefined && given !== fingerprint) throw new CaseError('broken', `fingerprint ${fingerprint}, expected ${given}`);
-    const pin = options.replacePin === true ? undefined : known.pin;
+    const pin = countingPin(known.pin, given, options.replacePin);
     if (pin !== undefined && pin.fingerprint !== fingerprint) throw new CaseError('broken', `fingerprint ${fingerprint}, pinned ${pin.fingerprint}`);
     if (pin !== undefined && !continuesPin(pin, state.lines)) throw new CaseError('broken', 'the case log was rolled back or replaced since this device last saw it');
     if (pin === undefined && given === undefined && options.highRisk === true) throw new CaseError('broken', 'at this protection level the case fingerprint must be given (--case-fingerprint)');
-    await writePin(plainPinId(state.store.info.caseId), locations, pinAt(fingerprint, state.lines, given !== undefined), env, options.replacePin === true);
+    const remember = (): Promise<void> => writePin(plainPinId(state.store.info.caseId), locations, pinAt(fingerprint, state.lines, given !== undefined), env, options.replacePin === true && pin === undefined);
+    if (options.compareOnly === true) later = { remember };
+    else await remember();
   }
   const device = activeDevice()?.record.deviceId;
-  if (device === undefined) return {};
+  if (device === undefined) return later;
   const entry = deviceRegister(state.events).devices.get(device);
   if (entry?.revoked !== undefined) throw new CaseError('bad-device', `${device} is revoked in this case`);
   if (entry === undefined) {
     if (options.highRisk === true) throw new CaseError('bad-device', `${device} is not registered in this case`);
-    return { unregistered: true };
+    return { ...later, unregistered: true };
   }
-  return {};
+  return later;
+}
+
+/**
+ * What: proveRegister for a case stored in OCFL. Without register lines
+ *   there is nothing to confirm; the proof then only names the lines.
+ * Why: The copy written out for encrypting leaves the signing key and the
+ *   statements out, so the confirmation must be found on the stored case.
+ * Security/quality: See proveRegister. The proof names the lines checked,
+ *   so a copy with other lines is refused.
+ */
+export async function proveOcflRegister(dir: string, anchor: { readonly caseFingerprint?: string; readonly replacePin?: boolean }, env: NodeJS.ProcessEnv): Promise<RegisterProof> {
+  const state = await readOcflCase(dir);
+  const caseId = state.store.info.caseId;
+  const register = registerSeqs(state.events);
+  if (register.length === 0) return registerProof(caseId, state.lines);
+  const signatures = await checkPlainSignatures(statementSource(state), caseId, state.lines, state.caseJson, register, { stored: true });
+  return proveRegister({ caseId, lines: state.lines, events: state.events, signatures }, anchor, env);
 }
 
 /**
  * What: Files in the case's objects that this tool would not have written
- *   there: paths outside the allow-lists ("strange"), and stamps,
- *   signatures, statements or chain files for a line that does not exist
- *   ("orphans": case log lines, or lines of a capture's chain).
- * Why: Such a file would otherwise travel along unchecked, and once later
- *   lines are written it could look as if it belonged to one of them.
- * Security/quality: Read-only, from the heads' inventories; no file
- *   content is read, so it is cheap enough to run before every write.
+ *   there: paths outside the allow-lists ("strange"), and files that
+ *   belong to no line ("orphans"): stamps, signatures, statements or chain
+ *   files for a line that does not exist, device signatures for a line that
+ *   names no device, device records no line names, statements in a case
+ *   without a signing key and statements that do not fit the line they
+ *   name – in the case log and in each capture's chain.
+ * Why: Such a file is read by no check, so it would travel along unseen,
+ *   and once later lines are written it could look as if it belonged to
+ *   one of them.
+ * Security/quality: Read-only, from the heads' inventories and the lines
+ *   (chains and statements are read from storage; a statement's signature
+ *   is checked, which takes milliseconds); no other file content is read,
+ *   so it is cheap enough to run before every write.
  */
 export async function storageOddities(state: OcflCaseState): Promise<{ strange: string[]; orphans: string[] }> {
   const strange: string[] = [];
   const orphans: string[] = [];
   for (const name of state.logNames) if (!isLogObjectPath(name)) strange.push(`case log: ${name}`);
+  const signing = plainSigningOf(state.caseJson);
   for (const name of state.logNames) {
     const n = /^(?:log|stamps|device-signatures|signatures)\/([1-9][0-9]{0,8})[.]/u.exec(name)?.[1];
-    if (n !== undefined && Number(n) > state.lines.length) orphans.push(`case log: ${name}`);
+    const line = n === undefined ? undefined : state.lines[Number(n) - 1];
+    // A number past the log's end; a device signature for a line that names
+    // no device; a statement in a case without a signing key, or one that
+    // does not fit the existing line it names (in OCFL a statement is
+    // written with its line, so no stopped run leaves one); a device record
+    // no line names.
+    const record = /^device-signatures\/device-(.+)\.json$/u.exec(name)?.[1];
+    const statementSeq = /^signatures\/([1-9][0-9]{0,8})\.json$/u.exec(name)?.[1];
+    if (
+      (n !== undefined && Number(n) > state.lines.length) ||
+      (n !== undefined && name.startsWith('device-signatures/') && deviceOfLine(line) === undefined) ||
+      (name.startsWith('signatures/') && signing === undefined) ||
+      (statementSeq !== undefined && line !== undefined && signing !== undefined && !(await statementFits(await state.readLog(name), state.store.info.caseId, Number(statementSeq), line, signing.publicKey))) ||
+      (record !== undefined && !state.lines.some((l) => deviceOfLine(l) === record))
+    )
+      orphans.push(`case log: ${name}`);
   }
   const folderOf = new Map<string, string>();
   for (const e of state.events) if (e.action === 'added' && e.captureId !== undefined && e.folder !== undefined) folderOf.set(e.captureId, e.folder);
   for (const [captureId, folder] of folderOf) {
     const names = await state.store.captureNames(captureId).catch(() => [] as string[]);
     for (const name of names) if (!isCaptureObjectPath(name, folder)) strange.push(`${folder}: ${name}`);
-    // Chain lines are custody/<n>.json; their stamps and signatures must
-    // name a line the chain has.
-    const lines = names.filter((n) => /^custody\/[1-9][0-9]{0,8}\.json$/u.test(n)).length;
+    // Chain lines are custody/<n>.json; their stamps, signatures and
+    // device records must belong to a line the chain has (unusedChainFile).
+    const chain = await state.store.chain(captureId).catch(() => [] as string[]);
     for (const name of names) {
-      const n = /^custody\/([1-9][0-9]{0,8})\.(?:[2-9]\.tsr|late\.tsr|tsr|dsig|json)$/u.exec(name)?.[1];
-      if (n !== undefined && Number(n) > lines) orphans.push(`${folder}: ${name}`);
+      if (!name.startsWith('custody/')) continue;
+      const n = /^custody\/([1-9][0-9]{0,8})\.json$/u.exec(name)?.[1];
+      if (n !== undefined ? Number(n) > chain.length : unusedChainFile(name.slice('custody/'.length), chain)) orphans.push(`${folder}: ${name}`);
     }
   }
   return { strange, orphans };
@@ -601,6 +681,8 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
   let valid = 0;
   let bad = 0;
   let extraInvalid = 0;
+  // Further and later stamps of chain lines that do not fit their line.
+  let chainInvalid = 0;
   let last: Date | undefined;
   const signed: Array<SignedLine & { readonly where: string; readonly publicKey?: string }> = [];
   const deviceProblems: string[] = [];
@@ -666,6 +748,7 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
       continue;
     }
     if (!folderCheck.ok) invalid.push(m.folder);
+    chainInvalid += (folderCheck.custody?.extraInvalid ?? 0) + (folderCheck.custody?.lateInvalid ?? 0);
     for (const l of folderCheck.custody?.signedLines ?? []) signed.push({ ...l, where: m.folder });
     const lines = await state.store.chain(m.captureId).catch(() => undefined);
     const checked = lines === undefined || lines.length === 0 ? undefined : await checkCustody(`${lines.join('\n')}\n`, { captureId: m.captureId });
@@ -679,7 +762,7 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
   const pairs = await checkCaseLog(state.lines.join('\n'), state.store.info.caseId);
   const hints = roleHints(state.events, chains);
   const devices = deviceReport(state.events, signed, deviceProblems, logStampAt);
-  const signatures = await checkPlainSignatures(statementSource(state), state.store.info.caseId, state.lines, state.caseJson, registerSeqs(state.events));
+  const signatures = await checkPlainSignatures(statementSource(state), state.store.info.caseId, state.lines, state.caseJson, registerSeqs(state.events), { stored: true });
   const fingerprintProblem = expectedFingerprint !== undefined && signatures.fingerprint !== normaliseFingerprint(expectedFingerprint);
   const lastEvent = state.events[state.events.length - 1];
   const storageProblems = [...storage.problems, ...strange.map((x) => `not a file this tool writes: ${x}`), ...orphans.map((x) => `belongs to no line: ${x}`)];
@@ -696,7 +779,7 @@ export async function checkOcflCase(dir: string, lists?: TrustedLists, expectedF
     unlisted,
     changed,
     invalid,
-    stamps: { valid, invalid: bad, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }) },
+    stamps: { valid, invalid: bad, ...(last === undefined ? {} : { last }), ...(extraInvalid === 0 ? {} : { extraInvalid }), ...(chainInvalid === 0 ? {} : { chainInvalid }) },
     storage: { objects: storage.objects.length, problems: storageProblems, ...(strange.length === 0 ? {} : { strange }), ...(orphans.length === 0 ? {} : { orphans }) },
     ...(custodyMismatch.size === 0 ? {} : { custodyMismatch: [...custodyMismatch] }),
     ...((pairs.openHandovers ?? []).length === 0 ? {} : { openHandovers: pairs.openHandovers }),
@@ -790,6 +873,8 @@ export async function materialiseCase(dir: string, target: string): Promise<void
 
 /** Marker of a case still being written; every command refuses such a case. */
 export const INCOMPLETE_MARK = '.incomplete';
+/** What belongs to a case stored in OCFL at the top of its folder. */
+export const OCFL_ROOT_ENTRIES: ReadonlySet<string> = new Set([CASE_FILE, 'ocfl', SELECTORS_FILE, INCOMPLETE_MARK]);
 /** Name start of the working folder of a move or opening inside the target. */
 const MOVE_PREFIX = '.ptp-move-';
 
@@ -805,7 +890,7 @@ const MOVE_PREFIX = '.ptp-move-';
  *   entries such as ".env" or ".git" included, refuses the target, so
  *   nothing of the user's ends up in an evidence folder.
  */
-const SYSTEM_ENTRIES = new Set(['.DS_Store', '.fseventsd', '.Spotlight-V100', '.Trashes', '.TemporaryItems', '.DocumentRevisions-V100', '.apdisk', '.VolumeIcon.icns', '.com.apple.timemachine.donotpresent', 'lost+found', 'System Volume Information', '$RECYCLE.BIN', 'desktop.ini', 'Thumbs.db']);
+export const SYSTEM_ENTRIES: ReadonlySet<string> = new Set(['.DS_Store', '.fseventsd', '.Spotlight-V100', '.Trashes', '.TemporaryItems', '.DocumentRevisions-V100', '.apdisk', '.VolumeIcon.icns', '.com.apple.timemachine.donotpresent', 'lost+found', 'System Volume Information', '$RECYCLE.BIN', 'desktop.ini', 'Thumbs.db']);
 /**
  * What: Name of the working folder of a move or an opening: the prefix and
  *   a random UUID.
@@ -1553,6 +1638,9 @@ export async function importLegacyCase(source: string, target: string, options: 
       if (signing !== undefined) {
         if (options.signingPassphrase === undefined) throw new PlainSignError('needs-passphrase', 'a signed case needs its signing passphrase to move');
         secretKey = await openPlainSigningKey(source, legacy.info.caseId, sourceJson, options.signingPassphrase);
+        // The move signs the state and pins it anew: never over a log that
+        // was rolled back since this device saw it.
+        await keyholderPreflight(source, legacy, sourceJson, options.env ?? process.env);
       }
     } catch (error) {
       // A claim handed over is given back when the source is refused.
@@ -1701,13 +1789,14 @@ export async function importLegacyCase(source: string, target: string, options: 
       if (sig !== undefined) files.set(`device-signatures/${seq}.dsig`, sig);
       if (record !== undefined) files.set(`device-signatures/device-${device}.json`, record);
     }
+    // Only statements that fit their line move along (see statementFits).
     const statement = signing === undefined ? undefined : await optional(`signatures/${seq}.json`);
-    if (statement !== undefined) files.set(`signatures/${seq}.json`, statement);
+    if (statement !== undefined && signing !== undefined && (await statementFits(statement, legacy.info.caseId, seq, line, signing.publicKey))) files.set(`signatures/${seq}.json`, statement);
     await store.commitLog(files, now);
   }
   for (const m of legacy.members) {
     const taken = await captureFiles(join(source, m.folder), true);
-    setAside.push(...setAsideChainLeftovers(taken.files, m.folder, taken.chain === undefined ? 0 : taken.chain.split('\n').filter((l) => l !== '').length));
+    setAside.push(...setAsideChainLeftovers(taken.files, m.folder, taken.chain === undefined ? [] : taken.chain.split('\n').filter((l) => l !== '')));
     if (taken.chain !== undefined) for (const [i, line] of taken.chain.split('\n').filter((l) => l !== '').entries()) taken.files.set(chainLinePath(i + 1), new TextEncoder().encode(`${line}\n`));
     await store.commitCapture(m.captureId, taken.files, now);
   }

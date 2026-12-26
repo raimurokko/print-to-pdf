@@ -17,6 +17,7 @@ import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, initCase, signPlainCase } from '../src/case.ts';
 import { checkAnyCase } from '../src/caseops.ts';
+import { readPin } from '../src/casesign.ts';
 import { caseReportInput } from '../src/casereport.ts';
 import { readOcflCase } from '../src/ocflcase.ts';
 import { run } from '../src/run.ts';
@@ -145,9 +146,9 @@ describe('findings and refusals', () => {
     assert.notEqual(r.code, 0);
     const event = r.out.split('\n').map((l) => JSON.parse(l) as { event: string; storage?: { problems: string[] } }).find((e) => e.event === 'case');
     assert.ok((event?.storage?.problems.length ?? 0) >= 2);
-    assert.match(r.text, /a file for a line that does not exist: case log: stamps\/99\.tsr/u);
+    assert.match(r.text, /a file that belongs to no line: case log: stamps\/99\.tsr/u);
     const report = await caseReportInput(d, { locale: 'en' });
-    assert.ok(report.check.problems.some((p) => p.startsWith('storage (OCFL), a file for a line that does not exist:')));
+    assert.ok(report.check.problems.some((p) => p.startsWith('storage (OCFL), a file that belongs to no line:')));
   });
 
   it('checks a stamp added later to the case log', async () => {
@@ -160,8 +161,10 @@ describe('findings and refusals', () => {
 
   it('asks for the passphrase when a signed older case is moved without it', async () => {
     const old = join(root, 'older-signed');
-    await initCase(old, { signingPassphrase: SP });
-    await signPlainCase(old, SP);
+    // Pins go to the test configuration, never to the user's own.
+    const made = await initCase(old, { signingPassphrase: SP, env });
+    assert.equal((await readPin(`plain:${made.caseId}`, [], env)).pin?.fingerprint, made.fingerprint);
+    await signPlainCase(old, SP, new Date(), env);
     const r = await cli(['case', 'migrate', old, join(root, 'older-signed-moved')]);
     assert.notEqual(r.code, 0);
     assert.match(r.text, /To move it, please give the passphrase of its signing key/u);
