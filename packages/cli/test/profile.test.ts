@@ -9,6 +9,7 @@
  *   record in plain text, and that both languages name every missing
  *   protection.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { levelProfile, parseProtectionLevel, PROTECTION_LEVELS, type PlannedProtection } from '@print-to-pdf/core';

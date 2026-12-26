@@ -10,6 +10,7 @@
  *   test proxy and a ".invalid" name, so it also shows that no name is
  *   resolved outside the proxy.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { readdir, readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';

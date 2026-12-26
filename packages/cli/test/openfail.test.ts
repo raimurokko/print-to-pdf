@@ -12,6 +12,7 @@
  *   failing steps reach the tool only through run()'s hooks, never through
  *   the command line or the environment.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';

@@ -9,6 +9,7 @@
  * Security/quality: Builds fake home folders in a temporary place, so no
  *   real cloud client is needed; checks that a refusal creates nothing.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

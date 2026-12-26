@@ -8,6 +8,7 @@
  * Security/quality: Each test makes its own folders; temporary folders
  *   only; no network (time-stamps are off).
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';

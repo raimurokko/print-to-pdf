@@ -15,6 +15,7 @@
  *   (SLH-DSA-128s), so the number of signed lines is kept small. No
  *   network access.
  */
+import { OWN_CONFIG_DIR } from './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -45,7 +46,7 @@ before(async () => {
 });
 after(async () => {
   setActiveDevice(undefined);
-  delete process.env['PRINT_TO_PDF_CONFIG_DIR'];
+  process.env['PRINT_TO_PDF_CONFIG_DIR'] = OWN_CONFIG_DIR;
   if (root !== '') await rm(root, { recursive: true, force: true });
 });
 

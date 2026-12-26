@@ -10,6 +10,7 @@
  *   ever answer (RFC 6761): a request that works can only have been resolved
  *   by the proxy.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import { execFileSync } from 'node:child_process';

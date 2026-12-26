@@ -9,6 +9,7 @@
  *   a statement or the pin shows up. Signing takes about 2.5 s per line
  *   (SLH-DSA-128s), so the number of signed lines is kept small.
  */
+import { OWN_CONFIG_DIR } from './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { readdir, readFile, rm, writeFile, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -38,7 +39,7 @@ before(async () => {
 });
 after(async () => {
   setActiveDevice(undefined);
-  delete process.env['PRINT_TO_PDF_CONFIG_DIR'];
+  process.env['PRINT_TO_PDF_CONFIG_DIR'] = OWN_CONFIG_DIR;
   if (root !== '') await rm(root, { recursive: true, force: true });
 });
 

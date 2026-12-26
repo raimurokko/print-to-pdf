@@ -9,6 +9,7 @@
  *   key), wrong keys, tampered packages and extra fields; the key file is
  *   created with mode 0600 and never overwritten.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';

@@ -10,6 +10,7 @@
  *   is, that "remove" deletes nothing, that a damaged log is never extended
  *   and that every line and proof fits the published schemas.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

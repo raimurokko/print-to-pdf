@@ -13,6 +13,7 @@
  *   any change. The McEliece part runs only where libmceliece is installed
  *   (PRINT_TO_PDF_MCELIECE_DIR) and is reported as skipped otherwise.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

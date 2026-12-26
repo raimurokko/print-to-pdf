@@ -11,6 +11,7 @@
  *   time-stamp (fixture) was taken over SHA-256("print-to-pdf probe") from
  *   a public qualified authority.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { createHash, X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
