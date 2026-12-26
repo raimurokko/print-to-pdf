@@ -94,6 +94,16 @@
       ],
       "description": "For later 'locked' lines: why files changed ('appended': a capture added without a key; 'resealed'; 'signing-key': a case from before signatures got its signing key; 'confirmed': a key holder opened, checked and signed the captures added without a key; 'event' (from 0.25): a key holder added events such as hand-over, receipt, roles, device register, opening or rekeying, signed before the line)."
     },
+    "deviceFindings": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "For the first 'locked' line (from 0.25): number of device findings the case had when it was encrypted (accepted with --despite-device-findings, or counted by 'case rekey'); shown by every check of version 0.25 or later, also without a key. Older versions check the case but do not show it."
+    },
+    "chainInvalid": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "For the first 'locked' line (from 0.25): number of further or later time-stamps in the chains of custody that did not fit their line when the case was encrypted; a warning shown by every check of version 0.25 or later, also without a key (it does not fail the check). Older versions check the case but do not show it."
+    },
     "destroyed": {
       "type": "array",
       "items": {

@@ -49,7 +49,7 @@ export const MIN_PASSPHRASE = 20;
 
 /** Why an encryption step failed; messages name files or kinds, never secrets. */
 export class CryptError extends Error {
-  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked';
+  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'temp-folder';
   constructor(reason: CryptError['reason'], message: string) {
     super(message);
     this.name = 'CryptError';
@@ -105,6 +105,18 @@ export interface SealLine {
    * covered by a signature, never part of the unsigned tail.
    */
   readonly reason?: 'appended' | 'resealed' | 'signing-key' | 'confirmed' | 'event';
+  /**
+   * For the first "locked" line: number of device findings the case had
+   * when it was encrypted (accepted on purpose, or counted by "case
+   * rekey"; absent when none).
+   */
+  readonly deviceFindings?: number;
+  /**
+   * For the first "locked" line: number of further or later stamps in the
+   * chains of custody that did not fit their line when the case was
+   * encrypted (absent when none). A warning only, as in a plain case.
+   */
+  readonly chainInvalid?: number;
   /** For "destroyed": the key files that were destroyed (the files listed stay). */
   readonly destroyed?: readonly string[];
   /** For "destroyed": the reason the user gave. */
@@ -162,6 +174,20 @@ export interface EncryptOptions {
    * folder, to be passed on outside any public-key method (paper, stick).
    */
   readonly shares?: { readonly k: number; readonly holders: readonly PublicRecipient[]; readonly plainCount?: number; readonly plainOut?: string; readonly variant: 'A' | 'B' };
+  /**
+   * Encrypt although the case has device findings (for example lines a
+   * stolen device signed after its revocation, which can never be taken
+   * out). Their number is then written into the seal, so every check shows
+   * it, also without a key.
+   */
+  readonly acceptDeviceFindings?: boolean;
+  /**
+   * The fingerprint the user got another way, and whether it replaces the
+   * one this device remembers: anchors the signing key of a case in the
+   * folder layout whose device register is to go along.
+   */
+  readonly caseFingerprint?: string;
+  readonly replacePin?: boolean;
 }
 
 /** One share of the case key. */

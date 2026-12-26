@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { buildPdfDocumentInfo, evidenceForCapture, type Capture } from '@print-to-pdf/core';
 import { addToCase, checkCase, initCase } from '../src/case.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, openAndRecord, openCase, rekeyCase } from '../src/casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, openAndRecord, openCase, rekeyCase, signCase } from '../src/casecrypt.ts';
 import { createDevice, deviceFingerprint, setActiveDevice, unlockDevice, type DeviceKey } from '../src/device.ts';
 import { run } from '../src/run.ts';
 import { readAnyCase } from '../src/caseops.ts';
@@ -211,11 +211,21 @@ describe('device signatures and key-holder events in encrypted cases', () => {
     const check = await checkCase(opened);
     assert.equal(check.ok, false);
     assert.equal(check.missing.length + check.changed.length + check.invalid.length, 0);
-    // Device findings alone do not stop encrypting it again (the step
-    // after a lost device), and they travel with the case.
+    // Encrypting the opened copy again is refused while it has device
+    // findings; accepting them does not help either, because the copy
+    // holds register lines no signature of its own confirms.
     const again = join(root, 'locked-again');
-    await encryptCase(opened, again, { recipients: [], passphrase: PASS });
-    const reopened = await openCase(again, join(root, 'opened-again'), keys);
+    await assert.rejects(encryptCase(opened, again, { recipients: [], passphrase: PASS }), (e: unknown) => e instanceof CryptError && e.reason === 'device-findings');
+    await assert.rejects(encryptCase(opened, again, { recipients: [], passphrase: PASS, acceptDeviceFindings: true }), (e: unknown) => e instanceof CryptError && e.reason === 'register-unconfirmed');
+    // Rekeying the encrypted case works: its signature confirms the
+    // register, and the findings are counted in the new seal, so the
+    // check without a key shows them, and they travel with the case.
+    await signCase(locked, keys);
+    const count = check.devices?.problems.length ?? 0;
+    assert.ok(count >= 1);
+    await rekeyCase(locked, again, keys, { recipients: [], passphrase: PASS });
+    assert.equal((await checkSeal(again)).acceptedDeviceFindings, count);
+    const reopened = await openCase(again, join(root, 'opened-again'), { passphrase: PASS });
     assert.match((reopened.deviceProblems ?? []).join(' '), /signed by a revoked device/u);
   });
 
@@ -289,6 +299,11 @@ describe('device signatures and key-holder events in encrypted cases', () => {
     assert.equal(await run(['case', 'open', locked, join(root, 'opened-cli'), '--location', 'Archiv', ...base], env, io), 0, lines2.join('\n'));
     assert.match(lines2.join('\n'), /opening is now in the log/u);
     assert.deepEqual((await actionsOf(join(root, 'opened-cli'))).slice(2), ['handed-over', 'device-added', 'opened-read']);
+    // The opened copy cannot confirm its register; the message says what it
+    // is and which way remains.
+    lines2.length = 0;
+    assert.notEqual(await run(['case', 'encrypt', join(root, 'opened-cli'), join(root, 'opened-cli-locked'), ...base], env, io), 0);
+    assert.match(lines2.join('\n'), /This is an opened working copy with device register lines.*case rekey/u);
     assert.equal(await run(['case', 'check', locked, '--no-device', '--lang', 'en'], env, io), 0, lines2.join('\n'));
   });
 });

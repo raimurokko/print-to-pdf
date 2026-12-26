@@ -29,10 +29,11 @@ import { DEFAULT_AUTHORITIES, stampBytes, type Authority } from './timestamp.ts'
 import { qualificationRecord, qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { trustedLists, type ListCheck, type TrustedLists } from './trustedlist.ts';
 import { diskEncryption, findSyncService, spotlightSkips } from './syncedfolder.ts';
-import { CaseError, checkProof, initCase, onlyDeviceFindings, readCase } from './case.ts';
-import { checkAnyCase, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
+import { CaseError, checkProof, guardPlainCase, initCase, onlyDeviceFindings, plainPinId, readCase, type CaseCheck, type RegisterProof } from './case.ts';
+import { checkAnyCase, comparePin, guardAnyCase, isAnyPlainCase, legacyCaseAround, proveAnyCase, readAnyCase, recordAnyChainHead, requireOcflCase } from './caseops.ts';
 import { isOcflCase, type CaseStore } from './casestore.ts';
-import { importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, keepMarker, releaseCaseTarget, releaseCaseTargetSync, type MarkerState, type MoveFs, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer } from './ocflcase.ts';
+import { guardOcflCase, importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, keepMarker, releaseCaseTarget, releaseCaseTargetSync, type MarkerState, type MoveFs, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer, proveOcflRegister } from './ocflcase.ts';
+import { copyCase, type CreateFile, isDriveFull, isUnchanged, temporaryFolderError } from './casecopy.ts';
 import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { onSignal, removeOnSignal } from './cleanup.ts';
@@ -42,9 +43,9 @@ import { checkTdm, type TdmCache } from './tdm.ts';
 import { loadReferences, overdue } from './references.ts';
 import { buildPrivateRecord } from './privaterecord.ts';
 import { addCustodyEvent, CustodyError, isPlainCase, listCustody, stampMissing, writeReceipt, type LineStamper } from './custody.ts';
-import type { Locale } from '@print-to-pdf/core';
+import { deviceRegister, type Locale } from '@print-to-pdf/core';
 import { namingLeftLocks } from './filelock.ts';
-import { cliMessages } from './messages.ts';
+import { cliMessages, type CliMessages } from './messages.ts';
 import { PlainSignError } from './plainsign.ts';
 import { createDevice, DeviceError, deviceFingerprint, devicePaths, readDeviceRecord, setActiveDevice, unlockDevice } from './device.ts';
 import { collectionMessages } from './collectionmessages.ts';
@@ -209,6 +210,26 @@ function optionMessage(m: ReturnType<typeof cliMessages>, option: OptionName): s
 const LINE_WRITING_SUBS: ReadonlySet<string> = new Set(['init', 'add', 'remove', 'note', 'hand-over', 'receive', 'role', 'device', 'open', 'rekey', 'encrypt']);
 
 /**
+ * What: The first reason a case fails its check, as the refusal to encrypt
+ *   names it, in the user's language where the tool has words for it.
+ * Why: Storage files and signature findings are recorded in English (also
+ *   for the JSON output); a German refusal must not show English labels.
+ * Security/quality: Only labels are translated; file names and numbers
+ *   stay exactly as found, so the user can look them up.
+ */
+function notIntactDetail(pre: CaseCheck, m: CliMessages): string {
+  if (pre.problem !== undefined) return pre.problem;
+  const named = (pre.storage?.strange?.length ?? 0) + (pre.storage?.orphans?.length ?? 0);
+  const raw = (pre.storage?.problems ?? []).slice(0, Math.max(0, (pre.storage?.problems.length ?? 0) - named));
+  if (raw[0] !== undefined) return raw[0];
+  if (pre.storage?.strange?.[0] !== undefined) return m.storageFinding('strange', pre.storage.strange[0]);
+  if (pre.storage?.orphans?.[0] !== undefined) return m.storageFinding('orphan', pre.storage.orphans[0]);
+  if (pre.signatures?.problems[0] !== undefined) return m.signatureFinding(pre.signatures.problems[0]);
+  if (pre.fingerprintMismatch !== undefined) return `fingerprint ${pre.fingerprintMismatch.found}`;
+  return m.caseCheckFailedHint;
+}
+
+/**
  * What: Turns a system error (no space, no permission) during an opening
  *   into the case error "move-failed", naming the file and the code; where
  *   the error names no file, the folder being written is named instead.
@@ -226,19 +247,21 @@ export function moveFailedError(error: unknown, where: string): unknown {
 }
 
 /**
- * What: Points where a test can hold a run, and the file system steps of a
- *   case move it can replace.
+ * What: Points where a test can hold a run (or change a case meanwhile),
+ *   and the file system steps of a case move it can replace.
  * Why: Stop signals during "case open" must be tested on the real command,
  *   at a known step: after the target is claimed, while the opening is
  *   being recorded and decrypted ("open-recording", right before that step
  *   starts, so the notice for an unknown outcome is in force), and after
- *   the opening is recorded.
+ *   the opening is recorded; and a case that changes between its check
+ *   and encrypting ("encrypt-checked") must be tested the same way.
  * Security/quality: Only code can pass these (run's last argument); the
  *   command line and the environment never reach them.
  */
 export interface RunHooks {
-  readonly pause?: (point: 'open-claimed' | 'open-recording' | 'open-recorded') => Promise<void>;
+  readonly pause?: (point: 'open-claimed' | 'open-recording' | 'open-recorded' | 'encrypt-copied' | 'encrypt-checked' | 'encrypt-written' | 'encrypt-locking') => Promise<void>;
   readonly moveFs?: MoveFs;
+  readonly copyCreate?: CreateFile;
 }
 
 /**
@@ -267,6 +290,32 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   } finally {
     restore();
   }
+}
+
+/**
+ * What: Tells whether case.json says the case was made before version 0.22,
+ *   the first that gave encrypted cases a signing key.
+ * Why: Only then may a missing signature be put down to the case's age.
+ * Security/quality: The field is not protected, so it only chooses the
+ *   wording of a note; a missing or strange version counts as "no".
+ */
+async function beforeSigning(dir: string): Promise<boolean> {
+  const version = await readFile(join(dir, 'case.json'), 'utf8').then((t) => (JSON.parse(t) as { tool?: { version?: unknown } }).tool?.version, () => undefined);
+  const minor = typeof version === 'string' ? /^0\.([0-9]{1,4})\./u.exec(version)?.[1] : undefined;
+  return minor !== undefined && Number(minor) < 22;
+}
+
+/**
+ * What: Words what a user should compare when this device remembers no
+ *   state of a signed case: last line, devices registered and revoked.
+ * Why: Without a remembered state an older, genuine version of the case
+ *   looks like the current one; only a person can tell.
+ * Security/quality: Says what the case claims, not that it is current.
+ */
+function stateToCompare(events: readonly CaseEvent[], m: CliMessages): string {
+  const last = events[events.length - 1];
+  const devices = [...deviceRegister(events).devices.entries()];
+  return m.caseStateToCompare(last?.seq ?? 0, last?.at ?? '-', devices.filter(([, d]) => d.revoked === undefined).map(([id]) => id), devices.filter(([, d]) => d.revoked !== undefined).map(([id]) => id));
 }
 
 /**
@@ -599,7 +648,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         const rolled = k.rolledBack;
         const source = k.given !== undefined ? 'given' : k.pin === undefined ? 'none' : k.pin.verified ? 'pinned' : 'first-contact';
         if (sig?.state === 'valid') io.out(m.signatureValid(sig.fingerprint ?? '', sig.seq ?? 0, sig.unsignedCaptures ?? 0, source));
-        else if (sig?.state === 'none') io.err(m.signatureNone);
+        else if (sig?.state === 'none') io.err(m.signatureNone(await beforeSigning(c.target)));
         else if (sig?.problem !== undefined) io.err(m.signatureProblem(sig.problem, sig.detail));
         if (replaced) io.err(m.caseReplacedAt);
         if (rolled) io.err(m.signatureProblem('rolled-back', undefined));
@@ -611,9 +660,11 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (r.destroyed?.unfinished === true) io.err(m.destroyUnfinished);
         }
         if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
+        if ((r.stamps.chainInvalid ?? 0) > 0) io.err(m.caseChainStampsInvalid(r.stamps.chainInvalid ?? 0));
+        if (r.acceptedDeviceFindings !== undefined) io.err(m.sealDeviceFindings(r.acceptedDeviceFindings));
         if (r.unlisted !== undefined) io.err(m.unlistedFiles(r.unlisted.join(', ')));
         if (ok && k.given !== undefined && sig?.state === 'valid' && sig.fingerprint === k.given) await remember(c.target, k.given, options.replacePin);
-        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }) } });
+        emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }), ...(r.stamps.chainInvalid === undefined ? {} : { chainInvalid: r.stamps.chainInvalid }) }, ...(r.acceptedDeviceFindings === undefined ? {} : { acceptedDeviceFindings: r.acceptedDeviceFindings }) });
         return ok ? EXIT.ok : EXIT.someFailed;
       }
       // Secrets are read once, from references only, and never printed.
@@ -649,7 +700,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // A plain case: its own signing key (made on first use).
         if (c.signingPassphrase === undefined) throw new PlainSignError('no-key', c.target);
         await requireOcflCase(c.target);
-        const r = await ocflSign(c.target, (await readSecret(c.signingPassphrase, env)).value);
+        const r = await ocflSign(c.target, (await readSecret(c.signingPassphrase, env)).value, new Date(), env);
         io.out(m.plainSigned(r.fingerprint, r.seq, r.created));
         emit('case', { action: 'sign', fingerprint: r.fingerprint, seq: r.seq, newKey: r.created });
         return EXIT.ok;
@@ -701,49 +752,105 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         );
         await afterEncrypt(made, c.args[0] as string, true);
         io.out(m.caseRekeyed(c.target, c.args[0] as string, made.members));
+        if (made.deviceFindings !== undefined) io.err(m.sealDeviceFindings(made.deviceFindings));
         // An older case cannot take a signed line; the user is told that
         // only the new case records the rekeying.
         if (!made.oldRecorded) io.err(m.rekeyOldNotRecorded);
         else await remember(c.target, await fingerprintIn(c.target), options.replacePin);
         io.out(m.rekeyNewFingerprint);
-        emit('case', { action: 'rekey', members: made.members, root: made.root, files: made.files });
+        emit('case', { action: 'rekey', members: made.members, root: made.root, files: made.files, ...(made.deviceFindings === undefined ? {} : { deviceFindings: made.deviceFindings }) });
         return EXIT.ok;
       }
       if (c.sub === 'encrypt' || c.sub === 'open') {
         if (c.sub === 'encrypt') {
-          // A case stored in OCFL is written out in the exchange layout in a
-          // private temporary folder first (removed afterwards, also on
-          // Ctrl+C); an older case is encrypted as it is.
-          // The stored case is checked in full first (storage, case log,
-          // signatures and statements, fingerprint): the exchange layout
-          // leaves the signing key and statements out, so what is wrong
-          // must be found here. Device findings alone do not stop it, so
-          // key holders are never locked out of their own evidence.
-          if (await isOcflCase(c.target)) {
-            await guardAnyCase(c.target, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, env });
-            const pre = await checkAnyCase(c.target, lists, options.caseFingerprint);
-            if (!pre.ok && !onlyDeviceFindings(pre)) throw new CaseError('not-intact', pre.problem ?? pre.storage?.problems[0] ?? pre.signatures?.problems[0] ?? (pre.fingerprintMismatch === undefined ? undefined : `fingerprint ${pre.fingerprintMismatch.found}`) ?? 'the case does not pass its check (see case check)');
-          }
-          const source = (await isOcflCase(c.target)) ? await mkdtemp(join(tmpdir(), 'ptp-case-')) : undefined;
-          const forgetSource = source === undefined ? () => undefined : removeOnSignal(source);
+          // The case is copied into a private temporary folder first, and
+          // everything below reads only this copy: what is checked is what
+          // is encrypted, whatever happens to the case meanwhile (see
+          // casecopy.ts). The folder is removed afterwards, also on Ctrl+C.
+          // The copy is checked in full (storage, case log, signatures and
+          // statements, fingerprint). A case stored in OCFL is then written
+          // out in the exchange layout, which leaves the signing key and
+          // statements out, so what is wrong must be found before. Device
+          // findings stop it unless the user accepts them on purpose (their
+          // number then goes into the seal); device register lines the case
+          // cannot confirm always stop it (see proveRegister). Key holders
+          // who must move a case anyway use "case rekey", which counts the
+          // findings in the new seal.
+          const anchor = { ...(options.caseFingerprint === undefined ? {} : { caseFingerprint: options.caseFingerprint }), replacePin: options.replacePin === true };
+          // A folder that is no whole case is named before anything is copied.
+          await readAnyCase(c.target);
+          const temporary = await mkdtemp(join(tmpdir(), 'ptp-case-')).catch((error: unknown) => Promise.reject(temporaryFolderError(error)));
+          const forgetTemporary = removeOnSignal(temporary);
+          const copy = join(temporary, 'copy');
+          // This device remembers the state only once the encrypted case is
+          // done: a state that was refused must not count as the last one
+          // seen, or the real case would look rolled back afterwards.
+          let rememberState: (() => Promise<void>) | undefined;
           let made: Awaited<ReturnType<typeof encryptCase>>;
           try {
-            if (source !== undefined) await materialiseCase(c.target, join(source, 'case'));
+            const { ocfl } = await copyCase(c.target, copy, hooks.copyCreate);
+            await hooks.pause?.('encrypt-copied');
+            let source = copy;
+            let proof: RegisterProof | undefined;
+            try {
+              // Both layouts: a case this device knows as signed must still
+              // have that key and continue the state seen last, also when it
+              // has no register lines and when the fingerprint is given.
+              const state = await readAnyCase(copy);
+              const pinBefore = await readPin(plainPinId(state.caseId), [], env).then((p) => p.pin, () => {
+                throw new CryptError('pin-store', pinFile(env));
+              });
+              rememberState = (await (ocfl ? guardOcflCase : guardPlainCase)(copy, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, env, copyOf: c.target, compareOnly: true })).remember;
+              if (ocfl) {
+                const pre = await checkAnyCase(copy, lists, options.caseFingerprint);
+                if (!pre.ok && onlyDeviceFindings(pre) && c.despiteDeviceFindings !== true) throw new CryptError('device-findings', (pre.devices?.problems ?? []).join('; '));
+                if (!pre.ok && !onlyDeviceFindings(pre)) throw new CaseError('not-intact', notIntactDetail(pre, m));
+                proof = await proveOcflRegister(copy, anchor, env);
+              }
+              // Only the fingerprint is known, no state: it cannot be told
+              // whether this is an older version, so the user is shown what
+              // to compare (last line, devices registered and revoked).
+              if (options.caseFingerprint !== undefined && (pinBefore === undefined || pinBefore.fingerprint !== normaliseFingerprint(options.caseFingerprint))) io.err(stateToCompare(state.events, m));
+              await hooks.pause?.('encrypt-checked');
+              if (ocfl) {
+                source = join(temporary, 'case');
+                await materialiseCase(copy, source);
+              }
+            } catch (error) {
+              // A write in the middle of the copying can tear it; the user is
+              // then told to try again, not that the case is damaged. If the
+              // case cannot be read now, the first error is the one to name.
+              if (!(await isUnchanged(c.target, copy, ocfl).catch(() => true))) throw new CryptError('changed-meanwhile', c.target);
+              throw isDriveFull(error) ? temporaryFolderError(error) : error;
+            }
+            await hooks.pause?.('encrypt-written');
+            if (!(await isUnchanged(c.target, copy, ocfl))) throw new CryptError('changed-meanwhile', c.target);
+            await hooks.pause?.('encrypt-locking');
             made = await encryptCase(
-            source === undefined ? c.target : join(source, 'case'),
-            c.args[0] as string,
-            {
-              recipients: await recipientsOf(c.recipients ?? []),
-              ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
-              ...(c.shares === undefined ? {} : { shares: { k: c.shares.k, holders: await recipientsOf(c.shares.holders), variant: c.shares.variant, ...(c.shares.plainCount === undefined ? {} : { plainCount: c.shares.plainCount }), ...(c.shares.plainOut === undefined ? {} : { plainOut: c.shares.plainOut }) } }),
-            },
-            lists,
-            env,
-          );
+              source,
+              c.args[0] as string,
+              {
+                recipients: await recipientsOf(c.recipients ?? []),
+                ...(c.despiteDeviceFindings === true ? { acceptDeviceFindings: true } : {}),
+                ...anchor,
+                ...(c.passphrase === undefined ? {} : { passphrase: await secret(c.passphrase) }),
+                ...(c.shares === undefined ? {} : { shares: { k: c.shares.k, holders: await recipientsOf(c.shares.holders), variant: c.shares.variant, ...(c.shares.plainCount === undefined ? {} : { plainCount: c.shares.plainCount }), ...(c.shares.plainOut === undefined ? {} : { plainOut: c.shares.plainOut }) } }),
+              },
+              lists,
+              env,
+              proof,
+            );
+          } catch (error) {
+            // Messages name the user's case, not the temporary copy. The name
+            // is put in by a function: as text, signs such as "$&" in it would
+            // bring the temporary path back.
+            if (error instanceof Error) for (const path of [copy, join(temporary, 'case')]) error.message = error.message.replaceAll(path, () => c.target);
+            throw error;
           } finally {
-            if (source !== undefined) await rm(source, { recursive: true, force: true });
-            forgetSource();
+            await rm(temporary, { recursive: true, force: true });
+            forgetTemporary();
           }
+          await rememberState?.().catch((error: unknown) => io.err(m.encryptPinNotStored(pinFile(env), reason(error, ''))));
           await afterEncrypt(made, c.args[0] as string, false);
           io.out(m.caseEncrypted(c.args[0] as string, made.members, made.files, c.shares === undefined ? undefined : `${c.shares.k}/${c.shares.holders.length} (${c.shares.variant})`));
           // Case reports are derived and not part of the encrypted case
@@ -892,7 +999,14 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       }
       if (c.sub === 'check') {
         const r = await checkAnyCase(c.target, lists, options.caseFingerprint);
-        if (r.ok) io.out(m.caseCheckOk(r.members, r.events, r.root ?? '', r.stamps.valid));
+        // Compared with what this device remembers, without storing
+        // anything. A case that cannot be read has failed already.
+        const remembered = await comparePin(c.target, { ...(options.caseFingerprint === undefined ? {} : { expectedFingerprint: options.caseFingerprint }), replacePin: options.replacePin, env }).catch((error: unknown) => {
+          if (r.ok) throw error;
+          return undefined;
+        });
+        const ok = r.ok && remembered !== 'rolled-back' && remembered !== 'other-fingerprint';
+        if (ok) io.out(m.caseCheckOk(r.members, r.events, r.root ?? '', r.stamps.valid));
         else {
           io.err(m.caseCheckBad);
           if (r.incomplete === true) io.err(`        ${m.caseProblem('incomplete', c.target)}`);
@@ -911,7 +1025,12 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           for (const p of r.storage?.strange ?? []) io.err(m.caseCheckDetail('strange', p));
           for (const p of r.storage?.orphans ?? []) io.err(m.caseCheckDetail('orphan', p));
         }
+        if (remembered === 'rolled-back' || remembered === 'other-fingerprint') io.err(m.caseNotRemembered(remembered));
+        else if (remembered === 'no-key') io.err(m.caseKeyMissing);
+        else if (remembered === 'unreadable') io.err(m.casePinsUnreadable(pinFile(env)));
+        else if (remembered === 'none') io.out(stateToCompare((await readAnyCase(c.target)).events, m));
         if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
+        if ((r.stamps.chainInvalid ?? 0) > 0) io.err(m.caseChainStampsInvalid(r.stamps.chainInvalid ?? 0));
         if ((r.openHandovers ?? []).length > 0) io.out(m.caseOpenHandovers(r.openHandovers ?? []));
         for (const h of r.roleHints ?? []) io.out(m.caseRoleHint(h.source === 'case' ? undefined : h.captureId, h.seq, h.kind, h.actor ?? '', h.performerRole ?? ''));
         if ((r.roleHints ?? []).length > 0) io.out(m.caseRolesNote);
@@ -927,7 +1046,8 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
         emit('case', {
           action: 'check',
-          ok: r.ok,
+          ok,
+          ...(remembered === undefined ? {} : { remembered }),
           ...(r.incomplete === true ? { incomplete: true } : {}),
           ...(r.problem === undefined ? {} : { problem: r.problem }),
           ...(r.storageMissing === undefined ? {} : { storageMissing: r.storageMissing }),
@@ -938,7 +1058,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           unlisted: r.unlisted,
           changed: r.changed,
           invalid: r.invalid,
-          stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }) },
+          stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }), ...(r.stamps.chainInvalid === undefined ? {} : { chainInvalid: r.stamps.chainInvalid }) },
           ...(r.storage === undefined ? {} : { storage: { objects: r.storage.objects, problems: r.storage.problems, ...(r.storage.strange === undefined ? {} : { strange: r.storage.strange }), ...(r.storage.orphans === undefined ? {} : { orphans: r.storage.orphans }) } }),
           ...(r.custodyMismatch === undefined ? {} : { custodyMismatch: r.custodyMismatch }),
           ...(r.openHandovers === undefined ? {} : { openHandovers: r.openHandovers }),
@@ -946,7 +1066,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           ...(r.devices === undefined ? {} : { devices: r.devices }),
           ...(r.signatures === undefined ? {} : { signatures: r.signatures }),
         });
-        return r.ok ? EXIT.ok : EXIT.someFailed;
+        return ok ? EXIT.ok : EXIT.someFailed;
       }
       if (c.sub === 'prove') {
         // The proof goes to standard output, ready to be saved to a file.
@@ -983,7 +1103,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         const lockIt = (c.recipients ?? []).length > 0 || c.passphrase !== undefined || c.shares !== undefined;
         if (!lockIt) {
           const signingPassphrase = c.signingPassphrase === undefined ? undefined : (await readSecret(c.signingPassphrase, env)).value;
-          const r = await initOcflCase(c.target, { ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }), ...(signingPassphrase === undefined ? {} : { signingPassphrase }) });
+          const r = await initOcflCase(c.target, { env, ...who, ...(c.title === undefined ? {} : { title: c.title }), ...(stamp === undefined ? {} : { stamp }), ...(signingPassphrase === undefined ? {} : { signingPassphrase }) });
           io.out(m.caseOpened(c.target, r.caseId));
           done(r);
           if (r.fingerprint !== undefined) io.out(m.plainSigned(r.fingerprint, 1, true));
@@ -1093,15 +1213,17 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (d.action === 'add') {
           const record = await deviceRecordFile(d.file);
           await requireOcflCase(c.target);
-          const r = await ocflDevice(c.target, 'add', { ...who, passphrase, record, kinds: d.kinds, ...(d.label === undefined ? {} : { label: d.label }), ...(c.to === undefined ? {} : { person: c.to }), ...(c.confirm === undefined ? {} : { confirm: c.confirm }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) });
+          const r = await ocflDevice(c.target, 'add', { ...who, env, passphrase, record, kinds: d.kinds, ...(d.label === undefined ? {} : { label: d.label }), ...(c.to === undefined ? {} : { person: c.to }), ...(c.confirm === undefined ? {} : { confirm: c.confirm }), ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) });
           done(r);
           io.out(m.caseDeviceAdded(r.event.seq, r.fingerprint ?? ''));
+          if (r.pinFailed !== undefined) io.err(m.casePinNotStored(pinFile(env), r.pinFailed));
           return EXIT.ok;
         }
         await requireOcflCase(c.target);
-        const r = await ocflDevice(c.target, 'revoke', { ...who, passphrase, deviceId: d.deviceId, reason: d.reason, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) });
+        const r = await ocflDevice(c.target, 'revoke', { ...who, env, passphrase, deviceId: d.deviceId, reason: d.reason, ...(c.note === undefined ? {} : { note: c.note }), ...(stamp === undefined ? {} : { stamp }) });
         done(r);
         io.out(m.caseDeviceRevoked(r.event.seq, d.deviceId));
+        if (r.pinFailed !== undefined) io.err(m.casePinNotStored(pinFile(env), r.pinFailed));
         return EXIT.ok;
       }
       if (c.sub === 'hand-over' || c.sub === 'receive' || c.sub === 'role') {

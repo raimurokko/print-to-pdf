@@ -14,10 +14,12 @@
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { CASE_FILE, CASE_STAMP_FOLDER, type CaseEvent, type CaseMember, type CaseProof, type LineRef } from '@print-to-pdf/core';
-import { CaseError, checkCase, guardPlainCase, proveInCase, readCase, recordChainHead, type CaseCheck } from './case.ts';
+import { CaseError, checkCase, type GuardResult, guardPlainCase, plainPinId, proveInCase, readCase, recordChainHead, type CaseCheck } from './case.ts';
+import { continuesPin, countingPin, fingerprintOf, normaliseFingerprint, readPin, type Pin } from './casesign.ts';
 import { CaseStore, isOcflCase } from './casestore.ts';
 import type { LineStamper } from './custody.ts';
 import { checkOcflCase, guardOcflCase, ocflRecordChainHead, proveOcfl, readOcflCase } from './ocflcase.ts';
+import { hasSigningField, plainSigningOf } from './plainsign.ts';
 import type { TrustedLists } from './trustedlist.ts';
 
 /** What every reader of a case needs, whatever its storage. */
@@ -92,6 +94,48 @@ export async function checkAnyCase(dir: string, lists?: TrustedLists, expectedFi
 }
 
 /**
+ * What the comparison with this device's remembered state gave: the case
+ * continues it; no state is remembered; the log was rolled back or
+ * replaced; another fingerprint is remembered; the case has no signing key
+ * although this device knows it as signed; the pin store cannot be read.
+ */
+export type PinComparison = 'continues' | 'none' | 'rolled-back' | 'other-fingerprint' | 'no-key' | 'unreadable';
+
+/**
+ * What: Compares an unencrypted case with the state this device remembers;
+ *   nothing if there is no key and no remembered state.
+ * Why: "case check" on the device that wrote a revocation must not call a
+ *   version from before it whole and unchanged; its own signatures are
+ *   genuine, so only the remembered state shows it.
+ * Security/quality:
+ *   - Reads only: a check never stores or moves a pin, so checking a
+ *     changed case cannot make it the remembered one.
+ *   - A pin store that is damaged, or an entry of the wrong form, gives
+ *     "unreadable", never "continues" or a false roll-back.
+ *   - The caller decides what is an error; "no-key" also fits an honest
+ *     working copy made with "case open".
+ */
+export async function comparePin(dir: string, options: { readonly expectedFingerprint?: string; readonly replacePin?: boolean; readonly env: NodeJS.ProcessEnv }): Promise<PinComparison | undefined> {
+  const { caseId, lines } = await readAnyCase(dir);
+  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  const signing = plainSigningOf(caseJson);
+  // A signing field of the wrong form is an error of the check already.
+  if (signing === undefined && hasSigningField(caseJson)) return undefined;
+  let stored: Pin | undefined;
+  try {
+    stored = (await readPin(plainPinId(caseId), [], options.env)).pin;
+    if (stored !== undefined && (typeof stored.fingerprint !== 'string' || !Number.isSafeInteger(stored.seq) || stored.seq < 1 || typeof stored.lineSha256 !== 'string')) return 'unreadable';
+  } catch {
+    return 'unreadable';
+  }
+  if (signing === undefined) return stored === undefined ? undefined : 'no-key';
+  const pin = countingPin(stored, options.expectedFingerprint === undefined ? undefined : normaliseFingerprint(options.expectedFingerprint), options.replacePin);
+  if (pin === undefined) return 'none';
+  if (pin.fingerprint !== fingerprintOf(caseId, signing)) return 'other-fingerprint';
+  return continuesPin(pin, lines) ? 'continues' : 'rolled-back';
+}
+
+/**
  * What: "case prove" for either kind of case.
  * Why: Proofs of older cases stay possible.
  * Security/quality: The member list comes from the checked log.
@@ -105,7 +149,7 @@ export async function proveAnyCase(dir: string, which: string, seq?: number): Pr
  * Why: Only cases stored in OCFL take writes.
  * Security/quality: Refuses older cases first, then the full guard.
  */
-export async function guardAnyCase(dir: string, options: Parameters<typeof guardOcflCase>[1]): Promise<{ unregistered?: true }> {
+export async function guardAnyCase(dir: string, options: Parameters<typeof guardOcflCase>[1]): Promise<GuardResult> {
   await requireOcflCase(dir);
   return (await isOcflCase(dir)) ? guardOcflCase(dir, options) : guardPlainCase(dir, options);
 }

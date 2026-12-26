@@ -130,9 +130,11 @@ describe('collector and custody options', () => {
     assert.equal(readOptions(['case', 'role', 'akte', '--actor', 'A', '--role', 'examiner', '--revoke'], {}).caseCommand?.revoke, true);
     assert.throws(() => readOptions(['case', 'role', 'akte', '--actor', 'A'], {}), (e: unknown) => e instanceof OptionError && e.option === 'case');
     // Options a sub-command would not use are refused, not silently dropped.
-    for (const args of [['case', 'receive', 'akte', '--to', 'X'], ['case', 'role', 'akte', '--actor', 'A', '--role', 'examiner', '--location', 'X'], ['case', 'note', 'akte', '--note', 'x', '--revoke'], ['case', 'hand-over', 'akte', '--to', 'X', '--event', '2']]) {
+    for (const args of [['case', 'receive', 'akte', '--to', 'X'], ['case', 'role', 'akte', '--actor', 'A', '--role', 'examiner', '--location', 'X'], ['case', 'note', 'akte', '--note', 'x', '--revoke'], ['case', 'hand-over', 'akte', '--to', 'X', '--event', '2'], ['case', 'open', 'akte', 'ziel', '--despite-device-findings'], ['case', 'rekey', 'akte', 'ziel', '--despite-device-findings'], ['case', 'check', 'akte', '--despite-device-findings']]) {
       assert.throws(() => readOptions(args, {}), (e: unknown) => e instanceof OptionError && e.option === 'case', args.join(' '));
     }
+    // Accepting device findings is a choice for encrypting only.
+    assert.equal(readOptions(['case', 'encrypt', 'akte', 'ziel', '--passphrase', 'env:PP', '--despite-device-findings'], {}).caseCommand?.despiteDeviceFindings, true);
     assert.throws(() => readOptions(['custody', 'folder', '--list', '--note', 'x'], {}), (e: unknown) => e instanceof OptionError && e.option === 'action');
     // --role when saving names the collector's part.
     assert.equal(readOptions(['--role', 'investigator', 'list.txt'], {}).performerRole, 'investigator');
