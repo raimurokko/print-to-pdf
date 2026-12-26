@@ -29,7 +29,7 @@ import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promi
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { slh_dsa_sha2_128s as slh } from '@noble/post-quantum/slh-dsa.js';
-import { envelopeName, LOG_SIGNATURES_AGE, SIGNING_AGE } from './caseformat.ts';
+import { envelopeName, FORMAT_V1, FORMAT_V2, LOG_SIGNATURES_AGE, SIGNING_AGE } from './caseformat.ts';
 import { freeLock, type LockFs, NODE_LOCK_FS, takeLock, whileBusy } from './filelock.ts';
 
 /** Name of the signature method, as written into case.json. */
@@ -198,13 +198,18 @@ export function normaliseFingerprint(text: string): string {
  *   swap a file in between.
  * Security/quality: Only recipient files that case.json names are read
  *   (other files there, such as system files on a stick, are ignored);
- *   a name that is not a plain file name is refused.
+ *   a name that is not a plain file name is refused. Only the first format
+ *   knows no recipient files, so only for exactly its name none are asked
+ *   for (the seal check then refuses every sign of the second format); an
+ *   unknown or missing format is an error.
  */
 export async function takeSnapshot(dir: string): Promise<Snapshot> {
   const caseJson = new Uint8Array(await readFile(join(dir, 'case.json')));
-  const info = JSON.parse(new TextDecoder().decode(caseJson)) as { encrypted?: { recipients?: Array<{ id?: unknown }> } };
+  const info = JSON.parse(new TextDecoder().decode(caseJson)) as { encrypted?: { format?: unknown; recipients?: Array<{ id?: unknown }> } };
+  const format = info.encrypted?.format;
+  if (info.encrypted !== undefined && format !== FORMAT_V1 && format !== FORMAT_V2) throw new Error('unknown format in case.json');
   const recipients = new Map<string, Uint8Array>();
-  for (const r of info.encrypted?.recipients ?? []) {
+  for (const r of format === FORMAT_V1 ? [] : (info.encrypted?.recipients ?? [])) {
     if (typeof r.id !== 'string' || !/^[0-9a-f]{64}$/u.test(r.id)) throw new Error('bad recipient id in case.json');
     recipients.set(`recipients/${r.id}.pub`, new Uint8Array(await readFile(join(dir, 'recipients', `${r.id}.pub`))));
   }

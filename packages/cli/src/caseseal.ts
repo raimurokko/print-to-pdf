@@ -7,13 +7,13 @@
  * Security/quality: Read-only; reports problems instead of repairing them.
  */
 
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CASE_FILE, caseRoot } from '@print-to-pdf/core';
-import { checkSignatures, STAMP_NAME, takeSnapshot, type SignatureCheck, type SigningInfo, type Snapshot } from './casesign.ts';
+import { checkSignatures, SIGNATURES, STAMP_NAME, takeSnapshot, type SignatureCheck, type SigningInfo, type Snapshot } from './casesign.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
-import { CryptError, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, PENDING_FILE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, type SealLine, isKeyFile, sha, linesOf } from './caseformat.ts';
+import { CryptError, FORMAT_V1, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, LOG_SIGNATURES_AGE, PENDING_FILE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, type SealLine, isKeyFile, sha, linesOf } from './caseformat.ts';
 
 /** Result of checking an encrypted case without a key. */
 export interface SealCheck {
@@ -63,13 +63,79 @@ export async function isEncryptedCase(dir: string): Promise<boolean> {
   }
 }
 
+/** The fields version 0.18.0 wrote into case.json (the title only into the locked copy), and into its part "encrypted". */
+const V1_INFO = new Set(['schema', 'schemaVersion', 'caseId', 'createdAt', 'tool', 'encrypted']);
+const V1_ENCRYPTED = new Set(['format', 'recipients', 'passphrase', 'shares']);
+/** The kinds of recipients version 0.18.0 knew. */
+const V1_KINDS = new Set<unknown>(['pq', 'tagpq']);
+/** The actions of a seal line version 0.18.0 wrote. */
+const V1_ACTIONS = new Set<unknown>(['event', 'locked']);
+/** The fields version 0.18.0 wrote into a seal line; it knew no others. */
+const V1_LINE = new Set(['schema', 'schemaVersion', 'caseId', 'at', 'action', 'eventSha256', 'members', 'root', 'files', 'seq', 'prev', 'sha256']);
+/** The files version 0.18.0 listed in a seal. */
+const V1_FILE = /^(?:(?:info|log|passphrase)\.age|items\/[0-9a-f-]{36}\.age|shares\/[0-9a-f]{16}-\d{1,3}\.age)$/u;
+
+/**
+ * What: Tells whether a recipient has the two fields version 0.18.0 wrote:
+ *   one of its two kinds and the SHA-256 of the public key.
+ * Why: Opening with key shares compares this hash; the second format has an
+ *   identifier instead.
+ * Security/quality: Each field is looked at by itself, so no other name can
+ *   pass for the two; the hash must be exactly 64 lower-case hexadecimal
+ *   digits.
+ */
+function isV1Recipient(r: unknown): boolean {
+  if (typeof r !== 'object' || r === null || Object.keys(r).length !== 2 || !Object.hasOwn(r, 'kind') || !Object.hasOwn(r, 'sha256')) return false;
+  const { kind, sha256 } = r as { kind: unknown; sha256: unknown };
+  return V1_KINDS.has(kind) && typeof sha256 === 'string' && /^[0-9a-f]{64}$/u.test(sha256);
+}
+
+/**
+ * What: Looks in a case that names the first format for fields, recipient
+ *   kinds, seal actions and files that version 0.18.0 never wrote. Returns
+ *   the first one found, or undefined.
+ * Why: The first format has no recipient files and no signature, so a case
+ *   of the second format could be passed off as the first to get round the
+ *   checks of both.
+ * Security/quality: Names what is allowed, not what is forbidden, so fields
+ *   of later versions count as signs, too. Other values are not looked at.
+ *   A name counts as absent only if the system says so; a link that leads
+ *   nowhere is a sign.
+ *   This does not prove a case genuine. The first format has no signature.
+ *   Without one, "case check" cannot tell a complete rebuild from a genuine
+ *   case. Someone who knows the public recipients can even encrypt other
+ *   content to them, and it opens with a personal key; the passphrase and
+ *   the shares of the genuine case do not open it. If a signed case with the
+ *   same identifier exists, its fingerprint helps: given with
+ *   --case-fingerprint, or confirmed on this device before, it makes every
+ *   command refuse the rebuild. A fingerprint only remembered from first
+ *   contact stops "case check" and "case rekey", while "case open" warns. No
+ *   device remembers a case that was never signed, so no command reports
+ *   that such a case was exchanged. The same holds for unsigned cases of the
+ *   second format; there, the genuine passphrase and shares can open a
+ *   rebuild, too, as the case holds its own public recipient.
+ */
+async function notFirstFormat(dir: string, info: Readonly<Record<string, unknown>>, encrypted: Readonly<Record<string, unknown>>, seals: readonly SealLine[]): Promise<string | undefined> {
+  const field = Object.keys(info).find((n) => !V1_INFO.has(n)) ?? Object.keys(encrypted).find((n) => !V1_ENCRYPTED.has(n));
+  if (field !== undefined) return `${CASE_FILE}: ${field}`;
+  const { recipients } = encrypted;
+  if (!Array.isArray(recipients) || recipients.length === 0 || !recipients.every(isV1Recipient)) return `${CASE_FILE}: recipients`;
+  for (const s of seals) {
+    const odd = Object.keys(s).find((k) => !V1_LINE.has(k)) ?? (!V1_ACTIONS.has(s.action) ? 'action' : Object.keys(s.files ?? {}).find((n) => !V1_FILE.test(n)));
+    if (odd !== undefined) return `seal line ${s.seq}: ${odd}`;
+  }
+  for (const name of [RECIPIENTS, KEYS, 'casekey', SIGNATURES, LOG_DIR, SELECTORS_AGE, LOG_SIGNATURES_AGE]) if (await lstat(join(dir, name)).then(() => true, (e: NodeJS.ErrnoException) => e.code !== 'ENOENT')) return name;
+  return undefined;
+}
+
 /**
  * What: Checks an encrypted case without any key.
  * Why: Anyone (a court, a partner) can confirm that the locked case is
  *   whole, complete as sealed and dated, without being able to read it.
  * Security/quality: The seal chain and own hashes; member counts and roots
  *   in order; each encrypted file against its hash; each public stamp
- *   against the hash of its log line, with times never going back.
+ *   against the hash of its log line, with times never going back. A case
+ *   in the first format must show no sign of the second.
  */
 export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?: string, given?: Snapshot): Promise<SealCheck> {
   const empty = { events: 0, members: 0, stamps: { valid: 0, invalid: 0 } };
@@ -101,6 +167,11 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
     if (seals.length > 0 && s.caseId !== (seals[0] as SealLine).caseId) return { ...empty, ok: false, problem: `line ${i + 1}: another case` };
     seals.push(s);
     previous = line;
+  }
+  const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { encrypted?: Record<string, unknown> };
+  if (info.encrypted?.['format'] === FORMAT_V1) {
+    const odd = await notFirstFormat(dir, info, info.encrypted, seals);
+    if (odd !== undefined) return { ...empty, ok: false, problem: `${CASE_FILE} names the format of version 0.18, which does not know ${odd}` };
   }
   // The roots must follow from the public leaves of the event lines. Seals
   // written before leaves were added (version 0.18) carry none; for them

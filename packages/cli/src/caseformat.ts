@@ -41,6 +41,8 @@ export const SELECTORS_AGE = 'selectors.age';
  * device wrote each line, so they travel locked like the log itself.
  */
 export const LOG_SIGNATURES_AGE = 'log-signatures.age';
+/** Format name of the first encrypted cases (only version 0.18.0 wrote it): no recipient files, no signature. */
+export const FORMAT_V1 = 'age-encryption.org/v1';
 /** Format name of encrypted cases with symmetric data and key envelopes. */
 export const FORMAT_V2 = 'print-to-pdf/case-v2';
 
