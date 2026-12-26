@@ -10,6 +10,7 @@
  *   test proxy and a ".invalid" name, so it also shows that no name is
  *   resolved outside the proxy.
  */
+import { OWN_CONFIG_DIR, realHomeOnWindows } from './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { readdir, readFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -24,7 +25,13 @@ const PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
   '<meta property="article:published_time" content="2026-12-01T10:00:00Z"></head>' +
   '<body><article><h1>Test page</h1><p>' + 'This is a paragraph of the end-to-end test. '.repeat(40) + '</p></article></body></html>';
 
-describe('end to end with a real browser', { skip: process.env['PTP_E2E'] !== '1' }, () => {
+const LIVE = process.env['PTP_E2E'] === '1';
+if (LIVE) realHomeOnWindows();
+// The environment of every run(): never empty, or the real settings folder
+// would be used on Windows, where Chrome needs the real home folder.
+const ENV = { PRINT_TO_PDF_CONFIG_DIR: OWN_CONFIG_DIR };
+
+describe('end to end with a real browser', { skip: !LIVE }, () => {
   it('saves a page and the saved folder checks out', async () => {
     const server = createServer((req, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -40,7 +47,7 @@ describe('end to end with a real browser', { skip: process.env['PTP_E2E'] !== '1
       await writeFile(links, `${url}\n`);
       const saved = await run(
         [links, '--out', join(dir, 'out'), '--lang', 'en', '--pdfa-check', 'off', '--no-time-sync', '--no-timestamp', '--no-adblock', '--collector', 'ci'],
-        {},
+        ENV,
         io,
       );
       assert.equal(saved, 0, out.join('\n'));
@@ -48,15 +55,15 @@ describe('end to end with a real browser', { skip: process.env['PTP_E2E'] !== '1
       assert.equal(folders.length, 1);
       const files = await readdir(join(dir, 'out', folders[0] as string));
       for (const name of ['manifest.json', 'capture-log.json', 'capture-report.md']) assert.ok(files.includes(name), name);
-      const checked = await run(['validate', join(dir, 'out'), '--lang', 'en', '--pdfa-check', 'off', '--no-trusted-list'], {}, io);
+      const checked = await run(['validate', join(dir, 'out'), '--lang', 'en', '--pdfa-check', 'off', '--no-trusted-list'], ENV, io);
       assert.equal(checked, 0, out.join('\n'));
       // A case with this capture gets a case report: a PDF made by the same
       // browser, written into the case folder.
       const caseDir = join(dir, 'case');
-      assert.equal(await run(['case', 'init', caseDir, '--title', 'E2E', '--no-timestamp'], {}, io), 0, out.join('\n'));
-      assert.equal(await run(['case', 'add', caseDir, join(dir, 'out', folders[0] as string), '--no-timestamp', '--no-trusted-list'], {}, io), 0, out.join('\n'));
-      assert.equal(await run(['case', 'selectors', caseDir, 'add', 'paragraph'], {}, io), 0, out.join('\n'));
-      assert.equal(await run(['case', 'report', caseDir, '--lang', 'en', '--pdfa-check', 'off', '--no-trusted-list'], {}, io), 0, out.join('\n'));
+      assert.equal(await run(['case', 'init', caseDir, '--title', 'E2E', '--no-timestamp'], ENV, io), 0, out.join('\n'));
+      assert.equal(await run(['case', 'add', caseDir, join(dir, 'out', folders[0] as string), '--no-timestamp', '--no-trusted-list'], ENV, io), 0, out.join('\n'));
+      assert.equal(await run(['case', 'selectors', caseDir, 'add', 'paragraph'], ENV, io), 0, out.join('\n'));
+      assert.equal(await run(['case', 'report', caseDir, '--lang', 'en', '--pdfa-check', 'off', '--no-trusted-list'], ENV, io), 0, out.join('\n'));
       const report = (await readdir(caseDir)).find((n) => n.startsWith('case-report_') && n.endsWith('.pdf')) as string;
       assert.ok(report !== undefined, out.join('\n'));
       assert.equal((await readFile(join(caseDir, report))).subarray(0, 5).toString('latin1'), '%PDF-');
@@ -93,7 +100,7 @@ describe('end to end with a real browser', { skip: process.env['PTP_E2E'] !== '1
       // Time sync stays on: on the proxy path it must be skipped, not tried.
       const saved = await run(
         [links, '--out', join(dir, 'out'), '--lang', 'en', '--pdfa-check', 'off', '--no-timestamp', '--no-adblock', '--no-wacz', '--collector', 'ci', '--proxy', `socks5://127.0.0.1:${proxy.port}`],
-        {},
+        ENV,
         io,
       );
       assert.equal(saved, 0, out.join('\n'));

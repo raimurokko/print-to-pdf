@@ -8,6 +8,7 @@
  *   writePin, so every system tests them; what remains on disk is checked
  *   after each run.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

@@ -8,6 +8,7 @@
  * Security/quality: A fixed seed makes every run repeatable; a failure
  *   prints the seed step and the changed positions.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';

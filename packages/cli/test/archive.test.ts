@@ -6,6 +6,7 @@
  * Security/quality: The recorder is fed fake protocol events, including
  *   non-web addresses and oversized or missing bodies.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
@@ -78,8 +79,11 @@ describe('NetworkRecorder without credentials', () => {
     };
     const recorder = await NetworkRecorder.start(session, { stripCredentials: true });
     const fire = (event: string, p: unknown) => handlers.get(event)?.(p);
-    fire('Network.requestWillBeSent', { requestId: 'a', request: { url: 'https://example.org/login?code=123', method: 'POST', postData: 'password=geheim', headers: { 'X-Api-Key': 'k', 'X-CSRFToken': 'c', Accept: '*/*' } } });
-    fire('Network.requestWillBeSent', { requestId: 'a', request: { url: 'https://example.org/home', method: 'GET', headers: {} }, redirectResponse: { status: 302, headers: { Location: 'https://example.org/home?token=zzz', 'X-Session-Id': 's' } } });
+    // Long, unique values: a short one such as "123" also turns up in a time
+    // of day by chance, and the test would fail with nothing leaked.
+    const secret = { code: 'secret-in-address', body: 'secret-in-body', key: 'secret-in-key', csrf: 'secret-in-csrf', token: 'secret-in-redirect', session: 'secret-in-session' };
+    fire('Network.requestWillBeSent', { requestId: 'a', request: { url: `https://example.org/login?code=${secret.code}`, method: 'POST', postData: `password=${secret.body}`, headers: { 'X-Api-Key': secret.key, 'X-CSRFToken': secret.csrf, Accept: '*/*' } } });
+    fire('Network.requestWillBeSent', { requestId: 'a', request: { url: 'https://example.org/home', method: 'GET', headers: {} }, redirectResponse: { status: 302, headers: { Location: `https://example.org/home?token=${secret.token}`, 'X-Session-Id': secret.session } } });
     fire('Network.responseReceived', { requestId: 'a', response: { status: 200, headers: { 'Content-Type': 'text/html' } } });
     fire('Network.loadingFinished', { requestId: 'a' });
     fire('Network.requestWillBeSent', { requestId: 'big', request: { url: 'https://example.org/big.bin', method: 'GET', headers: {} } });
@@ -87,8 +91,8 @@ describe('NetworkRecorder without credentials', () => {
     fire('Network.loadingFinished', { requestId: 'big', encodedDataLength: 60 * 1024 * 1024 });
     const all = await recorder.finish();
     const text = JSON.stringify(all.map((x) => ({ ...x, body: new TextDecoder().decode(x.body), requestBody: x.requestBody === undefined ? undefined : new TextDecoder().decode(x.requestBody) })));
-    for (const secret of ['geheim', '123', 'zzz', '"k"', 'X-Api-Key', 'X-CSRFToken', 'X-Session-Id']) assert.ok(!text.includes(secret), secret);
-    assert.match(text, /X-Archive-Request-Body-Removed","15 bytes/u);
+    for (const gone of [...Object.values(secret), 'X-Api-Key', 'X-CSRFToken', 'X-Session-Id']) assert.ok(!text.includes(gone), gone);
+    assert.match(text, /X-Archive-Request-Body-Removed","23 bytes/u);
     assert.match(text, /X-Archive-Redacted/u);
     assert.equal(all[0]?.url, 'https://example.org/login?code=REDACTED');
     assert.equal(recorder.redacted, 1);

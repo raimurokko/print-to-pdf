@@ -9,6 +9,7 @@
  * Security/quality: Runs the command line as a user would; temporary
  *   folders only; the device key is made with a test passphrase.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';

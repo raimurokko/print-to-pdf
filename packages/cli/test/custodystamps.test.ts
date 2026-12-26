@@ -8,6 +8,7 @@
  *   the verifier are replaced by fakes that map the SHA-256 of a line to a
  *   time. The fake verifier refuses anything it did not issue.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';

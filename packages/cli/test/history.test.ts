@@ -8,6 +8,7 @@
  * Security/quality: Everything runs in a temporary folder; no browser and
  *   no network.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat, writeFile, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

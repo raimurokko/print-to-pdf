@@ -6,6 +6,7 @@
  * Security/quality: Writing is tested in a temporary folder, never in the
  *   real Downloads folder.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

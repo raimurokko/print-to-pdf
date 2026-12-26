@@ -6,6 +6,7 @@
  * Security/quality: The NTS server side is simulated with the same AES-SIV
  *   primitives, so tampering and foreign answers can be tested.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, randomBytes, type CipherGCM } from 'node:crypto';
 import { readFileSync } from 'node:fs';

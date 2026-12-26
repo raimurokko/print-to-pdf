@@ -8,6 +8,7 @@
  *   2011/833/EU); it is used only in tests and not shipped. Signing keys
  *   for the other cases are made fresh for each run.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, X509Certificate, constants, type KeyObject } from 'node:crypto';
 import { readFileSync } from 'node:fs';

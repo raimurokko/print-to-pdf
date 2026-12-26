@@ -4,6 +4,7 @@
  *   being dropped silently.
  * Security/quality: Only option parsing; no browser.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { OptionError, readOptions } from '../src/options.ts';

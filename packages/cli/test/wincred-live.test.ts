@@ -8,6 +8,7 @@
  *   back and deletes them again in every case. On failure it shows the exit
  *   code and error output of PowerShell (the values are random test data).
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

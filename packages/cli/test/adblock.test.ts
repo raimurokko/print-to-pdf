@@ -6,6 +6,7 @@
  * Security/quality: Uses small inline lists and a fake download function, so
  *   the tests need no network.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

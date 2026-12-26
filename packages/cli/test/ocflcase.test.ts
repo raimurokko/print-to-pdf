@@ -11,6 +11,7 @@
  *   root is tested; the bytes of earlier versions are compared before and
  *   after later steps.
  */
+import { OWN_CONFIG_DIR } from './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -37,7 +38,7 @@ before(async () => {
   process.env['PRINT_TO_PDF_CONFIG_DIR'] = join(root, 'cfg');
 });
 after(async () => {
-  delete process.env['PRINT_TO_PDF_CONFIG_DIR'];
+  process.env['PRINT_TO_PDF_CONFIG_DIR'] = OWN_CONFIG_DIR;
   if (root !== '') await rm(root, { recursive: true, force: true });
 });
 

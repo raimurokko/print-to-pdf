@@ -7,6 +7,7 @@
  * Security/quality: Also checks that waiting never removes the new lock of
  *   another run, and that the work never starts without the lock.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

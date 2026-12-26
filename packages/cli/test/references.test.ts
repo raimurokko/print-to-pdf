@@ -6,6 +6,7 @@
  * Security/quality: Any change to a key, image digest, address or list in
  *   the code without the file (or the other way round) fails here.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { FILTER_LISTS, LIST_BASE_URL } from '../src/adblock.ts';

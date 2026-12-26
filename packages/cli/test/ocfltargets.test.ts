@@ -8,6 +8,7 @@
  * Security/quality: Temporary folders only; the command line is run as a
  *   user would run it; no network (time-stamps are off).
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

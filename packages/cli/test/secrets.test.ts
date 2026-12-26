@@ -10,6 +10,7 @@
  *   made with the openssl command in a temporary folder; without openssl
  *   the certificate test is skipped, not failed.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

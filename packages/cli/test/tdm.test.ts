@@ -9,6 +9,7 @@
  *   checks that redirects to other servers are not followed, that no
  *   cookies are asked for and that the browser's user-agent text is sent.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { AI_CRAWLER_FINGERPRINTS, AI_CRAWLERS, checkTdm, fetchWellKnown, isAiCrawler, type Fetcher, type TdmCache } from '../src/tdm.ts';

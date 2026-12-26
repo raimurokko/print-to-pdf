@@ -14,6 +14,7 @@
  *   each with a time limit and always ended, so a fault makes a test fail
  *   instead of hang.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';

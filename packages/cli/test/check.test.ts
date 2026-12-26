@@ -5,6 +5,7 @@
  * Security/quality: Works on a temporary folder made with the real writer;
  *   includes a manifest that tries to point outside the folder.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

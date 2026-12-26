@@ -8,6 +8,7 @@
  *   a fake resolver stands in for DNS. The certificate is a real one taken
  *   from a time-stamp fixture.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';

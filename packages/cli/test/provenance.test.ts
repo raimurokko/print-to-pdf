@@ -11,6 +11,7 @@
  *   used. Checks that stamps are never replaced and that receipts hold no
  *   more than the chain already shows.
  */
+import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
