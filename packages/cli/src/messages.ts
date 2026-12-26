@@ -130,8 +130,8 @@ export interface CliMessages {
   readonly caseMismatch: string;
   readonly caseFingerprint: (fp: string) => string;
   readonly signatureValid: (fp: string, seq: number, captures: number, source: 'given' | 'pinned' | 'first-contact' | 'none') => string;
-  /** "before": case.json says the case is from before signatures existed. */
-  readonly signatureNone: (before: boolean) => string;
+  /** "before": case.json says the case is from before signatures existed. "oldFormat": a case of version 0.18, which can take no signing key. */
+  readonly signatureNone: (before: boolean, oldFormat: boolean) => string;
   readonly signatureProblem: (code: string, detail: string | undefined) => string;
   readonly caseReplacedAt: string;
   readonly replacePinNeedsFingerprint: string;
@@ -211,8 +211,8 @@ export interface CliMessages {
   readonly caseStorageMissing: (folder: string) => string;
   readonly caseOpenMaybeRecorded: (source: string) => string;
   readonly chainLeftoversSetAside: (files: readonly string[]) => string;
-  /** "case open" could not write its event (why: reason and detail, not translated). */
-  readonly caseOpenNotRecorded: (why: string) => string;
+  /** "case open" could not write its event (why: reason and detail, not translated). "oldFormat": a case of version 0.18, which never takes such a record. */
+  readonly caseOpenNotRecorded: (why: string, oldFormat: boolean) => string;
   /** Key-holder events of an encrypted case get no time-stamp of their own. */
   readonly caseEventNotStamped: string;
   /** "case rekey" on a case that cannot take a signed line. */
@@ -454,7 +454,7 @@ const de: CliMessages = {
     '                        beim Erfassen auf dem Gerät gemerkt); bei case encrypt der',
     '                        Fingerabdruck der unverschlüsselten, signierten Akte',
     '  --replace-pin         gemerkten Fingerabdruck durch den angegebenen ersetzen (z. B. nach rekey)',
-    '  --add-signing-key     case sign: einer Akte von vor 0.22 einen Signaturschlüssel geben',
+    '  --add-signing-key     case sign: einer Akte aus 0.19 bis 0.21 einen Signaturschlüssel geben',
     '  --force-unsigned      case destroy: im Notfall auch ohne gültige Signatur löschen',
     '  --despite-device-findings  case encrypt: trotz Gerätebefunden verschlüsseln;',
     '                        ihre Zahl steht dann sichtbar im Siegel',
@@ -669,7 +669,7 @@ const de: CliMessages = {
   workLeft: (folder) => `Im Arbeitsordner der Akte liegen noch Belege, die nicht verschlüsselt werden konnten: ${folder}. Bitte prüfen und danach löschen.`,
   caseFingerprint: (fp) => `Fingerabdruck der Akte: ${fp}\n      Geben Sie ihn auf anderem Weg (Papier, Telefon) an alle Geräte weiter, die in diese Akte erfassen: --case-fingerprint ${fp}`,
   signatureValid: (fp, seq, captures, source) => `OK      Signiert bis Siegelzeile ${seq}${captures > 0 ? `; danach ${captures} Erfassung(en) ohne Schlüssel (mit „case sign“ prüfen und bestätigen)` : ''}. Fingerabdruck ${fp} – ${source === 'given' ? 'stimmt mit dem angegebenen überein.' : source === 'pinned' ? 'stimmt mit dem auf diesem Gerät bestätigten überein.' : source === 'first-contact' ? 'stimmt mit dem beim ersten Kontakt gemerkten überein (nie auf anderem Weg bestätigt).' : 'nicht verglichen: bitte mit dem Fingerabdruck vergleichen, den Sie auf anderem Weg bekommen haben (--case-fingerprint).'}`,
-  signatureNone: (before) => before ? 'Hinweis: Diese Akte ist nicht signiert (erstellt vor Version 0.22; eine neuere Akte ist nie unsigniert). „case sign --add-signing-key“ mit Akten-Schlüssel rüstet die Signatur nach – vorher die Empfängerliste prüfen.' : 'Hinweis: Diese Akte hat keine Signatur. Ob das von Anfang an so war, ist nicht zu erkennen. Bitte den Fingerabdruck prüfen (--case-fingerprint) oder die Akte mit einer vertrauenswürdigen Kopie vergleichen.',
+  signatureNone: (before, oldFormat) => oldFormat ? 'Hinweis: Diese Akte ist nicht signiert. Ihr Format (Version 0.18) kennt keine Signatur. Ob jemand die Akte ausgetauscht hat, ist nicht zu erkennen. Vergleichen Sie zuerst den Inhalt mit einer vertrauenswürdigen Kopie. Danach „case rekey“ nutzen: Das bringt die Akte in das neue Format und signiert, was jetzt darin steht.' : before ? 'Hinweis: Diese Akte ist nicht signiert (erstellt vor Version 0.22; eine neuere Akte ist nie unsigniert). „case sign --add-signing-key“ mit Akten-Schlüssel rüstet die Signatur nach – vorher die Empfängerliste prüfen.' : 'Hinweis: Diese Akte hat keine Signatur. Ob das von Anfang an so war, ist nicht zu erkennen. Bitte den Fingerabdruck prüfen (--case-fingerprint) oder die Akte mit einer vertrauenswürdigen Kopie vergleichen.',
   signatureProblem: (code, detail) => `FEHLER  ${SIGNATURE_DE[code] ?? code}${detail === undefined ? '' : ` (${deSigningTrace(detail)})`}`,
   caseReplacedAt: 'In diesem Ordner hat dieses Gerät bisher eine andere Akte gesehen (z. B. ein anderer Stick am selben Ort, oder die Akte wurde ausgetauscht). Bitte den Fingerabdruck angeben, den Sie auf anderem Weg bekommen haben: --case-fingerprint …',
   replacePinNeedsFingerprint: '--replace-pin braucht den neuen Fingerabdruck, den Sie auf anderem Weg bekommen haben: --case-fingerprint …',
@@ -798,7 +798,7 @@ const de: CliMessages = {
   caseStopLeft: (target, left) => `Abgebrochen. Bei diesen Einträgen in ${target} ist nicht sicher, dass sie vom Werkzeug stammen (von jemand anderem angelegt, seitdem geändert oder nicht lesbar); sie bleiben deshalb liegen: ${left.join(', ')}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen.`,
   caseOpenMaybeRecorded: (source) => `Abgebrochen. Das Öffnen steht womöglich schon im Protokoll der verschlüsselten Akte; eine offene Kopie wurde nicht angelegt. Prüfen mit: case check ${source}`,
   chainLeftoversSetAside: (files) => `Nicht in die Akte übernommen: Zeitstempel bzw. Signaturen, die zu keiner Zeile der Verwahrkette gehören (Rest eines abgebrochenen Laufs). Sie bleiben, wo sie sind: ${files.join(', ')}`,
-  caseOpenNotRecorded: (why) => `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
+  caseOpenNotRecorded: (why, oldFormat) => oldFormat ? 'WARNUNG Das Öffnen steht nicht im Protokoll der Akte. Das Format der Akte (Version 0.18) nimmt keine Einträge auf. Ob jemand die Akte ausgetauscht hat, ist nicht zu erkennen. Vergleichen Sie zuerst den Inhalt mit einer vertrauenswürdigen Kopie. Danach „case rekey“ nutzen: Das bringt die Akte in das neue Format und signiert, was jetzt darin steht.' : `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
   caseEventNotStamped: 'HINWEIS Dieses Ereignis einer verschlüsselten Akte hat keinen eigenen Zeitstempel. Es ist durch die Signatur der Akte geschützt; der Zeitstempel des nächsten Belegs liegt danach.',
   rekeyOldNotRecorded: 'HINWEIS Die alte Akte ist älter oder hat keinen Signaturschlüssel; dort steht die Neu-Verschlüsselung nicht im Protokoll. Die neue Akte vermerkt sie.',
   caseSignatures: (fp, upTo, after) => `Signatur der Akte: gültig bis Ereignis ${upTo}${after > 0 ? `; danach ${after} Ereignis(se) ohne Signatur (bestätigen mit case sign)` : ''}. Fingerabdruck ${fp}`,
@@ -1006,7 +1006,7 @@ const en: CliMessages = {
     '                        channel; stored on the device when capturing); with case encrypt',
     '                        the fingerprint of the unencrypted, signed case',
     '  --replace-pin         replace the stored fingerprint with the one given (e.g. after rekey)',
-    '  --add-signing-key     case sign: give a case from before 0.22 a signing key',
+    '  --add-signing-key     case sign: give a case from 0.19 to 0.21 a signing key',
     '  --force-unsigned      case destroy: in an emergency destroy even without a valid signature',
     '  --despite-device-findings  case encrypt: encrypt despite device findings;',
     '                        their number is then shown in the seal',
@@ -1220,7 +1220,7 @@ const en: CliMessages = {
   workLeft: (folder) => `The case's working folder still holds captures that could not be encrypted: ${folder}. Please check and then delete them.`,
   caseFingerprint: (fp) => `Fingerprint of the case: ${fp}\n      Pass it on another channel (paper, phone) to every device that captures into this case: --case-fingerprint ${fp}`,
   signatureValid: (fp, seq, captures, source) => `OK      Signed up to seal line ${seq}${captures > 0 ? `; after that ${captures} capture(s) without a key (check and confirm them with "case sign")` : ''}. Fingerprint ${fp} – ${source === 'given' ? 'matches the one given.' : source === 'pinned' ? 'matches the one confirmed on this device.' : source === 'first-contact' ? 'matches the one stored at first contact (never confirmed on another channel).' : 'not compared: please compare it with the fingerprint you got on another channel (--case-fingerprint).'}`,
-  signatureNone: (before) => before ? 'Note: this case is not signed (made before version 0.22; a newer case is never unsigned). "case sign --add-signing-key" with the case key adds a signature – check the recipient list first.' : 'Note: this case has no signature. It cannot be told whether it ever had one. Please check the fingerprint (--case-fingerprint) or compare the case with a trusted copy.',
+  signatureNone: (before, oldFormat) => oldFormat ? 'Note: this case is not signed. Its format (version 0.18) has no signature. It cannot be told whether someone exchanged the case. Compare its content with a trusted copy first. Then use "case rekey": it moves the case into the new format and signs what is in it now.' : before ? 'Note: this case is not signed (made before version 0.22; a newer case is never unsigned). "case sign --add-signing-key" with the case key adds a signature – check the recipient list first.' : 'Note: this case has no signature. It cannot be told whether it ever had one. Please check the fingerprint (--case-fingerprint) or compare the case with a trusted copy.',
   signatureProblem: (code, detail) => `ERROR   ${SIGNATURE_EN[code] ?? code}${detail === undefined ? '' : ` (${detail})`}`,
   caseReplacedAt: 'This device has seen another case in this folder before (for example another stick at the same place, or the case was replaced). Please give the fingerprint you got on another channel: --case-fingerprint …',
   replacePinNeedsFingerprint: '--replace-pin needs the new fingerprint you got on another channel: --case-fingerprint …',
@@ -1349,7 +1349,7 @@ const en: CliMessages = {
   caseStopLeft: (target, left) => `Stopped. For these entries in ${target} it is not sure that the tool made them (made by someone else, changed since, or not readable), so they stay where they are: ${left.join(', ')}. Contents of the case from this run may be there; with case open they are decrypted. The marker .incomplete stays, and every command refuses the folder until you clean it up.`,
   caseOpenMaybeRecorded: (source) => `Stopped. The opening may already be in the log of the encrypted case; no open copy was made. Check with: case check ${source}`,
   chainLeftoversSetAside: (files) => `Not taken into the case: time-stamps or signatures that belong to no line of the chain of custody (left by a run that was stopped). They stay where they are: ${files.join(', ')}`,
-  caseOpenNotRecorded: (why) => `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,
+  caseOpenNotRecorded: (why, oldFormat) => oldFormat ? 'WARNING The opening is not in the case log. The format of the case (version 0.18) takes no entries. It cannot be told whether someone exchanged the case. Compare its content with a trusted copy first. Then use "case rekey": it moves the case into the new format and signs what is in it now.' : `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,
   caseEventNotStamped: 'NOTE    This event of an encrypted case has no time-stamp of its own. The case signature protects it; the time-stamp of the next capture comes after it.',
   rekeyOldNotRecorded: 'NOTE    The old case is older or has no signing key, so the rekeying is not in its log. The new case records it.',
   caseSignatures: (fp, upTo, after) => `Case signature: valid up to event ${upTo}${after > 0 ? `; after that ${after} event(s) without signature (confirm with case sign)` : ''}. Fingerprint ${fp}`,

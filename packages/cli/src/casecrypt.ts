@@ -579,7 +579,7 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
   if ((await readdir(target)).some((n) => !n.startsWith('.'))) throw new CryptError('exists', target);
   await chmod(target, 0o700);
   try {
-    return { ...(await openInto(target, info.caseId, sealLinesNow, dir, openFile, lists)), ...(signatureProblem === undefined ? {} : { signatureProblem }) };
+    return { ...(await openInto(target, info.caseId, sealLinesNow, dir, openFile, info.encrypted.format === FORMAT_V2, lists)), ...(signatureProblem === undefined ? {} : { signatureProblem }) };
   } catch (error) {
     // The target was empty before; nothing of a failed opening stays.
     for (const n of await readdir(target).catch(() => [] as string[])) if (!n.startsWith('.')) await rm(join(target, n), { recursive: true, force: true }).catch(() => undefined);
@@ -587,8 +587,14 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
   }
 }
 
-/** Second half of openCase: decrypts the listed files into the target. */
-async function openInto(target: string, caseId: string, sealText: readonly string[], dir: string, openFile: (name: string) => Promise<Uint8Array>, lists?: TrustedLists): Promise<{ members: number; root: string; deviceProblems?: readonly string[] }> {
+/**
+ * What: Second half of openCase: decrypts the listed files into the target.
+ * Why: The same for both formats, except that the first one has no public
+ *   leaves in its seal ("leaves" is then false).
+ * Security/quality: Count and root of every line are compared in both; only
+ *   the second format may be asked for leaves, and there none may be missing.
+ */
+async function openInto(target: string, caseId: string, sealText: readonly string[], dir: string, openFile: (name: string) => Promise<Uint8Array>, leaves: boolean, lists?: TrustedLists): Promise<{ members: number; root: string; deviceProblems?: readonly string[] }> {
   const allSeals = sealText.map((l) => JSON.parse(l) as SealLine);
   const listed = Object.keys([...allSeals].reverse().find((s) => s.action === 'locked')?.files ?? {});
   // The first lines are in log.age; lines appended later each have a file.
@@ -612,7 +618,7 @@ async function openInto(target: string, caseId: string, sealText: readonly strin
     if (s.members !== ev.members || s.root !== ev.root) throw new CryptError('broken', `seal line ${s.seq} does not match the log`);
     if (s.change !== undefined && (s.change !== ev.action || s.captureId !== ev.captureId || s.manifestSha256 !== ev.manifestSha256)) throw new CryptError('broken', `seal line ${s.seq} does not match the log`);
     // Every change of the members shows in the seal, and only those.
-    if ((ev.action === 'added' || ev.action === 'removed') !== (s.change !== undefined)) throw new CryptError('broken', `seal line ${s.seq} does not match the log`);
+    if (leaves && (ev.action === 'added' || ev.action === 'removed') !== (s.change !== undefined)) throw new CryptError('broken', `seal line ${s.seq} does not match the log`);
   }
   if (!(await checkCaseLog(logLines.join('\n'), caseId)).ok) throw new CryptError('broken', 'log');
   await writeFile(join(target, CASE_FILE), await openFile(INFO_AGE), { flag: 'wx', mode: 0o644 });

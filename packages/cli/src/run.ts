@@ -34,7 +34,7 @@ import { checkAnyCase, comparePin, guardAnyCase, isAnyPlainCase, legacyCaseAroun
 import { isOcflCase, type CaseStore } from './casestore.ts';
 import { guardOcflCase, importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, keepMarker, releaseCaseTarget, releaseCaseTargetSync, type MarkerState, type MoveFs, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer, proveOcflRegister } from './ocflcase.ts';
 import { copyCase, type CreateFile, isDriveFull, isUnchanged, temporaryFolderError } from './casecopy.ts';
-import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
+import { appendToEncryptedCase, checkSeal, CryptError, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, FORMAT_V2, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { onSignal, removeOnSignal } from './cleanup.ts';
 import { continuesPin, normaliseFingerprint, pinAt, pinFile, readPin, writePin, type Pin } from './casesign.ts';
@@ -300,9 +300,23 @@ export async function run(argv: readonly string[], env: NodeJS.ProcessEnv, strea
  *   wording of a note; a missing or strange version counts as "no".
  */
 async function beforeSigning(dir: string): Promise<boolean> {
-  const version = await readFile(join(dir, 'case.json'), 'utf8').then((t) => (JSON.parse(t) as { tool?: { version?: unknown } }).tool?.version, () => undefined);
+  const version = await readFile(join(dir, 'case.json'), 'utf8').then((t) => (JSON.parse(t) as { tool?: { version?: unknown } }).tool?.version).catch(() => undefined);
   const minor = typeof version === 'string' ? /^0\.([0-9]{1,4})\./u.exec(version)?.[1] : undefined;
   return minor !== undefined && Number(minor) < 22;
+}
+
+/**
+ * What: Tells whether an encrypted case is in an older format than the
+ *   current one (only version 0.18 wrote such cases).
+ * Why: It takes no capture, no log line and no signing key, so the advice to
+ *   the user is another: "case rekey".
+ * Security/quality: Only for choosing a text and stopping early; every command
+ *   that changes a case checks the format again itself. An unreadable
+ *   case.json is an error here; where only a text depends on it, the caller
+ *   goes on without.
+ */
+async function inOldFormat(dir: string): Promise<boolean> {
+  return (JSON.parse(await readFile(join(dir, 'case.json'), 'utf8')) as { encrypted?: { format?: unknown } }).encrypted?.format !== FORMAT_V2;
 }
 
 /**
@@ -648,7 +662,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         const rolled = k.rolledBack;
         const source = k.given !== undefined ? 'given' : k.pin === undefined ? 'none' : k.pin.verified ? 'pinned' : 'first-contact';
         if (sig?.state === 'valid') io.out(m.signatureValid(sig.fingerprint ?? '', sig.seq ?? 0, sig.unsignedCaptures ?? 0, source));
-        else if (sig?.state === 'none') io.err(m.signatureNone(await beforeSigning(c.target)));
+        else if (sig?.state === 'none') io.err(m.signatureNone(await beforeSigning(c.target), await inOldFormat(c.target).catch(() => false)));
         else if (sig?.problem !== undefined) io.err(m.signatureProblem(sig.problem, sig.detail));
         if (replaced) io.err(m.caseReplacedAt);
         if (rolled) io.err(m.signatureProblem('rolled-back', undefined));
@@ -977,7 +991,9 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           forgetNotice();
         }
         for (const e of opened.recorded ?? []) io.out(m.caseOpenRecorded(e.action, e.seq));
-        if (opened.notRecorded !== undefined) io.err(m.caseOpenNotRecorded(opened.notRecorded));
+        // The copy is done: nothing is read from the case any more to choose
+        // the text, as a case gone meanwhile must not hide what was opened.
+        if (opened.notRecorded !== undefined) io.err(m.caseOpenNotRecorded(opened.notRecorded, opened.notRecorded.startsWith('old-format:')));
         else if (options.timestamp) io.out(m.caseEventNotStamped);
         if (opened.recorded !== undefined) await remember(c.target, await fingerprintIn(c.target), options.replacePin);
         io.out(m.caseOpenedPlain(c.args[0] as string, opened.members));
@@ -1524,6 +1540,8 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
         if (seal.signature?.problem !== undefined) throw new CryptError('signature', seal.signature.problem);
         if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');
+        // The first format takes no captures; said before any page is loaded.
+        if (await inOldFormat(options.caseDir)) throw new CryptError('old-format', options.caseDir);
         const sealLines = (await readFile(join(options.caseDir, 'seal.jsonl'), 'utf8')).split('\n').filter((l) => l !== '');
         if (casePin !== undefined && !continuesPin(casePin, sealLines)) throw new CryptError('signature', 'rolled-back');
         caseSigned = seal.signature?.state === 'valid' ? (seal.signature.fingerprint ?? '') : undefined;
