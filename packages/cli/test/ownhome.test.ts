@@ -8,12 +8,12 @@
  *   checked as well. The last test uses a process and a home folder of its
  *   own, and looks at what is really on disk.
  */
-import { OWN_CONFIG_DIR, OWN_ENV, OWN_HOME } from './support/ownhome.ts';
+import { OWN_CONFIG_DIR, OWN_ENV, OWN_HOME, realHomeOnWindows } from './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { describe, it } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { cacheFolder } from '../src/adblock.ts';
@@ -28,6 +28,8 @@ const inside = (path: string) => path.startsWith(OWN_HOME + sep);
  * Why: The import must come first: modules run in the order of their
  *   imports, and a later one could already have read the real folder. A test
  *   that removes a variable instead of putting it back undoes the module.
+ *   Only the browser test may ask for the real home folder on Windows, and
+ *   then no run() in it may get an empty environment.
  * Security/quality: Only comments may stand before the import, and an
  *   "import type" does not count, because it loads nothing.
  */
@@ -35,10 +37,13 @@ function problem(file: string, text: string): string | undefined {
   const code = text.replace(/^(?:\s+|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*/u, '');
   const path = relative(dirname(file), MODULE).split(sep).join('/');
   const from = path.startsWith('.') ? path : `./${path}`;
-  const first = /^import (?:\{ [A-Z_]+(?:, [A-Z_]+)* \} from )?'([^']+)';/u.exec(code)?.[1];
+  const first = /^import (?:\{ \w+(?:, \w+)* \} from )?'([^']+)';/u.exec(code)?.[1];
   if (first !== from) return `the first import must be '${from}'`;
   const removed = Object.keys(OWN_ENV).find((name) => new RegExp(`delete process\\.env(?:\\.|\\[['"])${name}\\b`, 'u').test(code));
-  return removed === undefined ? undefined : `removes ${removed}; put the earlier value back instead`;
+  if (removed !== undefined) return `removes ${removed}; put the earlier value back instead`;
+  if (basename(file) === 'ownhome.test.ts' || !code.includes('realHomeOnWindows')) return undefined;
+  if (basename(file) !== 'e2e.test.ts') return 'only the browser test may use the real home folder';
+  return /\],\s*\{\s*\}/u.test(code) ? 'a run() with an empty environment would use the real settings folder' : undefined;
 }
 
 describe('own home folder for tests', () => {
@@ -58,6 +63,11 @@ describe('own home folder for tests', () => {
       assert.match(problem(file, text) ?? '', /first import/u, text);
     }
     for (const how of ["['HOME']", '["PRINT_TO_PDF_CONFIG_DIR"]', '.USERPROFILE']) assert.match(problem(file, `${own}delete process.env${how};\n`) ?? '', /removes/u, how);
+    const real = "import { realHomeOnWindows } from './support/ownhome.ts';\nrealHomeOnWindows();\n";
+    assert.match(problem(file, real) ?? '', /only the browser test/u);
+    const browser = join(HERE, 'e2e.test.ts');
+    assert.equal(problem(browser, `${real}await run(['x'], ENV, io);\n`), undefined);
+    for (const call of ["run(['x'], {}, io)", "run(\n  ['x'],\n  {},\n  io,\n)"]) assert.match(problem(browser, `${real}await ${call};\n`) ?? '', /empty environment/u, call);
   });
 
   it('holds the settings, with and without an environment', () => {
@@ -70,12 +80,23 @@ describe('own home folder for tests', () => {
     assert.ok(inside(configDir({ ...process.env, PRINT_TO_PDF_CONFIG_DIR: '' })));
   });
 
+  it('gives the browser test the real home folder on Windows only, never the real settings', () => {
+    const start = { USERPROFILE: join('C:', 'Users', 'someone'), APPDATA: join('C:', 'Users', 'someone', 'AppData', 'Roaming'), PRINT_TO_PDF_CONFIG_DIR: 'real-settings' };
+    const env: NodeJS.ProcessEnv = { ...OWN_ENV, OTHER: 'kept' };
+    for (const os of ['darwin', 'linux'] as const) realHomeOnWindows(env, start, os);
+    assert.deepEqual(env, { ...OWN_ENV, OTHER: 'kept' });
+    realHomeOnWindows(env, start, 'win32');
+    // Variables that were not set at the start are gone, not empty.
+    assert.deepEqual(env, { USERPROFILE: start.USERPROFILE, APPDATA: start.APPDATA, PRINT_TO_PDF_CONFIG_DIR: OWN_CONFIG_DIR, OTHER: 'kept' });
+    assert.equal(configDir(env), OWN_CONFIG_DIR);
+  });
+
   it('leaves the home folder a test was started with untouched, and removes its own', () => {
     const start = mkdtempSync(join(tmpdir(), 'ptp-start-'));
     try {
       const url = (path: string) => JSON.stringify(pathToFileURL(path).href);
       const code = `
-        const { OWN_HOME } = await import(${url(MODULE)});
+        const { OWN_HOME, realHomeOnWindows } = await import(${url(MODULE)});
         const { pinFile, writePin } = await import(${url(join(HERE, '..', 'src', 'casesign.ts'))});
         const { existsSync } = await import('node:fs');
         const pin = { fingerprint: 'f'.repeat(64), seq: 1, lineSha256: 'e'.repeat(64), verified: false };
@@ -83,10 +104,13 @@ describe('own home folder for tests', () => {
           await writePin('case', [], pin, env);
           if (!existsSync(pinFile(env))) throw new Error('nothing written');
         }
-        process.stdout.write(OWN_HOME);`;
+        // As on Windows: the values from the start of the process come back.
+        realHomeOnWindows(process.env, undefined, 'win32');
+        process.stdout.write(JSON.stringify([OWN_HOME, process.env.HOME, process.env.APPDATA, pinFile()]));`;
       const env = { ...process.env, ...Object.fromEntries(Object.keys(OWN_ENV).map((name) => [name, start])) };
-      const own = execFileSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8' });
-      assert.notEqual(own, '');
+      const [own, home, appData, pins] = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', code], { env, encoding: 'utf8' })) as [string, string, string, string];
+      assert.deepEqual([home, appData], [start, start]);
+      assert.ok(pins.startsWith(own + sep), pins);
       assert.deepEqual(readdirSync(start), []);
       assert.equal(existsSync(own), false);
     } finally {
