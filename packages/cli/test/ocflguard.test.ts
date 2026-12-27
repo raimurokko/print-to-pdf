@@ -10,7 +10,7 @@
  */
 import './support/ownhome.ts';
 import assert from 'node:assert/strict';
-import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, openSync, readdirSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rm, rmdir, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -331,6 +331,8 @@ describe('the claim on a target', () => {
       lstatSync: (p) => lstatSync(p, { bigint: true }),
       readdirSync: (p) => readdirSync(p),
       writeFileSync: (p, d, o) => writeFileSync(p, d, o),
+      createSync: (p, mode) => openSync(p, 'wx+', mode),
+      fillSync: (_p, handle, d) => writeFileSync(handle, d),
     };
   }
 

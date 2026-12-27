@@ -13,7 +13,8 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
+import { readFile, rename, rm } from 'node:fs/promises';
 
 /** The changing file steps around a lock, and the pause (replaced in tests). */
 export interface LockFs {
@@ -28,10 +29,12 @@ export interface LockFs {
 /**
  * What: The real file steps.
  * Why: Tests put a failing step in their place; a run never does.
- * Security/quality: New files never replace an existing one ("wx").
+ * Security/quality: New files never replace an existing one ("wx"). They
+ *   are made in one go: a write in the background would still be carried out
+ *   after a stop signal was dealt with, and the lock would stay for good.
  */
 export const NODE_LOCK_FS: LockFs = {
-  create: (path, text, mode) => writeFile(path, text, { flag: 'wx', mode }),
+  create: async (path, text, mode) => writeFileSync(path, text, { flag: 'wx', mode }),
   rename: (from, to) => rename(from, to),
   remove: (path) => rm(path, { force: true }),
   wait: (ms) => new Promise((r) => setTimeout(r, ms)),

@@ -278,17 +278,59 @@ export function statementOf(caseId: string, snapshot: Snapshot, sealLines: reado
  * Security/quality: New file and rename; signing twice is harmless.
  */
 export async function signState(dir: string, statement: CaseStatement, secretKey: string): Promise<SignedStatement> {
+  const record = signStatement(statement, secretKey);
+  await storeStatement(dir, record);
+  return record;
+}
+
+/**
+ * What: Signs a public state without storing anything.
+ * Why: Signing takes seconds; a step can be signed before a lock is taken
+ *   and then only be written under it.
+ * Security/quality: Pure apart from the time it takes; the statement names
+ *   the exact state, so the signature fits no other one.
+ */
+export function signStatement(statement: CaseStatement, secretKey: string): SignedStatement {
   const signed = JSON.stringify(statement);
   const signature = b64(slh.sign(new TextEncoder().encode(signed), unb64(secretKey)));
-  const record: SignedStatement = { statement, signature, signed };
+  return { statement, signature, signed };
+}
+
+/** The content of the file that holds a signed statement. */
+export const statementText = (record: SignedStatement): string => `${JSON.stringify(record)}\n`;
+
+/**
+ * What: Stores a signed statement as signatures/<seq>.json.
+ * Why: The other half of signState (see there).
+ * Security/quality: New file with a name nobody can guess, then a rename,
+ *   so no link is followed and no half a file is ever read.
+ */
+export async function storeStatement(dir: string, record: SignedStatement): Promise<void> {
+  const { statement } = record;
   await mkdir(join(dir, SIGNATURES), { recursive: true });
   const file = join(dir, SIGNATURES, `${statement.seq}.json`);
   // A new, unguessable name created exclusively, so a link someone placed
   // in the folder is never followed.
   const tmp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(record)}\n`, { flag: 'wx', mode: 0o644 });
+  await writeFile(tmp, statementText(record), { flag: 'wx', mode: 0o644 });
   await rename(tmp, file);
-  return record;
+}
+
+/**
+ * What: Hashes of the stored statements, sorted by name.
+ * Why: A step prepared on one state may only be written while nobody else
+ *   has signed anything meanwhile, even a line of the same number.
+ * Security/quality: Statement names only; a statement that cannot be read
+ *   throws, so it never counts as unchanged.
+ */
+export async function statementHashes(dir: string): Promise<FileHash[]> {
+  const names = await readdir(join(dir, SIGNATURES)).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [] as string[];
+    throw error;
+  });
+  const out: FileHash[] = [];
+  for (const n of names.sort()) if (/^[0-9]+\.json$/u.test(n)) out.push({ file: `${SIGNATURES}/${n}`, sha256: sha(new Uint8Array(await readFile(join(dir, SIGNATURES, n)))) });
+  return out;
 }
 
 /** Why a signature check failed (each has a German and an English text). */

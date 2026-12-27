@@ -10,6 +10,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { SELECTORS_FILE } from '@print-to-pdf/core';
 import { type PublicRecipient } from './casekeys.ts';
+import type { LeftOver } from './caseplace.ts';
 
 /** Names inside an encrypted case. */
 export const SEAL_FILE = 'seal.jsonl';
@@ -51,11 +52,24 @@ export const MIN_PASSPHRASE = 20;
 
 /** Why an encryption step failed; messages name files or kinds, never secrets. */
 export class CryptError extends Error {
-  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'temp-folder';
+  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'original-changed' | 'shares-inside' | 'shares-folder' | 'target-inside' | 'temp-folder';
   constructor(reason: CryptError['reason'], message: string) {
     super(message);
     this.name = 'CryptError';
     this.reason = reason;
+  }
+}
+
+/** Why a case operation failed; the message names files, never content. */
+export class CaseError extends Error {
+  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'special-file' | 'storage-findings' | 'move-failed' | 'work-changed' | 'foreign-left' | 'unmarked' | 'marker-unknown';
+  /** What a run that failed could not take back (see placeCase). */
+  readonly leftOver?: LeftOver;
+  constructor(reason: CaseError['reason'], message: string, leftOver?: LeftOver) {
+    super(message);
+    this.name = 'CaseError';
+    this.reason = reason;
+    if (leftOver !== undefined) this.leftOver = leftOver;
   }
 }
 
@@ -176,6 +190,11 @@ export interface EncryptOptions {
    * folder, to be passed on outside any public-key method (paper, stick).
    */
   readonly shares?: { readonly k: number; readonly holders: readonly PublicRecipient[]; readonly plainCount?: number; readonly plainOut?: string; readonly variant: 'A' | 'B' };
+  /**
+   * The case that is encrypted or rekeyed, by the path the user gave.
+   * Neither the new case nor the plain shares may lie in it.
+   */
+  readonly originals?: readonly string[];
   /**
    * Encrypt although the case has device findings (for example lines a
    * stolen device signed after its revocation, which can never be taken

@@ -30,23 +30,26 @@
  */
 
 import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { chmod, lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { Decrypter } from 'age-encryption';
-import { split } from 'shamir-secret-sharing';
+import { combine, split } from 'shamir-secret-sharing';
 import { buildZip, CASE_FILE, CASE_LOG_FILE, CASE_STAMP_FOLDER, checkCaseLog, deviceRecordProblem, deviceRegister, deviceSignatureProblem, formatIsoWithOffset, isBundleFolderName, isDeviceId, localOffsetMinutes, MANIFEST_NAME, nextCaseLine, nextCaseLineAfter, parseSelectorsFile, checkCustody, custodyFileName, MAX_EVENT_STAMPS, type CaseEvent, type CaseMember, type PerformerRole, type DeviceRecord, type DeviceSignature } from '@print-to-pdf/core';
 import { appendToPlainLog, CaseError, checkCase, deviceInput, onlyDeviceFindings, proofCovers, proveFolderRegister, readCase, registerProof, registerSeqs, type RegisterProof, transferInput, type CaseFields, type DeviceOptions } from './case.ts';
 import { activeDevice, CASE_SIGNATURE_FOLDER, deviceRecordName, lineSignatureName, signLine, type DeviceKey } from './device.ts';
 import { fileKeyOf, KeyError, lockFile, lockWithKey, makeKey, newKey, openWithKey, parseRecipient, publicFileOf, recipientId, type Envelope, type OpeningKeys, type PublicRecipient } from './casekeys.ts';
-import { removeOnSignal } from './cleanup.ts';
-import { continuesPin, fingerprintOf, newSigningKey, pinAt, recipientHashes, sameSnapshot, sealSigningTrace, signState, SIGNING_ALG, stampHashes, statementOf, takeSnapshot, type Pin, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
+import { type BesideFiles, MOVE_PREFIX, placeCase, type PlaceOptions, refuseIncomplete } from './caseplace.ts';
+import { liesIn, placeOf } from './caseinside.ts';
+import { removeOnSignal, removePlain } from './cleanup.ts';
+import { continuesPin, fingerprintOf, newSigningKey, pinAt, recipientHashes, sameSnapshot, sealSigningTrace, SIGNATURES, signStatement, type SignedStatement, SIGNING_ALG, stampHashes, statementHashes, statementOf, statementText, takeSnapshot, type Pin, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
 import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, LOG_SIGNATURES_AGE, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, SELECTORS_PLAIN, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
-import { commitStaged, finishInterrupted, replaceSeal, signedStep, withCaseLock } from './casejournal.ts';
+import { commitStaged, finishInterrupted, preparedStep, replaceSeal, signedStep, withCaseLock } from './casejournal.ts';
 import { ageProgram, downgradeError, ownKeyOf, resolveKeys, sharedIdentity, trustedSigning } from './casekeyring.ts';
-import { checkSeal, inspectCase, leftovers, type CaseInfo, type Inspected } from './caseseal.ts';
+import { checkSeal, inspectCase, leftovers, unlistedFiles, type CaseInfo, type Inspected } from './caseseal.ts';
 
 // The public interface stays here; parts live in their own modules.
 export { type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, MIN_PASSPHRASE, SEAL_FILE, SEAL_STAMPS, type SealLine, recipientKind } from './caseformat.ts';
@@ -212,9 +215,159 @@ function publicRecipients(snapshot: Snapshot, info: CaseInfo): PublicRecipient[]
  *     key out; any other case is asked itself (see encryptChecked).
  *   - "plain" is read more than once, so it must be a folder nobody else
  *     writes to: the command line passes a private copy (see casecopy.ts).
+ *   - The case appears in the target in one moment, whole and checked, or
+ *     not at all (see placeCase); plain shares lie in their folder before
+ *     that and go again if it does not appear.
  */
-export async function encryptCase(plain: string, target: string, options: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env, proof?: RegisterProof): Promise<EncryptResult> {
-  return encryptChecked(plain, target, options, lists, env, proof);
+export async function encryptCase(plain: string, target: string, options: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env, proof?: RegisterProof, placing: EncryptPlacing = {}): Promise<EncryptResult> {
+  return encryptChecked(plain, target, options, lists, env, proof, placing, async (built, place) => {
+    await place(built.beside);
+    placing.onPlaced?.(placedOf(built.result));
+    await placing.pause?.('place-done');
+    return built.result;
+  });
+}
+
+/** What the user must know about a new case even if the run is stopped right after it appeared. */
+export interface PlacedCase {
+  readonly fingerprint: string;
+  /** Files with key shares in plain form (paths only, never a share). */
+  readonly plainShares: readonly string[];
+}
+
+/** What of a finished case goes to the user on a stop signal (see EncryptPlacing). */
+function placedOf(result: EncryptResult): PlacedCase {
+  return { fingerprint: result.fingerprint, plainShares: result.plainShares ?? [] };
+}
+
+/** How an encrypted case is placed (see PlaceOptions). */
+export interface EncryptPlacing extends PlaceOptions {
+  /**
+   * Called the moment the new case is in place, before the run waits again,
+   * so a stop signal from then on finds it told. For "case rekey" the
+   * second argument tells (synchronously) how the original stands by then.
+   */
+  readonly onPlaced?: (made: PlacedCase, original?: () => OriginalAfter) => void;
+  /**
+   * Told when the private folder with the plain case cannot be removed; the
+   * result then still comes (see removePlain). "stopped": on a stop signal;
+   * it must then write synchronously.
+   */
+  readonly onPlainLeft?: (folder: string, error: unknown, stopped?: boolean) => void;
+}
+
+/** How the original of a rekeyed case stands once the new case is in place. */
+export interface OriginalAfter {
+  /** Whether the line that points to the new case is in its seal. */
+  readonly noted: boolean;
+  /** Whether it was compared once more since the new case appeared. */
+  readonly compared: boolean;
+  /** What is new or changed in it, if anything. */
+  readonly changed?: string;
+  /** Its fingerprint as checked at the start, if it is signed. */
+  readonly fingerprint?: string;
+}
+
+/** A finished encrypted case in its working folder, and the shares that go beside it. */
+interface BuiltCase {
+  readonly result: EncryptResult;
+  readonly beside?: BesideFiles;
+}
+
+/**
+ * What: Checks what the user chose for encrypting: the passphrase, the
+ *   numbers of shares, and that there is a way to open the case.
+ * Why: Said before anything is made, by every command that encrypts.
+ * Security/quality: Pure. Variant B allows neither personal keys nor a
+ *   passphrase, so only the shares open the case.
+ */
+function checkOptions(options: EncryptOptions): void {
+  if (options.passphrase !== undefined && options.passphrase.length < MIN_PASSPHRASE) throw new CryptError('weak-passphrase', String(MIN_PASSPHRASE));
+  const sh = options.shares;
+  const n = sh === undefined ? 0 : sh.holders.length + (sh.plainCount ?? 0);
+  if (sh !== undefined && (!Number.isInteger(sh.k) || sh.k < 2 || sh.k > n || n > 255 || ((sh.plainCount ?? 0) > 0 && sh.plainOut === undefined))) throw new CryptError('bad-share', `${sh.k}/${n}`);
+  if (sh?.variant === 'B' ? options.recipients.length > 0 || options.passphrase !== undefined : options.recipients.length === 0 && options.passphrase === undefined && sh === undefined) {
+    throw new CryptError('no-key', sh?.variant === 'B' ? 'variant B allows no personal keys' : 'no way to open');
+  }
+}
+
+/**
+ * What: Checks the target of an encrypted case without changing it: a new
+ *   folder, or one (also through a link) with nothing but hidden entries.
+ * Why: Asked before anything is written, and again when the target is
+ *   claimed.
+ * Security/quality: A marker of another run, or of one ended hard, refuses
+ *   it as unfinished. Hidden entries stay as they are: placing never
+ *   replaces anything, and taking back removes only the run's own.
+ */
+async function checkEncryptTarget(target: string): Promise<void> {
+  if (basename(resolve(target)).startsWith(MOVE_PREFIX)) throw new CryptError('exists', target);
+  if ((await lstat(target).catch(() => undefined)) === undefined) return;
+  if ((await stat(target).catch(() => undefined))?.isDirectory() !== true) throw new CryptError('exists', target);
+  await refuseIncomplete(target);
+  if ((await readdir(target)).some((x) => !x.startsWith('.'))) throw new CryptError('exists', target);
+}
+
+/**
+ * What: Refuses a folder for plain shares that is, or lies in, the new case
+ *   or the case it is made from, that is no folder, or whose real place
+ *   cannot be told.
+ * Why: Whoever passes the case on would pass on enough shares to open it,
+ *   and the check of the case does not look at such files.
+ * Security/quality: Compares real places, not spellings (see liesIn). There
+ *   is no option to get around it.
+ */
+function refuseSharesInside(target: string, options: EncryptOptions): void {
+  const out = options.shares?.plainOut;
+  if (out === undefined || (options.shares?.plainCount ?? 0) === 0) return;
+  try {
+    // A file, or a place that cannot be told, is no folder for shares.
+    if (placeOf(out).missing.length === 0 && !statSync(out).isDirectory()) throw Object.assign(new Error('ENOTDIR'), { code: 'ENOTDIR' });
+  } catch (error) {
+    throw new CryptError('shares-folder', `${out} (${(error as NodeJS.ErrnoException).code ?? '?'})`);
+  }
+  for (const folder of [target, ...(options.originals ?? [])]) if (liesIn(out, folder)) throw new CryptError('shares-inside', out);
+}
+
+/**
+ * What: Refuses a target that is, or lies in, the case the new one is made
+ *   from.
+ * Why: Whoever deletes or destroys the old case afterwards, as the tool
+ *   itself advises once the new one is checked, would lose both.
+ * Security/quality: Compares real places, not spellings (see liesIn). A
+ *   target whose place cannot be told is refused, too. The old case may lie
+ *   in the target: nothing of the new one goes with it then.
+ */
+function refuseTargetInside(target: string, options: EncryptOptions): void {
+  for (const original of options.originals ?? []) {
+    let inside: boolean;
+    try {
+      inside = liesIn(target, original);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '?';
+      throw code === 'EINVAL' ? new CryptError('target-inside', `${target} (${code})`) : new CaseError('move-failed', `${target} (${code})`);
+    }
+    if (inside) throw new CryptError('target-inside', target);
+  }
+}
+
+/**
+ * What: Tells, before any plain text is written, whether a target can be
+ *   encrypted: the choices make sense, the target is free, and something
+ *   can really be sealed to every recipient and every holder of a share.
+ * Why: A missing program or a damaged key must not show only after the
+ *   case lies in plain text in a temporary folder.
+ * Security/quality: A single zero byte is sealed and thrown away, by the
+ *   very code that seals the case later, so the check cannot be more
+ *   lenient than the real step.
+ */
+export async function checkEncryptable(target: string, options: EncryptOptions, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  checkOptions(options);
+  refuseTargetInside(target, options);
+  refuseSharesInside(target, options);
+  await checkEncryptTarget(target);
+  const all = [...options.recipients, ...(options.shares?.holders ?? [])];
+  if (all.length > 0) await lockFile('check', new Uint8Array(1), { recipients: all }, env);
 }
 
 /** What encrypting a case gives back. */
@@ -233,14 +386,46 @@ type EncryptResult = { caseId: string; members: number; root: string; files: num
  *   environment, and counts only for exactly the lines it was made for;
  *   a register line after them stops encrypting.
  */
-async function encryptChecked(plain: string, target: string, options: EncryptOptions, lists: TrustedLists | undefined, env: NodeJS.ProcessEnv, proof: RegisterProof | undefined): Promise<EncryptResult> {
-  if (options.passphrase !== undefined && options.passphrase.length < MIN_PASSPHRASE) throw new CryptError('weak-passphrase', String(MIN_PASSPHRASE));
-  const sh = options.shares;
-  const n = sh === undefined ? 0 : sh.holders.length + (sh.plainCount ?? 0);
-  if (sh !== undefined && (!Number.isInteger(sh.k) || sh.k < 2 || sh.k > n || n > 255 || ((sh.plainCount ?? 0) > 0 && sh.plainOut === undefined))) throw new CryptError('bad-share', `${sh.k}/${n}`);
-  if (sh?.variant === 'B' ? options.recipients.length > 0 || options.passphrase !== undefined : options.recipients.length === 0 && options.passphrase === undefined && sh === undefined) {
-    throw new CryptError('no-key', sh?.variant === 'B' ? 'variant B allows no personal keys' : 'no way to open');
-  }
+async function encryptChecked<R>(plain: string, target: string, options: EncryptOptions, lists: TrustedLists | undefined, env: NodeJS.ProcessEnv, proof: RegisterProof | undefined, placing: PlaceOptions, commit: (built: BuiltCase, place: (beside?: BesideFiles) => Promise<void>) => Promise<R>): Promise<R> {
+  let read: PlainRead | undefined;
+  return placeCase(
+    target,
+    { ...placing, exact: true, checkTarget: async (t) => {
+      refuseTargetInside(t, options);
+      await checkEncryptTarget(t);
+    } },
+    async () => {
+      read = await readForEncrypting(plain, options, lists, env, proof);
+    },
+    async (work) => {
+      const built = await buildEncrypted(plain, work, read as PlainRead, options, env);
+      // What is about to be placed is read back from the disk and checked
+      // like any case; the seal lists every file with its hash. The trusted
+      // lists go along: without them, stamps of an authority the user chose
+      // would count as wrong here although the source passed with them.
+      const check = await checkSeal(work, lists, built.result.fingerprint);
+      if (!check.ok) throw new CryptError('broken', check.problem ?? 'the new case does not pass its check');
+      return { ...built, ...(built.beside === undefined ? {} : { beside: { ...built.beside, refuse: () => refuseSharesInside(target, options) } }) };
+    },
+    commit,
+  );
+}
+
+/** What was read and checked of a plain case before it is encrypted. */
+interface PlainRead {
+  readonly state: Awaited<ReturnType<typeof readCase>>;
+  readonly deviceFindings: number;
+  readonly chainInvalid: number;
+}
+
+/**
+ * What: Reads a plain case and refuses what must not be encrypted.
+ * Why: Runs before the target is touched, so a refused case leaves no trace
+ *   there.
+ * Security/quality: See encryptChecked for the register lines.
+ */
+async function readForEncrypting(plain: string, options: EncryptOptions, lists: TrustedLists | undefined, env: NodeJS.ProcessEnv, proof: RegisterProof | undefined): Promise<PlainRead> {
+  checkOptions(options);
   const check = await checkCase(plain, lists);
   // Device findings stop encrypting unless the user accepts them on
   // purpose: inside the encrypted case they could only be seen with a key.
@@ -262,6 +447,22 @@ async function encryptChecked(plain: string, target: string, options: EncryptOpt
     const confirmed = proof ?? (await proveFolderRegister(plain, state, options, env));
     if (!proofCovers(confirmed, state.info.caseId, state.lines, register)) throw new CryptError('register-unconfirmed', register.join(', '));
   }
+  return { state, deviceFindings, chainInvalid };
+}
+
+/**
+ * What: Writes the encrypted case into an empty working folder and gives
+ *   back the shares that are to go beside it, without writing those.
+ * Why: The working folder lies in the target; a share in plain form must
+ *   never be there.
+ * Security/quality: The files, then case.json and the signature, then the
+ *   seal. Shares are put together again before they are handed on: with
+ *   shares only, a wrong one would leave a case nobody can open.
+ */
+async function buildEncrypted(plain: string, target: string, read: PlainRead, options: EncryptOptions, env: NodeJS.ProcessEnv): Promise<BuiltCase> {
+  const { state, deviceFindings, chainInvalid } = read;
+  const sh = options.shares;
+  const n = sh === undefined ? 0 : sh.holders.length + (sh.plainCount ?? 0);
   // The case log as it is locked: the plain log, and with key shares one
   // more key-holder line that records how many shares were made (never
   // the shares). The plain case itself stays unchanged.
@@ -290,8 +491,6 @@ async function encryptChecked(plain: string, target: string, options: EncryptOpt
       if (!sigEntries.some((e) => e.name === recordName)) sigEntries.push({ name: recordName, data: new TextEncoder().encode(`${JSON.stringify(key.record, null, 2)}\n`), deflate: true });
     }
   }
-  await mkdir(target, { recursive: true });
-  if ((await readdir(target)).some((x) => !x.startsWith('.'))) throw new CryptError('exists', target);
   const caseKey = options.passphrase !== undefined || sh !== undefined ? newKey('ptp-ck1-') : undefined;
   const written: Record<string, Uint8Array> = {};
   // With a case key the case gets a recipient of its own: captures added
@@ -379,9 +578,12 @@ async function encryptChecked(plain: string, target: string, options: EncryptOpt
   // Public recipients are kept, so captures can be added without a key.
   for (const [name, data] of pubFiles) written[name] = data;
   if (caseKey !== undefined && options.passphrase !== undefined) written[CASEKEY_PASS] = await lockWithKey(new TextEncoder().encode(caseKey), options.passphrase, false);
-  const plainShares: string[] = [];
+  let beside: BesideFiles | undefined;
   if (sh !== undefined && caseKey !== undefined) {
     const parts = await split(new TextEncoder().encode(caseKey), n, sh.k);
+    // Groups of k over all shares, the last one filled up from before it, so
+    // every share is used at least once.
+    for (let i = 0; i < n; i += sh.k) if (sha(await combine(parts.slice(Math.min(i, n - sh.k), Math.min(i, n - sh.k) + sh.k))) !== sha(caseKey)) throw new CryptError('bad-share', `${sh.k}/${n}`);
     const shareOf = (i: number): CaseKeyShare => ({ schema: 'print-to-pdf/case-key-share', schemaVersion: 2, caseId: state.info.caseId, variant: sh.variant, k: sh.k, n, index: i + 1, caseKeySha256: sha(caseKey), share: Buffer.from(parts[i] as Uint8Array).toString('base64') });
     for (const [i, holder] of sh.holders.entries()) {
       const { cipher, envelope } = await lockFile(`${SHARES}/${i + 1}.age`, new TextEncoder().encode(JSON.stringify(shareOf(i))), { recipients: [holder] }, env);
@@ -389,27 +591,25 @@ async function encryptChecked(plain: string, target: string, options: EncryptOpt
       written[envelopeName(`${SHARES}/${i + 1}.age`)] = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
     }
     if ((sh.plainCount ?? 0) > 0 && sh.plainOut !== undefined) {
-      // The folder is made private even if it existed before.
-      await mkdir(sh.plainOut, { recursive: true, mode: 0o700 });
-      await chmod(sh.plainOut, 0o700);
-      for (let i = sh.holders.length; i < n; i += 1) {
-        const file = join(sh.plainOut, `${state.info.caseId}-share-${i + 1}-of-${n}.json`);
-        await writeFile(file, `${JSON.stringify(shareOf(i))}\n`, { flag: 'wx', mode: 0o600 });
-        plainShares.push(file);
-      }
+      beside = {
+        folder: sh.plainOut,
+        files: Array.from({ length: sh.plainCount ?? 0 }, (_, j) => sh.holders.length + j).map((i) => ({ name: `${state.info.caseId}-share-${i + 1}-of-${n}.json`, text: `${JSON.stringify(shareOf(i))}\n` })),
+      };
     }
   }
-  for (const [name, data] of Object.entries(written)) {
-    await mkdir(join(target, name, '..'), { recursive: true });
-    await writeFile(join(target, name), data, { flag: 'wx', mode: 0o644 });
-  }
+  // Every step that writes into the target is synchronous, so none is still
+  // under way in the background when a stop signal takes the folder back.
+  const write = (name: string, data: Uint8Array | string): void => {
+    mkdirSync(join(target, name, '..'), { recursive: true });
+    writeFileSync(join(target, name), data, { flag: 'wx', mode: 0o644 });
+  };
+  for (const [name, data] of Object.entries(written)) write(name, data);
   // Only time-stamp files become public (main, further and late stamps of
   // a line); nothing else that may lie in the plain stamp folder.
   for (const name of (await readdir(join(plain, CASE_STAMP_FOLDER)).catch(() => [] as string[])).sort()) {
     if (!/^[1-9][0-9]{0,8}(?:\.[2-9]|\.late)?\.tsr$/u.test(name)) continue;
     if (!(await lstat(join(plain, CASE_STAMP_FOLDER, name))).isFile()) continue;
-    await mkdir(join(target, SEAL_STAMPS), { recursive: true });
-    await writeFile(join(target, SEAL_STAMPS, name), await readFile(join(plain, CASE_STAMP_FOLDER, name)), { flag: 'wx', mode: 0o644 });
+    write(`${SEAL_STAMPS}/${name}`, await readFile(join(plain, CASE_STAMP_FOLDER, name)));
   }
   const lines: string[] = [];
   const add = (body: Omit<SealLine, 'sha256' | 'prev' | 'seq'>): void => {
@@ -426,10 +626,13 @@ async function encryptChecked(plain: string, target: string, options: EncryptOpt
   add({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: last.caseId, at: last.at, action: 'locked', members: last.members, root: last.root, ...(deviceFindings === 0 ? {} : { deviceFindings }), ...(chainInvalid === 0 ? {} : { chainInvalid }), files: allFiles });
   // case.json and the signature come before the seal: a case is complete
   // only once its seal is there, and then it is already signed.
-  await writeFile(join(target, CASE_FILE), caseJson, { flag: 'wx', mode: 0o644 });
-  await signState(target, statementOf(state.info.caseId, { ...publicPart, sealText: '', stamps: await stampHashes(target) }, lines, last.at), signingKey.secretKey);
-  await writeFile(join(target, SEAL_FILE), `${lines.join('\n')}\n`, { flag: 'wx', mode: 0o644 });
-  return { caseId: state.info.caseId, members: last.members, root: last.root, files: Object.keys(allFiles).length, ...(plainShares.length === 0 ? {} : { plainShares }), ...(caseRecipientKind === undefined ? {} : { caseRecipientKind }), fingerprint: fingerprintOf(state.info.caseId, signing), ...(deviceFindings === 0 ? {} : { deviceFindings }) };
+  write(CASE_FILE, caseJson);
+  const signed = signStatement(statementOf(state.info.caseId, { ...publicPart, sealText: '', stamps: await stampHashes(target) }, lines, last.at), signingKey.secretKey);
+  write(`${SIGNATURES}/${signed.statement.seq}.json`, `${JSON.stringify(signed)}\n`);
+  write(SEAL_FILE, `${lines.join('\n')}\n`);
+  const plainShares = beside?.files.map((f) => join((beside as BesideFiles).folder, f.name));
+  const result: EncryptResult = { caseId: state.info.caseId, members: last.members, root: last.root, files: Object.keys(allFiles).length, ...(plainShares === undefined ? {} : { plainShares }), ...(caseRecipientKind === undefined ? {} : { caseRecipientKind }), fingerprint: fingerprintOf(state.info.caseId, signing), ...(deviceFindings === 0 ? {} : { deviceFindings }) };
+  return { result, ...(beside === undefined ? {} : { beside }) };
 }
 
 /**
@@ -472,6 +675,7 @@ export async function openCase(dir: string, target: string, keys: CaseKeys, list
   // With an expected fingerprint a signature problem stops the opening (it
   // may be another case); without one the key holder still gets their
   // evidence, with a warning, as the full case check below decides.
+  await refuseIncomplete(dir);
   await finishInterrupted(dir);
   // One snapshot: the files opened below are checked against its seal.
   const snapshot = await takeSnapshot(dir).catch(() => {
@@ -964,25 +1168,224 @@ export type RecordResult = { readonly events: readonly CaseEvent[]; readonly fin
  *     back instead of refused; problems while writing always stop.
  *   - Call only inside withCaseLock.
  */
-async function recordUnlocked(dir: string, keys: CaseKeys, make: EventMaker, options: { readonly lists?: TrustedLists; readonly fingerprint?: string; readonly now?: Date; readonly optional?: boolean }, env: NodeJS.ProcessEnv): Promise<RecordResult> {
-  let inspected: Inspected;
-  let opening: OpeningKeys;
-  let secretKey: string;
+async function recordUnlocked(dir: string, keys: CaseKeys, make: EventMaker, options: RecordOptions, env: NodeJS.ProcessEnv): Promise<RecordResult> {
+  const prepared = await prepareRecord(dir, keys, make, options, env);
+  if ('skipped' in prepared) return prepared;
+  await writeRecord(dir, prepared);
+  return prepared.result;
+}
+
+/** Options of a key holder's event step. */
+export interface RecordOptions {
+  readonly lists?: TrustedLists;
+  readonly fingerprint?: string;
+  readonly now?: Date;
+  readonly optional?: boolean;
+}
+
+/** A key holder's event step, signed and encrypted, but not written yet. */
+export interface PreparedRecord {
+  /** The public state it was made for; it fits no other one. */
+  readonly base: Snapshot;
+  readonly before: readonly string[];
+  readonly after: readonly string[];
+  readonly files: Readonly<Record<string, Uint8Array>>;
+  /** Files of a run cut short that would be in the way, as they were when the step was prepared. */
+  readonly stale: ReadonlyArray<readonly [name: string, mark: string]>;
+  readonly signed: SignedStatement;
+  readonly result: Exclude<RecordResult, { readonly skipped: string }>;
+}
+
+/**
+ * What: Writes a prepared step: its signature, its files, then the seal.
+ * Why: Kept apart from the preparing, so it is short and can run under a
+ *   lock that is already held.
+ * Security/quality: Call only inside withCaseLock and only while the case
+ *   is still in the state the step was prepared for ("base"). The seal is
+ *   compared before the signature is written: a program that ignores the
+ *   lock (a folder sync, say) may have added a line with a signature of the
+ *   same number, which must be neither replaced nor removed. The same goes
+ *   for its files: one in the way is removed only if it is as it was when
+ *   the step was prepared. If the step fails, the files it made go again,
+ *   each only while it still holds what this step wrote.
+ */
+export async function writeRecord(dir: string, p: PreparedRecord): Promise<void> {
+  if ((await readFile(join(dir, SEAL_FILE), 'utf8')) !== `${p.before.join('\n')}\n`) throw new CryptError('state-changed', SEAL_FILE);
+  for (const [name, mark] of p.stale) {
+    const now = await markOf(join(dir, name));
+    if (now !== undefined && now !== mark) throw new CryptError('state-changed', name);
+  }
+  const made: Array<readonly [path: string, data: Uint8Array]> = [];
+  await preparedStep(dir, p.signed, async () => {
+    try {
+      for (const [name] of p.stale) await rm(join(dir, name), { force: true });
+      for (const [name, data] of Object.entries(p.files)) {
+        await mkdir(join(dir, name, '..'), { recursive: true });
+        const handle = await open(join(dir, name), 'wx', 0o644);
+        made.push([join(dir, name), data]);
+        try {
+          await handle.writeFile(data);
+        } finally {
+          await handle.close();
+        }
+      }
+      await replaceSeal(dir, p.before, p.after);
+    } catch (error) {
+      await removeUnsealed(dir, p.after, made);
+      throw error;
+    }
+  });
+}
+
+/**
+ * What: Removes the files a failed step made, if the seal does not have the
+ *   step's lines.
+ * Why: They would look like files of someone else's step that is still on
+ *   its way, and be in the way of the next one.
+ * Security/quality: A file goes only while it holds a beginning of what this
+ *   step wrote (a full disk cuts it short), so one that was replaced
+ *   meanwhile stays. If the seal cannot be read, everything stays.
+ */
+async function removeUnsealed(dir: string, after: readonly string[], made: ReadonlyArray<readonly [path: string, data: Uint8Array]>): Promise<void> {
+  const seal = await readFile(join(dir, SEAL_FILE), 'utf8').catch(() => undefined);
+  if (seal === undefined || seal.startsWith(`${after.join('\n')}\n`)) return;
+  for (const [path, data] of made) {
+    const now = await readFile(path).catch(() => undefined);
+    if (now !== undefined && now.equals(data.subarray(0, now.length))) await rm(path, { force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * What: A mark by which a file is recognised as unchanged: the hash of its
+ *   content; for anything but a plain, readable file what the system says
+ *   about it. Nothing if it is not there.
+ * Why: Files the seal does not list must be compared, too, whatever they
+ *   are; one that cannot be read must not keep a case from being rekeyed.
+ * Security/quality: Links are not followed. Never throws.
+ */
+async function markOf(path: string): Promise<string | undefined> {
+  const info = await lstat(path, { bigint: true }).catch(() => undefined);
+  if (info === undefined) return undefined;
+  const known = `${info.mode} ${info.size} ${info.mtimeNs}`;
+  return info.isFile() ? readFile(path).then((data) => sha(new Uint8Array(data)), () => known) : info.isDirectory() ? 'folder' : known;
+}
+
+/** A case whose signing key a key holder has proved to hold, as needed to sign a further step. */
+interface SignableCase {
+  readonly inspected: Inspected;
+  readonly opening: OpeningKeys;
+  readonly secretKey: string;
+}
+
+/**
+ * What: Checks a case and the keys for a further signed step, and gives back
+ *   its state and its signing key.
+ * Why: The same checks go before every signed step, whether it brings
+ *   encrypted log lines or only seal lines.
+ * Security/quality: The signature must hold, the keys must open the case and
+ *   the signing key must be the one they vouch for; captures added without a
+ *   key are checked by opening them. Nothing is changed.
+ */
+async function openForSigning(dir: string, keys: CaseKeys, options: RecordOptions, env: NodeJS.ProcessEnv): Promise<SignableCase | { readonly skipped: string }> {
+  let found: SignableCase;
   try {
-    inspected = await inspectCase(dir, { signature: 'must-hold', format2: true, ...(options.lists === undefined ? {} : { lists: options.lists }), ...(options.fingerprint === undefined ? {} : { fingerprint: options.fingerprint }) });
+    const inspected = await inspectCase(dir, { signature: 'must-hold', format2: true, ...(options.lists === undefined ? {} : { lists: options.lists }), ...(options.fingerprint === undefined ? {} : { fingerprint: options.fingerprint }) });
     const resolved = await resolveKeys(dir, inspected.info, keys, undefined, env);
     if (resolved.downgrade !== undefined) throw downgradeError(resolved.downgrade);
     if (inspected.seal.signature?.state !== 'valid') throw new CryptError('not-anchored', 'this case has no signing key; to add one, run case sign with --add-signing-key');
-    opening = resolved.opening;
-    secretKey = (await trustedSigning(dir, inspected.info.caseId, inspected.snapshot, opening, options.fingerprint, env)).secretKey;
+    found = { inspected, opening: resolved.opening, secretKey: (await trustedSigning(dir, inspected.info.caseId, inspected.snapshot, resolved.opening, options.fingerprint, env)).secretKey };
   } catch (error) {
     if (options.optional === true && error instanceof CryptError) return { skipped: `${error.reason}: ${error.message}` };
     throw error;
   }
-  const { snapshot, seal, info, lines: sealLines, seals } = inspected;
-  if ((seal.signature?.unsignedCaptures ?? 0) > 0) await verifyByOpening(dir, keys, snapshot, options.lists);
-  const log = await readLockedLog(dir, info, seals, opening, env);
-  const inputs = await make(log, { info, opening });
+  if ((found.inspected.seal.signature?.unsignedCaptures ?? 0) > 0) await verifyByOpening(dir, keys, found.inspected.snapshot, options.lists);
+  return found;
+}
+
+/** What a seal line says itself; its number, its case and the hashes that chain it are added when it is written. */
+type SealEntry = Omit<SealLine, 'sha256' | 'prev' | 'seq' | 'schema' | 'schemaVersion' | 'caseId'>;
+
+/**
+ * What: Prepares a signed step from finished seal lines and the files that
+ *   go with them, if any. Changes nothing in the case.
+ * Why: Some steps have nothing to encrypt: a line that only the seal holds
+ *   must be possible also when nothing can be sealed to the recipients (a
+ *   program is missing, or the case names none).
+ * Security/quality: The lines are chained to the state that was checked and
+ *   signed over it, so the step fits no other state.
+ */
+async function signLines(dir: string, from: SignableCase, entries: readonly SealEntry[], files: Readonly<Record<string, Uint8Array>>, events: readonly CaseEvent[], at: string): Promise<PreparedRecord> {
+  const { snapshot, seal, info, lines } = from.inspected;
+  if (entries.length === 0) throw new CryptError('broken', 'no seal line to sign');
+  const stale: Array<readonly [string, string]> = [];
+  for (const name of seal.unlisted ?? []) {
+    const mark = files[name] === undefined ? undefined : await markOf(join(dir, name));
+    if (mark !== undefined) stale.push([name, mark]);
+  }
+  const after = [...lines];
+  for (const entry of entries) after.push(sealLine({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, ...entry, seq: after.length + 1, prev: sha(after[after.length - 1] as string) }));
+  return {
+    base: snapshot,
+    before: lines,
+    after,
+    files,
+    stale,
+    signed: signStatement(statementOf(info.caseId, snapshot, after, at), from.secretKey),
+    result: { events, fingerprint: fingerprintOf(info.caseId, info.encrypted?.signing as SigningInfo), seq: after.length },
+  };
+}
+
+/** What the caller of prepareSealLines says in a line: the reason and, if any, fields of its own; never the state of the case. */
+export type SealNote = Omit<SealEntry, 'at' | 'action' | 'nonce' | 'members' | 'root' | 'files' | 'eventSha256' | 'change' | 'captureId' | 'manifestSha256' | 'destroyed'> & { readonly reason: NonNullable<SealLine['reason']> };
+/** The only fields of a seal line a caller of prepareSealLines may set. */
+const NOTE_FIELDS: ReadonlySet<string> = new Set<keyof SealNote>(['reason', 'deviceFindings', 'chainInvalid', 'note']);
+
+/**
+ * What: Prepares a step that adds only seal lines ("locked"), without any
+ *   encrypted file, in memory (see signLines).
+ * Why: A key holder can then always leave a signed line, also where the
+ *   encrypted log line of an event step cannot be made.
+ * Security/quality: The same checks as every signed step (openForSigning).
+ *   Whoever writes it must compare the case with "base" first, under the
+ *   lock. The number of captures, the root and the list of files are taken
+ *   from the seal here and cannot be given: a line that says something else
+ *   would be signed, pass the check, and the case would not open any more.
+ *   So "make" gets a copy of the lines, and only fields it may set, with a
+ *   plain text or number, are taken from what it gives back.
+ *   Not checked here: whether the case has revoked this device. Only the
+ *   encrypted log says so, and this step must work where the log cannot be
+ *   read; a caller that can read it must ask itself (see prepareRecord).
+ */
+export async function prepareSealLines(dir: string, keys: CaseKeys, make: (seals: readonly SealLine[], at: string) => readonly SealNote[], options: RecordOptions = {}, env: NodeJS.ProcessEnv = process.env): Promise<PreparedRecord | { readonly skipped: string }> {
+  const from = await openForSigning(dir, keys, options, env);
+  if ('skipped' in from) return from;
+  const now = options.now ?? new Date();
+  const at = formatIsoWithOffset(now, localOffsetMinutes(now));
+  const { seals } = from.inspected;
+  const last = seals[seals.length - 1];
+  const files = [...seals].reverse().find((s) => s.action === 'locked')?.files;
+  if (last === undefined || files === undefined) throw new CryptError('broken', 'no "locked" line');
+  const notes = make(structuredClone(seals), at).map((note): SealNote => ({ ...note }));
+  const odd = notes.flatMap((note) => Object.entries(note)).find(([name, value]) => !NOTE_FIELDS.has(name) || !['string', 'number'].includes(typeof value))?.[0];
+  if (odd !== undefined) throw new CryptError('broken', `a seal line cannot set "${odd}" itself`);
+  return signLines(dir, from, notes.map((note) => ({ at, action: 'locked', ...note, nonce: nonce(), members: last.members, root: last.root, files })), {}, [], at);
+}
+
+/**
+ * What: Prepares a key holder's event step in memory (see recordUnlocked)
+ *   and changes nothing in the case.
+ * Why: Signing takes seconds. "case rekey" prepares its line before it
+ *   locks the original and only writes it once the new case is in place.
+ * Security/quality: All checks of the step are here and in openForSigning.
+ *   The caller must compare the case with "base" before it writes, under
+ *   the lock.
+ */
+async function prepareRecord(dir: string, keys: CaseKeys, make: EventMaker, options: RecordOptions, env: NodeJS.ProcessEnv): Promise<PreparedRecord | { readonly skipped: string }> {
+  const from = await openForSigning(dir, keys, options, env);
+  if ('skipped' in from) return from;
+  const { snapshot, info, seals } = from.inspected;
+  const log = await readLockedLog(dir, info, seals, from.opening, env);
+  const inputs = await make(log, { info, opening: from.opening });
   if (inputs.length === 0 || inputs.some((x) => !KEYHOLDER_ACTIONS.has(x.action))) throw new CryptError('broken', 'not a key-holder event');
   const key = activeDevice();
   // A device the case has revoked writes nothing more into it.
@@ -991,10 +1394,7 @@ async function recordUnlocked(dir: string, keys: CaseKeys, make: EventMaker, opt
   if (recipients.length === 0) throw new CryptError('no-key', 'this case has no public recipients');
   const now = options.now ?? new Date();
   const at = formatIsoWithOffset(now, localOffsetMinutes(now));
-  const out = [...sealLines];
-  const push = (body: Omit<SealLine, 'sha256' | 'prev' | 'seq'>): void => {
-    out.push(sealLine({ ...body, seq: out.length + 1, prev: sha(out[out.length - 1] as string) } as Omit<SealLine, 'sha256'>));
-  };
+  const entries: SealEntry[] = [];
   const newFiles: Record<string, Uint8Array> = {};
   const events: CaseEvent[] = [];
   let previous = log.lines[log.lines.length - 1];
@@ -1006,23 +1406,15 @@ async function recordUnlocked(dir: string, keys: CaseKeys, make: EventMaker, opt
     const { cipher, envelope } = await lockFile(name, new TextEncoder().encode(logFileText(next.line, key)), { recipients }, env);
     newFiles[name] = cipher;
     newFiles[envelopeName(name)] = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
-    push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at: event.at, action: 'event', eventSha256: sha(next.line), members: event.members, root: event.root });
+    entries.push({ at: event.at, action: 'event', eventSha256: sha(next.line), members: event.members, root: event.root });
     previous = next.line;
     members = next.members;
     events.push(event);
   }
   const last = events[events.length - 1] as CaseEvent;
   const previousFiles = [...seals].reverse().find((s) => s.action === 'locked')?.files ?? {};
-  push({ schema: 'print-to-pdf/case-seal', schemaVersion: 1, caseId: info.caseId, at, action: 'locked', reason: 'event', nonce: nonce(), members: last.members, root: last.root, files: { ...previousFiles, ...Object.fromEntries(Object.entries(newFiles).map(([name, data]) => [name, sha(data)])) } });
-  await signedStep(dir, statementOf(info.caseId, snapshot, out, at), secretKey, async () => {
-    for (const name of seal.unlisted ?? []) if (newFiles[name] !== undefined) await rm(join(dir, name), { force: true });
-    for (const [name, data] of Object.entries(newFiles)) {
-      await mkdir(join(dir, name, '..'), { recursive: true });
-      await writeFile(join(dir, name), data, { flag: 'wx', mode: 0o644 });
-    }
-    await replaceSeal(dir, sealLines, out);
-  });
-  return { events, fingerprint: fingerprintOf(info.caseId, info.encrypted?.signing as SigningInfo), seq: out.length };
+  entries.push({ at, action: 'locked', reason: 'event', nonce: nonce(), members: last.members, root: last.root, files: { ...previousFiles, ...Object.fromEntries(Object.entries(newFiles).map(([name, data]) => [name, sha(data)])) } });
+  return signLines(dir, from, entries, newFiles, events, at);
 }
 
 /**
@@ -1229,6 +1621,152 @@ async function resealUnlocked(dir: string, keys: CaseKeys, lists?: TrustedLists,
   return { resealed: updates.length, confirmed };
 }
 
+/** The public state of an encrypted case, with everything a signature or a later line would change. */
+interface CaseStateSeen {
+  readonly snapshot: Snapshot;
+  readonly statements: Awaited<ReturnType<typeof statementHashes>>;
+  /** Files the seal does not list, by name, each with its mark (see markOf). */
+  readonly unlisted: ReadonlyMap<string, string>;
+}
+
+/**
+ * What: Reads the state of a case as compared by refuseIfChanged; with
+ *   "given", around a public part that was read before.
+ * Why: Files of someone else's step can arrive before its seal line does (a
+ *   program that syncs folders), so files the seal does not list belong to
+ *   the state, too.
+ * Security/quality: Fails if a part the signature covers cannot be read. A
+ *   seal that cannot be understood lists nothing to compare with; it shows
+ *   as changed by itself.
+ */
+async function seeState(dir: string, given?: Snapshot): Promise<CaseStateSeen> {
+  const snapshot = given ?? (await takeSnapshot(dir));
+  let files: Readonly<Record<string, string>> | undefined;
+  try {
+    files = linesOf(snapshot.sealText).map((l) => JSON.parse(l) as SealLine).reverse().find((s) => s.action === 'locked')?.files;
+  } catch {
+    files = undefined;
+  }
+  const unlisted = new Map<string, string>();
+  for (const name of files === undefined ? [] : await unlistedFiles(dir, files)) {
+    const mark = await markOf(join(dir, name));
+    if (mark !== undefined) unlisted.set(name, mark);
+  }
+  return { snapshot, statements: await statementHashes(dir), unlisted };
+}
+
+/**
+ * What: Tells whether a case is no longer in the state seen before, and
+ *   names what is new: seal lines by number and kind, other parts by file
+ *   name. Nothing if it is unchanged.
+ * Why: Whatever was added to the original while it was being rekeyed (a
+ *   capture, a revoked device, a role) would be missing from the new case
+ *   without anyone knowing.
+ * Security/quality: Compares every byte a statement covers and the stored
+ *   statements themselves, not only the number of lines, so another run's
+ *   step of the same number shows, too. The kind of a line a key holder
+ *   wrote is encrypted; it is read with the opening keys if that works, and
+ *   otherwise the line is named without it. A state that cannot be read
+ *   counts as changed. A file the seal does not list counts if it is new or
+ *   not as it was; one that has gone takes nothing with it. "own" is a step
+ *   this run began to write; what it wrote does not count (see withoutOwn).
+ */
+async function changedSince(dir: string, first: CaseStateSeen, opening: OpeningKeys | undefined, env: NodeJS.ProcessEnv, own?: PreparedRecord): Promise<string | undefined> {
+  const seen = await seeState(dir).catch(() => undefined);
+  if (seen === undefined) return `${dir} (?)`;
+  const { before, now } = own === undefined ? { before: first, now: seen } : withoutOwn(own, first, seen);
+  const arrived = [...now.unlisted].filter(([name, mark]) => before.unlisted.get(name) !== mark).map(([name]) => name).sort();
+  if (arrived.length === 0 && sameSnapshot(before.snapshot, now.snapshot) && JSON.stringify(before.statements) === JSON.stringify(now.statements)) return undefined;
+  const names: string[] = [];
+  const old = linesOf(before.snapshot.sealText);
+  const lines = linesOf(now.snapshot.sealText);
+  if (old.some((l, i) => l !== lines[i])) names.push(SEAL_FILE);
+  else if (lines.length > old.length) names.push(...(await newLineNames(dir, now.snapshot, old.length, opening, env)));
+  const files = (s: CaseStateSeen): Map<string, string> => new Map([[CASE_FILE, sha(s.snapshot.caseJson)], ...[...recipientHashes(s.snapshot), ...s.snapshot.stamps, ...s.statements].map((f) => [f.file, f.sha256] as const)]);
+  const was = files(before);
+  const is = files(now);
+  for (const name of [...new Set([...was.keys(), ...is.keys()])].sort()) if (was.get(name) !== is.get(name)) names.push(name);
+  names.push(...arrived);
+  return names.length === 0 ? SEAL_FILE : names.join(', ');
+}
+
+/**
+ * What: Two states of a case, before and now, made comparable after a step
+ *   of this run that failed on the way: its lines, its signature and its
+ *   files are the same in both, or in neither.
+ * Why: The step may have got into the seal, or left a file it could not
+ *   remove. To name that as someone else's change would send the user after
+ *   something that is not there.
+ * Security/quality: Only what is exactly as the step wrote it is left out:
+ *   the lines as a whole at the beginning of the seal, the rest by its hash.
+ *   All of it holds random values, so nothing of anyone else's can match.
+ *   The step's own signature may also be gone, as it is taken back.
+ */
+function withoutOwn(own: PreparedRecord, before: CaseStateSeen, now: CaseStateSeen): { readonly before: CaseStateSeen; readonly now: CaseStateSeen } {
+  const lines = `${own.after.join('\n')}\n`;
+  const file = `${SIGNATURES}/${own.signed.statement.seq}.json`;
+  const there = now.statements.find((s) => s.file === file)?.sha256;
+  const others = (s: CaseStateSeen): CaseStateSeen['statements'] => (there === undefined || there === sha(statementText(own.signed)) ? s.statements.filter((x) => x.file !== file) : s.statements);
+  return {
+    before: { ...before, statements: others(before), snapshot: now.snapshot.sealText.startsWith(lines) ? { ...before.snapshot, sealText: lines } : before.snapshot },
+    now: { ...now, statements: others(now), unlisted: new Map([...now.unlisted].filter(([name, mark]) => own.files[name] === undefined || sha(own.files[name]) !== mark)) },
+  };
+}
+
+/**
+ * What: Stops if a case is no longer in the state seen before.
+ * Why: Asked before the new case appears, when stopping still loses nothing.
+ * Security/quality: See changedSince for what is compared.
+ */
+async function refuseIfChanged(dir: string, before: CaseStateSeen, opening: OpeningKeys | undefined, env: NodeJS.ProcessEnv): Promise<void> {
+  const changed = await changedSince(dir, before, opening, env);
+  if (changed !== undefined) throw new CryptError('original-changed', changed);
+}
+
+/**
+ * What: Names the seal lines after the first "known" ones, for example
+ *   "seal.jsonl:6 (device-revoked)" or "seal.jsonl:6 (added <capture>)".
+ * Why: The user must learn what came in, not only that something did.
+ * Security/quality: Only kinds of steps and random capture identifiers, no
+ *   content. A "locked" line that merely closes an event is left out.
+ *   Nothing here decides anything: a log that cannot be read only leaves
+ *   out the kind.
+ */
+async function newLineNames(dir: string, snapshot: Snapshot, known: number, opening: OpeningKeys | undefined, env: NodeJS.ProcessEnv): Promise<string[]> {
+  const parse = (l: string): Partial<SealLine> => {
+    try {
+      return JSON.parse(l) as Partial<SealLine>;
+    } catch {
+      return {};
+    }
+  };
+  const seals = linesOf(snapshot.sealText).map(parse);
+  const log = opening === undefined ? undefined : await readLockedLog(dir, JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as CaseInfo, seals as SealLine[], opening, env).catch(() => undefined);
+  const out: string[] = [];
+  let event = seals.slice(0, known).filter((x) => x.action === 'event').length;
+  for (const [i, s] of seals.entries()) {
+    if (i < known) continue;
+    let kind: string | undefined;
+    if (s.action === 'event') {
+      kind = s.change === undefined ? log?.events[event]?.action : `${s.change} ${s.captureId ?? ''}`.trim();
+      event += 1;
+    } else if (s.action === 'locked' && (s.reason === 'appended' || s.reason === 'event')) continue;
+    else kind = s.reason ?? s.action;
+    out.push(`${SEAL_FILE}:${i + 1}${kind === undefined ? '' : ` (${kind})`}`);
+  }
+  return out;
+}
+
+/** Codes with which a system says that a case folder cannot be written to. */
+const NOT_WRITABLE = new Set(['EROFS', 'EACCES', 'EPERM', 'ENOSPC', 'EDQUOT']);
+
+/** Why the original case does not say that it was rekeyed. */
+export interface NotRecorded {
+  /** "no-signing": an older case, or one without a signing key; "read-only": the system does not let the tool write there; "failed": any other reason. */
+  readonly why: 'no-signing' | 'read-only' | 'failed';
+  readonly detail: string;
+}
+
 /**
  * What: Writes an encrypted case anew into another folder, with other
  *   recipients, passphrase or shares; also turns format 1 into format 2.
@@ -1240,63 +1778,141 @@ async function resealUnlocked(dir: string, keys: CaseKeys, lists?: TrustedLists,
  *   same. The old case is left as it is (deleting it is the user's step),
  *   apart from one signed "rekeyed" line that points to the new case; the
  *   new case gets the matching line pointing back, covered by its first
- *   signature. An older case that cannot take a signed line (format 1, no
- *   signing key) gets none, and the result says so.
+ *   signature.
+ *   - Order: the new case is finished and checked; the original is locked
+ *     and compared with the state that was opened; plain shares are written;
+ *     the new case appears; the original gets its line; the lock goes.
+ *   - Anything new in the original stops it before the new case appears,
+ *     and everything is taken back (see placeCase and refuseIfChanged).
+ *   - An original that cannot be written to is compared right before
+ *     without a lock; the new case then stands and the result names the
+ *     reason why there is no line. The same holds if the line cannot be
+ *     written for another reason. A lock held by another run stops it.
+ *   - Rights and space hold for one account only, and not every program
+ *     asks for the lock, so someone else may still write there. The original
+ *     is therefore compared once more afterwards, before its line is
+ *     written. What came in then is named in the result; the new case
+ *     stays, as it is whole and its shares may be in use already.
+ *   - Files whose seal line has not arrived yet count as new, too. The line
+ *     in the original replaces only files left over from a run cut short
+ *     that were there, unchanged, from the start.
  *   Plain text touches the disk while this runs (also removed on Ctrl+C
  *   or a stop signal, but not after a crash or power loss); the guide asks
  *   for disk encryption.
  */
-export async function rekeyCase(dir: string, target: string, keys: CaseKeys, next: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env, fingerprint?: string): Promise<EncryptResult & { oldRecorded: boolean }> {
+export async function rekeyCase(dir: string, target: string, keys: CaseKeys, wanted: EncryptOptions, lists?: TrustedLists, env: NodeJS.ProcessEnv = process.env, fingerprint?: string, placing: EncryptPlacing = {}): Promise<EncryptResult & { oldRecorded: boolean; notRecorded?: NotRecorded; originalChanged?: string; originalFingerprint?: string }> {
+  await refuseIncomplete(dir);
+  const next: EncryptOptions = { ...wanted, originals: [...(wanted.originals ?? []), dir] };
+  // The choices, the keys of others and the target come first, so nothing
+  // of the case is opened for a step that cannot end well.
+  await checkEncryptable(target, next, env);
   // The same rule as for signing: a new case (with a fresh signature) is
   // made only from a case whose signature holds and whose captures added
   // without a key were confirmed; otherwise forged lines would be blessed.
   await finishInterrupted(dir);
   const { snapshot, seal, info } = await inspectCase(dir, { signature: 'must-hold', ...(lists === undefined ? {} : { lists }), ...(fingerprint === undefined ? {} : { fingerprint }) });
+  const checked = await seeState(dir, snapshot);
   if ((seal.signature?.unsignedCaptures ?? 0) > 0) throw new CryptError('signature', 'unconfirmed');
   // Format 1 never had a signing key; one there was put by someone else.
   if (info.encrypted?.format !== FORMAT_V2 && info.encrypted?.signing !== undefined) throw new CryptError('signing-key-swapped', CASE_FILE);
+  let opening: OpeningKeys | undefined;
   if (info.encrypted?.format === FORMAT_V2) {
-    const { opening, downgrade } = await resolveKeys(dir, info, keys, undefined, env);
-    if (downgrade !== undefined) throw downgradeError(downgrade);
+    const resolved = await resolveKeys(dir, info, keys, undefined, env);
+    if (resolved.downgrade !== undefined) throw downgradeError(resolved.downgrade);
+    opening = resolved.opening;
     if (seal.signature?.state === 'valid') await trustedSigning(dir, info.caseId, snapshot, opening, fingerprint, env);
   }
-  // The target is checked first, so a used target stops before anything
-  // is written.
-  if ((await readdir(target).catch(() => [] as string[])).some((x) => !x.startsWith('.'))) throw new CryptError('exists', target);
   const canRecord = info.encrypted?.format === FORMAT_V2 && seal.signature?.state === 'valid';
-  const checked = snapshot;
+  const originalFingerprint = canRecord ? fingerprintOf(info.caseId, info.encrypted?.signing as SigningInfo) : undefined;
   const staging = await mkdtemp(join(tmpdir(), 'ptp-rekey-'));
-  const forget = removeOnSignal(staging);
+  const forget = removeOnSignal(staging, (folder, error) => placing.onPlainLeft?.(folder, error, true));
   try {
     const opened = await openCase(dir, join(staging, 'case'), keys, lists, fingerprint === undefined ? {} : { fingerprint });
     if (opened.signatureProblem !== undefined) throw new CryptError('signature', opened.signatureProblem);
-    const after = await takeSnapshot(dir).catch(() => undefined);
-    if (after === undefined || !sameSnapshot(checked, after)) throw new CryptError('state-changed', 'changed while it was being checked');
+    await refuseIfChanged(dir, checked, opening, env);
     // The old case's signature covers every log line it holds; without a
     // valid one nothing vouches for its register lines, and they stop it.
     // Taken before the new line, so nothing written later is vouched for.
     const source = await readCase(join(staging, 'case'));
     const proof = seal.signature?.state === 'valid' ? registerProof(source.info.caseId, source.lines) : undefined;
     // The new case's log records where it came from before it is locked.
-    await appendToPlainLog(join(staging, 'case'), { action: 'rekeyed', otherCase: { caseId: info.caseId, root: opened.root }, nonce: nonce() });
+    const rekeyed: CaseFields = { action: 'rekeyed', otherCase: { caseId: info.caseId, root: opened.root } };
+    await appendToPlainLog(join(staging, 'case'), { ...rekeyed, nonce: nonce() });
     // Rekeying must stay possible whatever the devices did (key holders are
     // never locked out); device findings are counted in the new seal.
-    const made = await encryptChecked(join(staging, 'case'), target, { ...next, acceptDeviceFindings: true }, lists, env, proof);
-    // Only once the new case exists does the old one record where its
-    // content went (signed, as a key holder's step): a failed rekey never
-    // leaves a "rekeyed" line without a new case. If this last step fails,
-    // the new case stands and the caller says the old one has no trace.
-    let oldRecorded = false;
-    if (canRecord) {
-      oldRecorded = await recordCaseEvents(dir, keys, () => [{ action: 'rekeyed', otherCase: { caseId: info.caseId, root: opened.root } }], { ...(lists === undefined ? {} : { lists }), ...(fingerprint === undefined ? {} : { fingerprint }) }, env).then(
-        () => true,
-        () => false,
-      );
-    }
-    return { ...made, oldRecorded };
+    return await encryptChecked(join(staging, 'case'), target, { ...next, acceptDeviceFindings: true }, lists, env, proof, placing, async (built, place) => {
+      let notRecorded: NotRecorded | undefined = canRecord ? undefined : { why: 'no-signing', detail: '' };
+      const failed = (error: unknown): NotRecorded => {
+        const code = (error as NodeJS.ErrnoException).code;
+        return { why: code !== undefined && NOT_WRITABLE.has(code) ? 'read-only' : 'failed', detail: code ?? (error as Error).message };
+      };
+      // Signed before the lock is taken, as signing takes seconds; it is
+      // only written if the original is still in the state it was made for.
+      // A line that cannot be made never keeps key holders from rekeying.
+      const prepared = !canRecord ? undefined : await prepareRecord(dir, keys, () => [rekeyed], { ...(lists === undefined ? {} : { lists }), ...(fingerprint === undefined ? {} : { fingerprint }) }, env).catch((error: unknown) => {
+        notRecorded = failed(error);
+        return undefined;
+      });
+      const record = prepared === undefined || 'skipped' in prepared ? undefined : prepared;
+      let originalChanged: string | undefined;
+      let compared = false;
+      let settled = false;
+      // Read from the seal itself; lines that came after it do not matter.
+      // Once it is settled, a stop signal and the result say the same.
+      const noted = (): boolean => {
+        if (settled) return notRecorded === undefined;
+        try {
+          return record !== undefined && readFileSync(join(dir, SEAL_FILE), 'utf8').startsWith(`${record.after.join('\n')}\n`);
+        } catch {
+          return false;
+        }
+      };
+      const put = async (): Promise<void> => {
+        await refuseIfChanged(dir, checked, opening, env);
+        await placing.pause?.('place-compared');
+        await place(built.beside);
+        placing.onPlaced?.(placedOf(built.result), () => ({ noted: noted(), compared, ...(originalChanged === undefined ? {} : { changed: originalChanged }), ...(originalFingerprint === undefined ? {} : { fingerprint: originalFingerprint }) }));
+      };
+      // Kept the moment it is known, so a stop signal finds it.
+      const compareAgain = async (own?: PreparedRecord): Promise<void> => {
+        compared = false;
+        originalChanged ??= await changedSince(dir, checked, opening, env, own).catch(() => `${dir} (?)`);
+        compared = true;
+      };
+      let locked = false;
+      try {
+        await withCaseLock(dir, async () => {
+          locked = true;
+          await placing.pause?.('place-locked');
+          await put();
+          // From here on the new case stands, whatever happens to the line.
+          try {
+            await placing.pause?.('place-done');
+            // The lock binds only those who ask for it: compared once more.
+            await compareAgain();
+            if (originalChanged !== undefined || (record !== undefined && !sameSnapshot(record.base, checked.snapshot))) throw new CryptError('state-changed', originalChanged ?? SEAL_FILE);
+            if (record !== undefined) await writeRecord(dir, record);
+          } catch (error) {
+            // It may have failed only after the line got into the seal.
+            if (!noted()) notRecorded ??= failed(error);
+            settled = true;
+            await compareAgain(record);
+          }
+          if (notRecorded === undefined) await placing.pause?.('place-noted');
+        });
+      } catch (error) {
+        // Only if the lock file itself could not be made. This account cannot
+        // write there, but others may: compared right before and after.
+        if (locked || !NOT_WRITABLE.has((error as NodeJS.ErrnoException).code ?? '')) throw error;
+        await put();
+        await placing.pause?.('place-done');
+        await compareAgain();
+        if (canRecord) notRecorded = failed(error);
+      }
+      return { ...built.result, oldRecorded: notRecorded === undefined, ...(notRecorded === undefined ? {} : { notRecorded }), ...(originalChanged === undefined ? {} : { originalChanged }), ...(originalFingerprint === undefined ? {} : { originalFingerprint }) };
+    });
   } finally {
-    await rm(staging, { recursive: true, force: true });
-    forget();
+    await removePlain(staging, forget, placing.onPlainLeft);
   }
 }
 
