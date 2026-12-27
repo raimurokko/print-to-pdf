@@ -12,7 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { lockFindings, lockNameFindings, lockOf, manifestFindings, npmrcFindings, registryLookup, REGISTRY, type Published } from '../lock-check.ts';
+import { lockFindings, lockNameFindings, lockOf, LOWERED, manifestFindings, npmrcFindings, registryLookup, REGISTRY, type Published } from '../lock-check.ts';
 import { gitEnv, gitIn, makeRepo, put } from './support/repo.ts';
 
 const NOW = new Date('2026-01-31T12:00:00Z');
@@ -100,6 +100,39 @@ test('links may only lead to workspaces of this repository', async () => {
   assert.equal((await findingsFor('packages/two', entry('alpha', '1.0.0'))).length, 1);
 });
 
+test('a link must have the name of the workspace it leads to', async () => {
+  const named = { 'packages/two': { name: '@made/two', version: '1.0.0' } };
+  const unnamed = { 'packages/two': { version: '1.0.0' } };
+  for (const [workspace, name, good] of [[named, '@made/two', true], [named, 'two', false], [named, 'alpha', false], [unnamed, 'two', true], [unnamed, '@made/two', false], [unnamed, 'alpha', false]] as const) {
+    const lock = lockWith({ ...workspace, [`node_modules/${name}`]: { resolved: 'packages/two', link: true } });
+    const found = await lockFindings({ lock, base: BASE, lookup: () => Promise.resolve(OLD), now: NOW });
+    assert.equal(found.length, good ? 0 : 1, `${name}: ${found.join()}`);
+    assert.ok(good || found[0]?.startsWith(`node_modules/${name}: `), found[0]);
+  }
+});
+
+test('an entry may only be at a place where npm installs to', async () => {
+  const bad = [
+    './node_modules/hash', 'x/../node_modules/hash', '/node_modules/hash', 'node_modules//hash', 'node_modules/./hash', 'node_modules/hash/', 'node_modules/x\\..\\hash',
+    'packages/node_modules/hash', 'packages/one/lib/node_modules/hash', 'packages/one//node_modules/hash', 'packages/one/../../node_modules/hash', 'vendor/node_modules/hash',
+    'node_modules/@made/node_modules/hash', 'node_modules/cipher//node_modules/hash', 'node_modules/cipher/lib/node_modules/hash',
+    'node_modules/node_modules', 'node_modules/node_modules/hash', 'node_modules/cipher/node_modules/node_modules', 'node_modules/..',
+  ];
+  for (const path of bad) {
+    const name = path.slice(path.lastIndexOf('/') + 1) || 'hash';
+    // One finding, whatever else is wrong with the entry.
+    for (const at of [entry(name, '1.0.0'), { resolved: 'packages/one', link: true }, { 'made-up': true, dependencies: { beta: 'file:b' } }]) {
+      assert.deepEqual(await findingsFor(path, at), [`${path}: not a place npm installs to`]);
+    }
+  }
+  const good = ['hash', '@made/hash', 'Hash.js-2_x', 'node_modules-tool', 'cipher/node_modules/hash', '@made/cipher/node_modules/@made/hash', 'a/node_modules/b/node_modules/c'];
+  for (const path of good.flatMap((g) => [`node_modules/${g}`, `packages/one/node_modules/${g}`])) {
+    assert.deepEqual(await findingsFor(path, entry(path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length), '1.0.0')), [], path);
+  }
+  assert.deepEqual(await findingsFor('packages/one/node_modules/one', { resolved: 'packages/one', link: true }), []);
+  assert.deepEqual(await findingsFor('vendor/alpha', { version: '1.0.0' }), ['vendor/alpha: not a workspace of this repository']);
+});
+
 test('every package needs a SHA-512 checksum', async () => {
   for (const integrity of [undefined, '', 'sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA=', 'sha512-AAAA']) {
     assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.0', { integrity })), ['node_modules/alpha: no SHA-512 checksum']);
@@ -134,16 +167,16 @@ const NOT_PLAIN = ['https://example.org/a.tgz', `${REGISTRY}alpha/-/alpha-1.0.0.
 
 test('lock file entries may only ask for plain versions', async () => {
   for (const field of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
-    assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.0', { [field]: Object.fromEntries(PLAIN.map((v, i) => [`p${i}`, v])) })), [], field);
-    for (const value of NOT_PLAIN) assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.0', { [field]: { beta: value } })), [`node_modules/alpha: ${field} > beta: only plain versions are allowed`], `${field} ${value}`);
+    assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.1', { [field]: Object.fromEntries(PLAIN.map((v, i) => [`p${i}`, v])) })), [], field);
+    for (const value of NOT_PLAIN) assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.1', { [field]: { beta: value } })), [`node_modules/alpha: ${field} > beta: only plain versions are allowed`], `${field} ${value}`);
     // Some published packages leave a version empty; nothing here may.
-    assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.0', { [field]: { beta: '' } })), [], field);
+    assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.1', { [field]: { beta: '' } })), [], field);
     for (const value of ['file:a', '']) {
       assert.equal((await findingsFor('packages/one', { version: '1.0.0', [field]: { beta: value } })).length, 1, field);
       assert.equal((await findingsFor('', { [field]: { beta: value } })).length, 1, field);
       assert.equal((await findingsFor('node_modules/one', { resolved: 'packages/one', link: true, [field]: { beta: value } })).length, 1, field);
     }
-    assert.equal((await findingsFor('node_modules/alpha', entry('alpha', '1.0.0', { [field]: ['beta'] }))).length, 1, field);
+    assert.equal((await findingsFor('node_modules/alpha', entry('alpha', '1.0.1', { [field]: ['beta'] }))).length, 1, field);
   }
 });
 
@@ -173,7 +206,7 @@ test('an entry of the lock file may only have known fields', async () => {
   // Written as text: in a script this name would set the prototype.
   const lock = lockWith({ 'node_modules/alpha': entry('alpha', '1.0.0', { x: {} }) }).replace('"x"', '"__proto__"');
   assert.deepEqual(await lockFindings({ lock, base: BASE, lookup: () => Promise.resolve(OLD), now: NOW }), ['node_modules/alpha: field "__proto__" is not on the list']);
-  assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.0', { license: 'MIT', engines: { node: '>=1' }, os: ['linux'], cpu: ['x64'], libc: ['musl'], dev: true, optional: true, devOptional: true, peer: true, bin: { a: 'a.js' }, funding: {}, deprecated: 'x', peerDependenciesMeta: {} })), []);
+  assert.deepEqual(await findingsFor('node_modules/alpha', entry('alpha', '1.0.1', { license: 'MIT', engines: { node: '>=1' }, os: ['linux'], cpu: ['x64'], libc: ['musl'], dev: true, optional: true, devOptional: true, peer: true, bin: { a: 'a.js' }, funding: {}, deprecated: 'x', peerDependenciesMeta: {} })), []);
 });
 
 test('no file may take the place of the lock file, in any spelling', () => {
@@ -187,6 +220,329 @@ test('every changed package is asked about', async () => {
   const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`node_modules/p${i}`, entry(`p${i}`, '1.0.0')]));
   const found = await lockFindings({ lock: lockWith(many), base: BASE, lookup: () => Promise.resolve({ ...OLD, at: undefined }), now: NOW });
   assert.equal(found.length, 20);
+});
+
+/** Packages of a made-up lock file, by the folder they lie in. */
+type Folders = Record<string, Record<string, unknown>>;
+
+/** A step back, as the list of wanted ones names it. */
+interface Step {
+  readonly user: string;
+  readonly name: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/**
+ * What: The findings for a change from one set of packages to another.
+ * Why: The tests below look only at which version each user of a package
+ *   gets, so age, checksum and scripts are always fine here.
+ * Security/quality: Without a list, the one of the check itself applies,
+ *   as it does in continuous integration.
+ */
+function stepFindings(before: Folders, after: Folders, lowered?: readonly Step[]): Promise<string[]> {
+  return lockFindings({ lock: lockWith(after), base: lockWith(before), lookup: () => Promise.resolve(OLD), now: NOW, ...(lowered === undefined ? {} : { lowered }) });
+}
+
+/** The finding for a user that gets an older version than before. */
+function gets(user: string, name: string, to: string, from: string): string {
+  return `${user}: gets ${name} ${to} instead of ${from}; if this is wanted, add it to LOWERED in scripts/lock-check.ts`;
+}
+
+/** Fields of an entry that asks for the package "hash". */
+const ASKS = { dependencies: { hash: '*' } };
+
+/** The package "cipher", which asks for "hash", and "hash" in this version. */
+function cipherWith(version: string, own = '1.0.0'): Folders {
+  return { 'node_modules/cipher': entry('cipher', own, ASKS), 'node_modules/hash': entry('hash', version) };
+}
+
+test('a package that falls back to an older copy already in the lock file is a finding', async () => {
+  const needs = { dependencies: { '@made/curves': '^2.0.1', '@made/hashes': '^2.0.1' } };
+  const older = { dependencies: { '@made/hashes': '2.0.1' } };
+  const before = {
+    'node_modules/@made/curves': entry('@made/curves', '2.5.0', { dependencies: { '@made/hashes': '2.5.0' } }),
+    'node_modules/@made/hashes': entry('@made/hashes', '2.5.0'),
+    'node_modules/cipher': entry('cipher', '1.0.0', needs),
+    'node_modules/signer': entry('signer', '1.0.0', needs),
+    'node_modules/signer/node_modules/@made/curves': entry('@made/curves', '2.0.1', older),
+    'node_modules/signer/node_modules/@made/hashes': entry('@made/hashes', '2.0.1'),
+  };
+  const after = {
+    'node_modules/@made/curves': entry('@made/curves', '2.0.1', older),
+    'node_modules/@made/hashes': entry('@made/hashes', '2.0.1'),
+    'node_modules/cipher': entry('cipher', '1.0.0', needs),
+    'node_modules/signer': entry('signer', '1.0.0', needs),
+  };
+  // Nothing here is new, so no other rule can notice it.
+  const lookup = (): Promise<Published> => Promise.reject(new Error('asked'));
+  const found = await lockFindings({ lock: lockWith(after), base: lockWith(before), lookup, now: NOW });
+  assert.deepEqual(found.sort(), [gets('cipher@1.0.0', '@made/curves', '2.0.1', '2.5.0'), gets('cipher@1.0.0', '@made/hashes', '2.0.1', '2.5.0')]);
+});
+
+test('only the user that falls back is named, not one that keeps its version', async () => {
+  const before = { ...cipherWith('2.5.0'), 'node_modules/signer': entry('signer', '1.0.0', ASKS) };
+  const after = { ...before, 'node_modules/cipher/node_modules/hash': entry('hash', '2.0.1') };
+  assert.deepEqual(await stepFindings(before, after), [gets('cipher@1.0.0', 'hash', '2.0.1', '2.5.0')]);
+});
+
+test('each package a user asks for is compared with itself only', async () => {
+  const state = (curves: string): Folders => ({ ...cipherWith('2.5.0'), 'node_modules/cipher': entry('cipher', '1.0.0', { dependencies: { hash: '*', curves: '*' } }), 'node_modules/curves': entry('curves', curves) });
+  assert.deepEqual(await stepFindings(state('1.0.0'), state('1.0.0')), []);
+  assert.deepEqual(await stepFindings(state('1.0.0'), state('0.9.0')), [gets('cipher@1.0.0', 'curves', '0.9.0', '1.0.0')]);
+});
+
+test('every kind of dependency counts, also when it changes its kind', async () => {
+  const fields = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+  const state = (field: string, version: string, own = '1.0.0'): Folders => ({ 'node_modules/cipher': entry('cipher', own, { [field]: { hash: '*' } }), 'node_modules/hash': entry('hash', version) });
+  for (const [i, field] of fields.entries()) {
+    const other = fields[(i + 1) % fields.length] ?? '';
+    assert.deepEqual(await stepFindings(state(field, '2.5.0'), state(field, '2.0.1')), [gets('cipher@1.0.0', 'hash', '2.0.1', '2.5.0')], field);
+    assert.deepEqual(await stepFindings(state(field, '2.5.0'), state(other, '2.0.1', '1.0.1')), [gets('cipher@1.0.1', 'hash', '2.0.1', '2.5.0')], `${field} to ${other}`);
+  }
+});
+
+test('the top folder and the workspaces are users as well', async () => {
+  for (const [path, user, own] of [['', 'top folder', { name: 'made-up', version: '1.0.0' }], ['packages/one', 'packages/one', { version: '1.0.0' }]] as const) {
+    const state = (version: string): Folders => ({ [path]: { ...own, ...ASKS }, 'node_modules/hash': entry('hash', version) });
+    assert.deepEqual(await stepFindings(state('2.5.0'), state('2.0.1')), [gets(user, 'hash', '2.0.1', '2.5.0')]);
+    assert.deepEqual(await stepFindings(state('2.0.1'), state('2.5.0')), []);
+  }
+});
+
+test('the copy nearest to the user counts, through all folders above it', async () => {
+  const deep = 'node_modules/outer/node_modules/middle/node_modules/cipher';
+  const user = { [deep]: entry('cipher', '1.0.0', ASKS) };
+  // From the nearest folder to the top one, each hiding those after it.
+  const places = [`${deep}/node_modules/hash`, 'node_modules/outer/node_modules/middle/node_modules/hash', 'node_modules/outer/node_modules/hash', 'node_modules/hash'];
+  for (const [i, place] of places.entries()) {
+    const above = Object.fromEntries(places.slice(i + 1).map((p) => [p, entry('hash', '9.0.0')]));
+    const state = (version: string): Folders => ({ ...user, ...above, [place]: entry('hash', version) });
+    assert.deepEqual(await stepFindings(state('2.5.0'), state('2.0.1')), [gets('cipher@1.0.0', 'hash', '2.0.1', '2.5.0')], place);
+  }
+  // Node never looks for a node_modules directly inside another one.
+  const posing = { ...cipherWith('2.0.1'), 'node_modules/node_modules/hash': entry('hash', '2.5.0') };
+  assert.deepEqual(await stepFindings(cipherWith('2.5.0'), posing), ['node_modules/node_modules/hash: not a place npm installs to', gets('cipher@1.0.0', 'hash', '2.0.1', '2.5.0')]);
+  // Copies the user cannot reach say nothing about it.
+  const beside = (version: string): Folders => ({ ...user, 'node_modules/hash': entry('hash', '2.0.0'), 'node_modules/other/node_modules/hash': entry('hash', version), [`${deep}/node_modules/other/node_modules/hash`]: entry('hash', version) });
+  assert.deepEqual(await stepFindings(beside('2.5.0'), beside('1.0.0')), []);
+});
+
+test('packages in the folder of a workspace are found there first, then at the top', async () => {
+  const inside = 'packages/one/node_modules';
+  const users = { 'packages/one': { version: '1.0.0', ...ASKS }, [`${inside}/cipher`]: entry('cipher', '1.0.0', ASKS) };
+  const both = [gets('cipher@1.0.0', 'hash', '2.0.1', '2.5.0'), gets('packages/one', 'hash', '2.0.1', '2.5.0')];
+  const near = (version: string): Folders => ({ ...users, 'node_modules/hash': entry('hash', '9.0.0'), [`${inside}/hash`]: entry('hash', version) });
+  assert.deepEqual((await stepFindings(near('2.5.0'), near('2.0.1'))).sort(), both);
+  const top = (version: string): Folders => ({ ...users, 'node_modules/hash': entry('hash', version) });
+  assert.deepEqual((await stepFindings(top('2.5.0'), top('2.0.1'))).sort(), both);
+  const own = (version: string): Folders => ({ ...near('2.5.0'), [`${inside}/cipher/node_modules/hash`]: entry('hash', version) });
+  assert.deepEqual(await stepFindings(own('2.5.0'), own('2.0.1')), [gets('cipher@1.0.0', 'hash', '2.0.1', '2.5.0')]);
+});
+
+test('moving copies without changing what anyone gets is no finding', async () => {
+  const users = { 'node_modules/cipher': entry('cipher', '1.0.0', ASKS), 'node_modules/signer': entry('signer', '1.0.0', ASKS) };
+  const one = { ...users, 'node_modules/hash': entry('hash', '2.5.0'), 'node_modules/signer/node_modules/hash': entry('hash', '2.0.1') };
+  const other = { ...users, 'node_modules/hash': entry('hash', '2.0.1'), 'node_modules/cipher/node_modules/hash': entry('hash', '2.5.0') };
+  assert.deepEqual(await stepFindings(one, other), []);
+  assert.deepEqual(await stepFindings(other, one), []);
+});
+
+test('a workspace used by another one is no finding, although its link has no version', async () => {
+  const user = { 'packages/two': { version: '1.0.0', dependencies: { one: '1.0.0', hash: '*' } }, 'node_modules/two': { resolved: 'packages/two', link: true } };
+  const state = (version: string): Folders => ({ ...user, 'node_modules/hash': entry('hash', version) });
+  assert.deepEqual(await stepFindings(state('2.0.1'), state('2.0.1')), []);
+  assert.deepEqual(await stepFindings(state('2.5.0'), state('2.0.1')), [gets('packages/two', 'hash', '2.0.1', '2.5.0')]);
+});
+
+test('a new user may bring an old version if the others keep theirs', async () => {
+  const added = { 'node_modules/signer': entry('signer', '1.0.0', ASKS), 'node_modules/signer/node_modules/hash': entry('hash', '1.0.0') };
+  assert.deepEqual(await stepFindings(cipherWith('2.5.0'), { ...cipherWith('2.5.0'), ...added }), []);
+});
+
+test('nothing is compared where a user or a package is missing on one side', async () => {
+  const full = cipherWith('2.5.0');
+  const without = (path: string, from: Folders): Folders => Object.fromEntries(Object.entries(from).filter(([p]) => p !== path));
+  for (const path of Object.keys(full)) {
+    assert.deepEqual(await stepFindings(full, without(path, cipherWith('2.0.1'))), [], `${path} removed`);
+    assert.deepEqual(await stepFindings(without(path, full), cipherWith('2.0.1')), [], `${path} added`);
+  }
+  // A new version of the user no longer asks for the package, or starts to.
+  const silent = { ...cipherWith('2.0.1'), 'node_modules/cipher': entry('cipher', '1.0.1') };
+  assert.deepEqual(await stepFindings(full, silent), []);
+  assert.deepEqual(await stepFindings({ ...silent, 'node_modules/hash': entry('hash', '2.5.0') }, cipherWith('2.0.1', '1.0.2')), []);
+  // An optional package that is not installed.
+  const optional = { 'node_modules/cipher': entry('cipher', '1.0.0', { optionalDependencies: { hash: '*' } }) };
+  const installed = { ...optional, 'node_modules/hash': entry('hash', '2.0.1') };
+  assert.deepEqual(await stepFindings(optional, installed), []);
+  assert.deepEqual(await stepFindings(installed, optional), []);
+});
+
+test('of several copies of the same version of a user, the one with the lowest version counts', async () => {
+  // Three copies of "cipher", each with a "hash" of its own.
+  const copies = (...versions: string[]): Folders => Object.fromEntries(versions.flatMap((version, i) => {
+    const path = `${['', 'node_modules/first/', 'node_modules/second/'][i]}node_modules/cipher`;
+    return [[path, entry('cipher', '1.0.0', ASKS)], [`${path}/node_modules/hash`, entry('hash', version)]];
+  }));
+  for (const after of [['1.9.0', '1.10.0', '2.5.0'], ['2.5.0', '1.10.0', '1.9.0'], ['1.10.0', '1.9.0', '2.5.0'], ['1.9.0', '1.9.0']]) {
+    assert.deepEqual(await stepFindings(copies('2.5.0', '2.5.0', '2.5.0'), copies(...after)), [gets('cipher@1.0.0', 'hash', '1.9.0', '2.5.0')], after.join());
+  }
+  // The same before the change: a higher copy that goes away says nothing.
+  assert.deepEqual(await stepFindings(copies('2.5.0', '1.9.0', '1.10.0'), copies('1.9.0')), []);
+  assert.deepEqual(await stepFindings(copies('2.5.0', '1.9.0', '1.10.0'), copies('1.8.0')), [gets('cipher@1.0.0', 'hash', '1.8.0', '1.9.0')]);
+});
+
+test('one version of a user does not hide what another one gets', async () => {
+  const curves = (version: string, hashes: string): Record<string, unknown> => entry('@made/curves', version, { dependencies: { '@made/hashes': hashes } });
+  const before = {
+    'node_modules/@made/curves': curves('2.5.0', '^2.0.1'),
+    'node_modules/@made/hashes': entry('@made/hashes', '2.5.0'),
+    'node_modules/signer/node_modules/@made/curves': curves('2.0.1', '2.0.1'),
+    'node_modules/signer/node_modules/@made/hashes': entry('@made/hashes', '2.0.1'),
+  };
+  const after = { ...before, 'node_modules/@made/curves/node_modules/@made/hashes': entry('@made/hashes', '2.0.1') };
+  assert.deepEqual(await stepFindings(before, after), [gets('@made/curves@2.5.0', '@made/hashes', '2.0.1', '2.5.0')]);
+});
+
+test('a new version of a user is compared with the highest one before that is not higher', async () => {
+  // Each version of "cipher" with a "hash" of its own.
+  const copies = (list: Record<string, string>): Folders => Object.fromEntries(Object.entries(list).flatMap(([own, version], i) => {
+    const path = `node_modules/p${i}/node_modules/cipher`;
+    return [[path, entry('cipher', own, ASKS)], [`${path}/node_modules/hash`, entry('hash', version)]];
+  }));
+  const before = { '1.10.0': '2.0.0', '1.9.0': '1.0.0', '3.0.0': '3.0.0' };
+  assert.deepEqual(await stepFindings(copies(before), copies({ ...before, '1.10.1': '2.0.0', '3.1.0': '3.1.0' })), []);
+  assert.deepEqual(await stepFindings(copies(before), copies({ '1.10.1': '1.5.0' })), [gets('cipher@1.10.1', 'hash', '1.5.0', '2.0.0')]);
+  assert.deepEqual(await stepFindings(copies(before), copies({ ...before, '3.1.0': '2.9.0' })), [gets('cipher@3.1.0', 'hash', '2.9.0', '3.0.0')]);
+  // Older than all before: nothing to compare with.
+  assert.deepEqual(await stepFindings(copies(before), copies({ '1.8.0': '0.1.0' })), []);
+});
+
+test('a usual update and an older major version for a new package are no finding', async () => {
+  assert.deepEqual(await stepFindings(cipherWith('2.0.1'), cipherWith('2.5.0', '1.1.0')), []);
+  const added = { 'node_modules/box': entry('box', '1.0.0', { dependencies: { cipher: '^0.4.0' } }), 'node_modules/box/node_modules/cipher': entry('cipher', '0.4.0', ASKS), 'node_modules/box/node_modules/hash': entry('hash', '1.0.0') };
+  assert.deepEqual(await stepFindings(cipherWith('2.5.0'), { ...cipherWith('2.5.0'), ...added }), []);
+});
+
+/** Another value for each field that a package may not change on its own. */
+const FIXED: Record<string, readonly [unknown, unknown]> = {
+  ...Object.fromEntries(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].map((field) => [field, [{ beta: '1.0.0', gamma: '1.0.0' }, { beta: '1.0.0', gamma: '1.0.1' }]])),
+  peerDependenciesMeta: [{ beta: { optional: true } }, { beta: { optional: false } }],
+  os: [['linux'], ['darwin']],
+  cpu: [['x64'], ['arm64']],
+  libc: [['glibc'], ['musl']],
+  engines: [{ node: '>=1' }, { node: '>=2' }],
+};
+
+test('a package with the same version and checksum must say the same as before', async () => {
+  const [here, there] = ['node_modules/alpha', 'node_modules/box/node_modules/alpha'];
+  for (const [field, [one, other]] of Object.entries(FIXED)) {
+    for (const [from, to] of [[one, other], [one, undefined], [undefined, one]]) {
+      const before = { [here]: entry('alpha', '1.0.0', { [field]: from, hasInstallScript: true }) };
+      // Neither another folder nor a change of the script mark hides it.
+      for (const [path, script] of [[here, true], [there, true], [here, undefined]] as const) {
+        const after = { [path]: entry('alpha', '1.0.0', { [field]: to, hasInstallScript: script }) };
+        assert.deepEqual(await stepFindings(before, after), [`${path}: alpha 1.0.0 has another "${field}" than before`], `${field} ${JSON.stringify(to)}`);
+      }
+      assert.deepEqual(await stepFindings(before, { [here]: entry('alpha', '1.0.1', { [field]: to }) }), [], `${field}, new version`);
+    }
+  }
+});
+
+test('the place, the marks npm sets by place and the order of keys may change', async () => {
+  const fields = Object.fromEntries(Object.entries(FIXED).map(([field, [one]]) => [field, one]));
+  const turned = Object.fromEntries(Object.entries(fields).map(([field, value]) => [field, Array.isArray(value) ? value : Object.fromEntries(Object.entries(value as object).reverse())]));
+  assert.notEqual(JSON.stringify(turned), JSON.stringify(fields));
+  const before = { 'node_modules/alpha': entry('alpha', '1.0.0', { ...fields, dev: true }) };
+  for (const marks of [{}, { dev: true }, { optional: true }, { devOptional: true }, { peer: true }]) {
+    assert.deepEqual(await stepFindings(before, { 'node_modules/box/node_modules/alpha': entry('alpha', '1.0.0', { ...turned, ...marks }) }), []);
+  }
+});
+
+test('a step back cannot be hidden by what the lock file says about a package', async () => {
+  // The user no longer admits that it asks for the package.
+  const silent = { ...cipherWith('2.0.1'), 'node_modules/cipher': entry('cipher', '1.0.0') };
+  assert.deepEqual(await stepFindings(cipherWith('2.5.0'), silent), ['node_modules/cipher: cipher 1.0.0 has another "dependencies" than before']);
+  // A nearer copy of the newer version that npm would not install.
+  const decoy = 'node_modules/cipher/node_modules/hash';
+  const hidden = { ...cipherWith('2.0.1'), [decoy]: entry('hash', '2.5.0', { optional: true, os: ['none'] }) };
+  assert.deepEqual(await stepFindings(cipherWith('2.5.0'), hidden), [`${decoy}: hash 2.5.0 has another "os" than before`]);
+});
+
+test('a step back cannot be hidden by a second spelling of a place or a copy beside the usual ones', async () => {
+  // Both versions were there before, so no other rule can notice it.
+  const lookup = (): Promise<Published> => Promise.reject(new Error('asked'));
+  const users = { 'packages/one': { version: '1.0.0', ...ASKS }, 'node_modules/@made/cipher': entry('@made/cipher', '1.0.0', ASKS) };
+  const before = { ...users, 'node_modules/hash': entry('hash', '2.5.0'), 'node_modules/signer/node_modules/hash': entry('hash', '2.0.1') };
+  const run = (after: Folders): Promise<string[]> => lockFindings({ lock: lockWith(after), base: lockWith(before), lookup, now: NOW });
+  // For npm the same folder as node_modules/hash; the later entry counts.
+  for (const place of ['./node_modules/hash', 'x/../node_modules/hash']) {
+    assert.deepEqual(await run({ ...before, [place]: entry('hash', '2.0.1') }), [`${place}: not a place npm installs to`]);
+  }
+  // A newer copy for show, nearer to the user than the one it gets.
+  for (const place of ['packages/node_modules/hash', 'node_modules/@made/node_modules/hash']) {
+    const found = await run({ ...before, 'node_modules/hash': entry('hash', '2.0.1'), [place]: entry('hash', '2.5.0') });
+    assert.ok(found.includes(`${place}: not a place npm installs to`), found.join('\n'));
+  }
+});
+
+test('versions are compared as numbers, with early versions before the final one', async () => {
+  const pairs = [
+    ['1.9.0', '1.10.0'], ['1.0.9', '1.0.10'], ['9.0.0', '10.0.0'], ['1.9.9', '2.0.0'],
+    ['2.0.0-rc.1', '2.0.0'], ['2.0.0-rc.9', '2.0.0-rc.10'], ['1.9.9', '2.0.0-rc.1'], ['2.0.0', '2.0.1-rc.1'],
+    ['2.0.0-alpha.9', '2.0.0-beta.1'], ['2.0.0-rc', '2.0.0-rc.1'], ['2.0.0-9', '2.0.0-10'], ['2.0.0-rc.1', '2.0.0-rc.x'], ['2.0.0-a-b.1', '2.0.0-a-b.2'],
+  ] as const;
+  for (const [lower, higher] of pairs) {
+    assert.deepEqual(await stepFindings(cipherWith(higher), cipherWith(lower)), [gets('cipher@1.0.0', 'hash', lower, higher)], `${higher} to ${lower}`);
+    assert.deepEqual(await stepFindings(cipherWith(lower), cipherWith(higher)), [], `${lower} to ${higher}`);
+  }
+});
+
+test('a version that cannot be compared is a finding, before and after', async () => {
+  for (const odd of ['next', '2.0', '2.0.0.1', '2.0.0-rc..1']) {
+    assert.deepEqual(await stepFindings(cipherWith('2.0.0'), cipherWith(odd)), [`cipher@1.0.0: cannot compare hash ${odd} with 2.0.0`]);
+    assert.deepEqual(await stepFindings(cipherWith(odd), cipherWith('2.0.0')), [`cipher@1.0.0: cannot compare hash 2.0.0 with ${odd}`]);
+  }
+  // Nor may another copy of the user, with a good version, hide it.
+  const second = { 'node_modules/first/node_modules/cipher': entry('cipher', '1.0.0', ASKS) };
+  for (const [top, inner] of [['next', '2.0.0'], ['2.0.0', 'next']] as const) {
+    const after = { ...cipherWith(top), ...second, 'node_modules/first/node_modules/hash': entry('hash', inner) };
+    assert.match((await stepFindings(cipherWith('2.0.0'), after)).join('\n'), /^cipher@1\.0\.0: cannot compare hash /mu, `${top}, ${inner}`);
+  }
+});
+
+test('a wanted step back passes only if all four parts of its entry fit', async () => {
+  const step: Step = { user: 'cipher@1.0.0', name: 'hash', from: '2.5.0', to: '2.0.1' };
+  const finding = [gets('cipher@1.0.0', 'hash', '2.0.1', '2.5.0')];
+  const run = (...lowered: Step[]): Promise<string[]> => stepFindings(cipherWith('2.5.0'), cipherWith('2.0.1'), lowered);
+  assert.deepEqual(await run(step), []);
+  assert.deepEqual(await run(), finding);
+  const wrong: Step[] = [{ ...step, user: 'cipher' }, { ...step, user: 'cipher@1.0.1' }, { ...step, user: 'signer@1.0.0' }, { ...step, name: 'curves' }, { ...step, from: '2.4.0' }, { ...step, to: '2.0.0' }, { ...step, from: '2.0.1', to: '2.5.0' }];
+  for (const other of wrong) assert.deepEqual(await run(other), finding, JSON.stringify(other));
+  // Parts of different entries do not add up to one.
+  assert.deepEqual(await run(...wrong), finding);
+  assert.deepEqual(await run(...wrong, step), []);
+  // The version of the user is the one after the change.
+  for (const [user, count] of [['cipher@1.1.0', 0], ['cipher@1.0.0', 1]] as const) {
+    assert.equal((await stepFindings(cipherWith('2.5.0'), cipherWith('2.0.1', '1.1.0'), [{ ...step, user }])).length, count, user);
+  }
+  // Another user that takes the same step stays a finding.
+  const two = (version: string): Folders => ({ ...cipherWith(version), 'node_modules/signer': entry('signer', '1.0.0', ASKS) });
+  assert.deepEqual(await stepFindings(two('2.5.0'), two('2.0.1'), [step]), [gets('signer@1.0.0', 'hash', '2.0.1', '2.5.0')]);
+});
+
+test('every wanted step back names a user, a package and two versions', () => {
+  for (const step of LOWERED) {
+    assert.deepEqual(Object.keys(step).sort(), ['from', 'name', 'to', 'user']);
+    assert.match(step.user, /^(?:top folder|packages\/[a-z-]+|(?:@[\w.~-]+\/)?[\w.~-]+@\d+\.\d+\.\d+\S*)$/u);
+    assert.match(step.name, /^(?:@[\w.~-]+\/)?[\w.~-]+$/u);
+    for (const version of [step.from, step.to]) assert.match(version, /^\d+\.\d+\.\d+\S*$/u);
+  }
+});
+
+test('without a state before, no step back is looked for', async () => {
+  assert.deepEqual(await lockFindings({ lock: lockWith(cipherWith('2.0.1')), base: undefined, lookup: () => Promise.resolve(OLD), now: NOW }), []);
+  assert.deepEqual(await lockFindings({ lock: lockWith(cipherWith('next')), base: undefined, lookup: () => Promise.resolve(OLD), now: NOW }), []);
 });
 
 test('.npmrc holds all settings and no others', () => {
