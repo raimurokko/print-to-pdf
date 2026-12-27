@@ -18,7 +18,7 @@ import { cacheFolder, loadFilterSet, type FilterSet } from './adblock.ts';
 import { capturePageAt, launchChrome } from './browser.ts';
 import { parseLinkList } from './link-list.ts';
 import { buildPdfA3, settlePdfA2 } from './pdfa.ts';
-import { findValidator, type Validator } from './validate.ts';
+import { findValidator, type PdfStays, type Validator } from './validate.ts';
 import { syncClock, TIME_SOURCES } from './timesync.ts';
 import { loadExtractor } from './extractor.ts';
 import { captureFolders, checkFolder, type CaptureSource } from './check.ts';
@@ -380,6 +380,17 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
     if (incomplete) writeSync(2, `${m.caseStopIncomplete(target)}\n`);
     if (left.length > 0) writeSync(2, `${m.caseStopLeft(target, left)}\n`);
   };
+  // What: Names a private folder of the PDF/A check that could not be
+  //   removed.
+  // Why: Every command that checks PDFs says it the same way; on a stop
+  //   signal the process ends right after, so it is then written at once.
+  // Security/quality: An unencrypted copy of a PDF may be in it, so it is
+  //   never passed over in silence; only its path and the reason are shown.
+  const pdfStays: PdfStays = (folder, error, stopped) => {
+    const text = m.pdfCopyLeft(folder, (error as NodeJS.ErrnoException).code ?? reason(error, ''));
+    if (stopped) writeSync(2, `${text}\n`);
+    else io.err(text);
+  };
   if (options.help) {
     io.out(m.usage);
     return EXIT.ok;
@@ -531,7 +542,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       let validator: Validator = { kind: 'none', label: '', check: () => Promise.resolve('error' as const) };
       if (options.pdfaCheck === 'off') io.out(m.checkOff);
       else {
-        validator = await findValidator(options.pdfaCheck);
+        validator = await findValidator(options.pdfaCheck, pdfStays);
         io.out(validator.kind === 'none' ? m.checkMissing : m.checkReady(validator.label));
       }
       return runCaseReport(
@@ -1467,7 +1478,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       emit('error', { code: 'usage', message: m.noFolders(target) });
       return EXIT.usage;
     }
-    const checker = options.pdfaCheck === 'off' ? undefined : await findValidator(options.pdfaCheck);
+    const checker = options.pdfaCheck === 'off' ? undefined : await findValidator(options.pdfaCheck, pdfStays);
     const withPdfA = checker !== undefined && checker.kind !== 'none';
     if (!withPdfA) io.out(options.pdfaCheck === 'off' ? m.checkOff : m.checkMissing);
     io.out(m.validating(folders.length, withPdfA));
@@ -1731,15 +1742,16 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
       // Plain working folders older than an hour are most likely left by a
       // run that was cut short (a run still going would be younger).
       const old: string[] = [];
-      for (const n of (await readdir(tmpdir()).catch(() => [] as string[])).filter((x) => /^ptp-(work|rekey|case|verify)-/u.test(x))) {
+      for (const n of (await readdir(tmpdir()).catch(() => [] as string[])).filter((x) => /^ptp-(work|rekey|case|verify|verapdf)-/u.test(x))) {
         const full = join(tmpdir(), n);
-        // Empty folders (from a run that stopped before capturing) go quietly.
-        if ((await readdir(full).catch(() => ['?'])).length === 0) {
-          await rm(full, { recursive: true, force: true });
-          continue;
-        }
+        const empty = (await readdir(full).catch(() => ['?'])).length === 0;
         const age = await stat(full).then((x) => Date.now() - x.mtimeMs, () => 0);
-        if (age > 60 * 60 * 1000) old.push(full);
+        if (age <= 60 * 60 * 1000) continue;
+        // Empty folders (from a run that stopped before capturing) go quietly,
+        // but only old ones: a young one may belong to another run that has
+        // not written into it yet and could not save its pages without it.
+        if (empty) await rm(full, { recursive: true, force: true });
+        else old.push(full);
       }
       if (old.length > 0) io.err(m.plainLeftovers(old.join(', ')));
       folder = await mkdtemp(join(tmpdir(), 'ptp-work-'));
@@ -1770,7 +1782,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
   if (options.pdfaCheck === 'off') {
     io.out(m.checkOff);
   } else {
-    validator = await findValidator(options.pdfaCheck);
+    validator = await findValidator(options.pdfaCheck, pdfStays);
     io.out(validator.kind === 'none' ? m.checkMissing : m.checkReady(validator.label));
   }
 
