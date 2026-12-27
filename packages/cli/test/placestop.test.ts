@@ -46,7 +46,7 @@ const original = (state: Record<string, string>): Record<string, string> => Obje
 /** Shows that the new case stays whole and that the original has no note, which is said (test helper). */
 async function placed(r: Stopped, p: Place, state: Record<string, string>, lang: 'de' | 'en'): Promise<void> {
   assert.deepEqual([r.code, r.signal], [130, null], r.err);
-  await p.finished('stopped after placing');
+  await p.finished(`stopped after placing, said: ${r.err}`);
   assert.deepEqual(original(p.state()), original(state), 'the original is as before');
   if (p.command !== 'rekey') return;
   assert.match(r.err, lang === 'de' ? /(?:alten? Akte|Original)/u : /(?:old case|original)/iu, 'the missing note is said');
@@ -89,7 +89,7 @@ describe('a stop signal while a case is placed', () => {
         if (name === 'place-done') return placed(r, p, state, 'en');
         if (name !== 'place-noted') return takenBack(r, p, state, 'everything is as before');
         assert.equal(r.code, 130, r.err);
-        await p.finished('stopped after the note');
+        await p.finished(`stopped after the note, said: ${r.err}`);
         assert.equal(sealLines(p.original), sealLines(bases.locked) + 2, 'the note is there');
       });
     });
@@ -100,7 +100,7 @@ describe('a stop signal while a case is placed', () => {
       const p = await place('rekey');
       const r = await p.stop({ lang, holdPoint: 'place-noted' });
       assert.equal(r.code, 130, r.err);
-      await p.finished('stopped after the note');
+      await p.finished(`stopped after the note, said: ${r.err}`);
       assert.equal(sealLines(p.original), sealLines(bases.locked) + 2, 'the note is there');
       for (const text of [r.out, r.err]) assert.doesNotMatch(p.words(text), lang === 'de' ? /fehlt|nicht im Protokoll/u : /no note|not in its log|missing/u);
     });
@@ -121,7 +121,7 @@ describe('a stop signal while a case is placed', () => {
    */
   async function told(r: Stopped, p: Place, lang: 'de' | 'en', noteMissing: boolean): Promise<void> {
     assert.deepEqual([r.code, r.signal], [130, null], r.err);
-    await p.finished('stopped after placing');
+    await p.finished(`stopped after placing, said: ${r.err}`);
     const print = (await checkSeal(p.target)).signature?.fingerprint ?? '';
     assert.match(print, /^ptp-fp1-/u);
     assert.ok(r.err.includes(p.target), `the new case is named: ${r.err}`);
@@ -178,7 +178,7 @@ describe('a stop signal while a case is placed', () => {
       const late = await place(command);
       const r = await late.stop({ lang, holdLater: 'end' });
       assert.doesNotMatch(r.out + r.err, stopped);
-      await late.finished('stopped after the end');
+      await late.finished(`stopped after the end, said: ${r.err}`);
       const p = await place(command);
       const usual = await p.run({ lang });
       assert.equal(usual.code, 0, usual.err);
@@ -311,7 +311,7 @@ describe('a stop signal while a case is placed', () => {
       const acts = [{ at: 'place-ready', act: putNewer(bases.newer.role, p) }, ...(at === 'tidying' ? [MUCH_PLAIN_TEXT] : [])];
       const r = await p.stop({ lang, acts, ...(at === 'place-done' ? { holdPoint: at } : { holdLater: at }), ...(lockFails === undefined ? {} : { lockFails }) });
       assert.deepEqual([r.code, r.signal], [130, null], r.err);
-      await p.finished('stopped after placing');
+      await p.finished(`stopped after placing, said: ${r.err}`);
       const m = cliMessages(lang);
       const print = (await checkSeal(p.original)).signature?.fingerprint ?? '';
       const [start = '', rest = ''] = m.rekeyOriginalChanged(p.original, '<detail>', print).split('<detail>');
@@ -329,7 +329,7 @@ describe('a stop signal while a case is placed', () => {
       const r = await p.stop({ lang, signalComparing: true, acts: [{ at: 'place-ready', act: putNewer(bases.newer.role, p) }] });
       assert.match(r.out, /^at comparing$/mu, 'the signal came at that moment');
       assert.equal(r.code, 130, r.err);
-      await p.finished(lang);
+      await p.finished(`${lang}, said: ${r.err}`);
       assert.ok(r.err.includes(cliMessages(lang).rekeyNotCompared(p.original)), r.err);
     });
   });
@@ -341,7 +341,7 @@ describe('a stop signal while a case is placed', () => {
     const p = await place('rekey');
     const r = await p.stop({ acts: [{ at: 'place-noted', act: { kind: 'append', path: join(p.original, 'seal.jsonl'), text: '{"a line":"of the next step"}\n' } }], holdLater: 'tidied' });
     assert.equal(r.code, 130, r.err);
-    await p.finished('stopped after the note');
+    await p.finished(`stopped after the note, said: ${r.err}`);
     assert.doesNotMatch(r.err, /has no note|not compared|Do not delete/u);
   });
 
