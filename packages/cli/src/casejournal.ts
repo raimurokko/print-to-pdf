@@ -9,14 +9,15 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync, renameSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { lstat, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CASE_FILE } from '@print-to-pdf/core';
 import { onSignal } from './cleanup.ts';
+import { refuseIncomplete } from './caseplace.ts';
 import { freeLock, type LockFs, NODE_LOCK_FS, takeLock } from './filelock.ts';
-import { checkSignatures, SIGNATURES, signState, stampHashes, type SigningInfo } from './casesign.ts';
+import { checkSignatures, SIGNATURES, signStatement, stampHashes, statementText, storeStatement, type SignedStatement, type SigningInfo } from './casesign.ts';
 import { CASE_RECIPIENT, CryptError, KEYS, LOCK_FILE, PENDING_FILE, type Pending, RECIPIENTS, SEAL_FILE, SIGNING_AGE, STALE_LOCK_MS, type SealLine, sha, linesOf } from './caseformat.ts';
 
 /**
@@ -38,26 +39,61 @@ export async function replaceSeal(dir: string, before: readonly string[], after:
     await rm(tmp, { force: true });
     throw new CryptError('broken', 'the case changed meanwhile; please try again');
   }
-  await rename(tmp, join(dir, SEAL_FILE));
+  // In one go: a step for a stop signal that looks at the seal then sees
+  // what really is there, not a rename still under way.
+  renameSync(tmp, join(dir, SEAL_FILE));
   if ((await readFile(join(dir, SEAL_FILE), 'utf8')) !== text) throw new CryptError('broken', 'the case changed meanwhile; please check it');
 }
 
 /**
  * What: Writes a signature, runs the step it belongs to, and removes the
- *   signature again if the step fails.
- * Why: A signature for a line that never got into the seal must not stay.
- * Security/quality: Removes only the file it wrote itself.
+ *   signature again if the step fails and its line is not in the seal.
+ * Why: A signature for a line that never got into the seal must not stay;
+ *   but a line in the seal without its signature makes the case invalid.
+ * Security/quality: Removes only the file it wrote itself (see
+ *   removeUnusedSignature).
  *   Call only inside withCaseLock (which first finishes a step cut short).
  */
-export async function signedStep<T>(dir: string, statement: Parameters<typeof signState>[1], secretKey: string, step: () => Promise<T>): Promise<T> {
-  await signState(dir, statement, secretKey);
+export async function signedStep<T>(dir: string, statement: Parameters<typeof signStatement>[0], secretKey: string, step: () => Promise<T>): Promise<T> {
+  return preparedStep(dir, signStatement(statement, secretKey), step);
+}
+
+/**
+ * What: signedStep with a statement that was signed before.
+ * Why: Signing takes seconds; what is prepared before the lock is taken is
+ *   only written under it.
+ * Security/quality: The same rules as signedStep. The caller makes sure
+ *   that the case is still in the state the statement was made for.
+ */
+export async function preparedStep<T>(dir: string, signed: SignedStatement, step: () => Promise<T>): Promise<T> {
+  await storeStatement(dir, signed);
   try {
     return await step();
   } catch (error) {
     // Once a journal is in place the signature belongs to it.
-    if (!(await stat(join(dir, PENDING_FILE)).then(() => true, () => false))) await rm(join(dir, SIGNATURES, `${statement.seq}.json`), { force: true });
+    if (!(await stat(join(dir, PENDING_FILE)).then(() => true, () => false))) await removeUnusedSignature(dir, signed);
     throw error;
   }
+}
+
+/**
+ * What: Removes the signature of a failed step, but only if the seal can be
+ *   read, does not have the step's line, and the file is still the one this
+ *   step wrote.
+ * Why: A step can fail after its line got into the seal (reading it back
+ *   fails, or another program adds a line at once), and another program may
+ *   have put a signature of the same number there.
+ * Security/quality: In doubt the file stays: a signature for a line that is
+ *   not there is ignored, while a missing one makes the case invalid. The
+ *   line is found by its hash, which the statement holds. Never throws, so
+ *   the reason of the failure is not lost.
+ */
+async function removeUnusedSignature(dir: string, signed: SignedStatement): Promise<void> {
+  const { seq, sealLineSha256 } = signed.statement;
+  const file = join(dir, SIGNATURES, `${seq}.json`);
+  const seal = await readFile(join(dir, SEAL_FILE), 'utf8').catch(() => undefined);
+  if (seal === undefined || sha(linesOf(seal)[seq - 1] ?? '') === sealLineSha256) return;
+  if ((await readFile(file, 'utf8').catch(() => undefined)) === statementText(signed)) await rm(file, { force: true }).catch(() => undefined);
 }
 
 /**
@@ -243,34 +279,40 @@ async function finishPending(dir: string, fingerprint?: string): Promise<'none' 
  *   this computer and a process that no longer runs, otherwise after 15
  *   minutes, so a crash never blocks the case for long. A step cut short is
  *   finished or dropped from its journal by the next run. The seal is
- *   still compared before it is replaced, as a second guard.
+ *   still compared before it is replaced, as a second guard. A case that
+ *   is marked as unfinished is refused before anything is written.
  */
 async function withCaseLockRaw<T>(dir: string, work: () => Promise<T>, fs: LockFs = NODE_LOCK_FS): Promise<T> {
+  await refuseIncomplete(dir);
   const lock = join(dir, LOCK_FILE);
   const body = `${JSON.stringify({ pid: process.pid, host: hostname(), at: new Date().toISOString(), id: randomUUID() })}\n`;
-  await takeLock(fs, lock, body, 0o644, async (tries) => {
-    // Never followed: a link or folder in its place is refused; a stale
-    // lock is removed and created anew, exclusively.
-    const info = await lstat(lock).catch(() => undefined);
-    if (info !== undefined && !info.isFile()) throw new CryptError('broken', `${LOCK_FILE} is not a plain file`);
-    if (info !== undefined && (Date.now() - info.mtimeMs >= STALE_LOCK_MS || (await heldByDeadProcess(lock)))) return true;
-    // Gone since the try to create it: try again, but remove nothing, as
-    // the next lock there belongs to another run.
-    if (info === undefined && tries <= 200) return false;
-    // A lock another run may still hold is no fault of the case: its own
-    // reason lets the message say so plainly instead of blaming the case.
-    throw new CryptError('locked', LOCK_FILE);
-  });
   // On a stop signal the lock goes too, but only while it is still this
-  // run's own (never another run's that took it over).
+  // run's own (never another run's that took it over). Registered before it
+  // is made, so there is no moment in which it would stay.
   const forget = onSignal(() => {
     if (readFileSync(lock, 'utf8') === body) rmSync(lock, { force: true });
   });
   try {
-    return await work();
+    await takeLock(fs, lock, body, 0o644, async (tries) => {
+      // Never followed: a link or folder in its place is refused; a stale
+      // lock is removed and created anew, exclusively.
+      const info = await lstat(lock).catch(() => undefined);
+      if (info !== undefined && !info.isFile()) throw new CryptError('broken', `${LOCK_FILE} is not a plain file`);
+      if (info !== undefined && (Date.now() - info.mtimeMs >= STALE_LOCK_MS || (await heldByDeadProcess(lock)))) return true;
+      // Gone since the try to create it: try again, but remove nothing, as
+      // the next lock there belongs to another run.
+      if (info === undefined && tries <= 200) return false;
+      // A lock another run may still hold is no fault of the case: its own
+      // reason lets the message say so plainly instead of blaming the case.
+      throw new CryptError('locked', LOCK_FILE);
+    });
+    try {
+      return await work();
+    } finally {
+      await freeLock(fs, lock, body);
+    }
   } finally {
     // Unregistered last, so a stop while waiting to free it is covered.
-    await freeLock(fs, lock, body);
     forget();
   }
 }

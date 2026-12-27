@@ -5,6 +5,7 @@
  *   as arguments and printed as plain text; nothing is interpreted.
  */
 import type { CaptureNote, CaseProofProblem, Locale, NetworkEvidence, PlannedProtection, ProtectionLevel, TdmEvidence } from '@print-to-pdf/core';
+import type { LeftOver } from './caseplace.ts';
 
 /** Texts of the command-line tool. */
 /**
@@ -121,7 +122,7 @@ export interface CliMessages {
   readonly directPathRisk: string;
   readonly plainShareWritten: (file: string) => string;
   readonly caseResealed: (dir: string, count: number) => string;
-  readonly caseRekeyed: (from: string, to: string, members: number) => string;
+  readonly caseRekeyed: (from: string, to: string, members: number, mayDelete: boolean) => string;
   readonly caseKeyFilesWritten: (file: string, publicFile: string, kind: string) => string;
   readonly keyProblem: (reason: 'no-mceliece' | 'mceliece-failed' | 'bad-key' | 'no-way', detail: string) => string;
   readonly highRiskNeedsCase: string;
@@ -174,7 +175,7 @@ export interface CliMessages {
   readonly caseOpenedPlain: (target: string, members: number) => string;
   readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseKeyWritten: (file: string, recipient: string) => string;
-  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'temp-folder', detail: string) => string;
+  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'original-changed' | 'shares-inside' | 'shares-folder' | 'target-inside' | 'temp-folder', detail: string) => string;
   readonly destroyStamped: (time: string) => string;
   readonly destroyStampFailed: string;
   readonly destroyUnfinished: string;
@@ -186,7 +187,7 @@ export interface CliMessages {
   readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
-  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'special-file' | 'storage-findings' | 'move-failed' | 'foreign-left' | 'unmarked' | 'marker-unknown', detail: string) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'special-file' | 'storage-findings' | 'move-failed' | 'work-changed' | 'foreign-left' | 'unmarked' | 'marker-unknown', detail: string) => string;
   readonly plainSignProblem: (reason: 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase', detail: string) => string;
   readonly plainSigned: (fingerprint: string, seq: number, created: boolean) => string;
   readonly caseDeviceAdded: (seq: number, fingerprint: string) => string;
@@ -217,6 +218,17 @@ export interface CliMessages {
   readonly caseEventNotStamped: string;
   /** "case rekey" on a case that cannot take a signed line. */
   readonly rekeyOldNotRecorded: string;
+  readonly rekeyOldNotWritable: (dir: string, code: string) => string;
+  readonly rekeyOldFailed: (dir: string, detail: string) => string;
+  /** "fingerprint": that of the old case; without one this device cannot rekey it a second time, so nothing of that is advised. */
+  readonly rekeyOriginalChanged: (dir: string, detail: string, fingerprint?: string) => string;
+  readonly rekeyNotCompared: (dir: string) => string;
+  /** "withoutNote": the original of a rekeyed case that has no note; "rekeyed": the device may know an older fingerprint. */
+  readonly caseDoneStopped: (made: { readonly target: string; readonly fingerprint: string; readonly plainShares: readonly string[]; readonly rekeyed: boolean; readonly withoutNote?: string }) => string;
+  readonly encryptNotPlaced: (detail: string) => string;
+  /** The private folder with the plain case could not be removed after "case init", "case encrypt" or "case rekey". */
+  readonly plainTextLeft: (folder: string, why: string) => string;
+  readonly encryptLeft: (left: LeftOver, stopped: boolean) => string;
   readonly caseSignatures: (fingerprint: string, signedUpTo: number, unsignedAfter: number) => string;
   readonly caseSignatureProblem: (text: string) => string;
   /** A storage file finding with its kind, without indentation (for refusals). */
@@ -650,7 +662,7 @@ const de: CliMessages = {
   destroyUnfinished: 'Das Löschen wurde nicht beendet (oder Schlüssel sind zurückgekehrt, z. B. aus einer Sicherung). „case destroy“ mit derselben Bestätigung beendet es.',
   caseResealed: (dir, count) =>
     count === 0 ? `Akte ${dir}: Alle Dateien lassen sich schon mit dem Akten-Schlüssel öffnen; nichts zu tun.` : `Akte ${dir}: ${count} Datei(en) zusätzlich mit dem Akten-Schlüssel umschlagen. Der Akten-Schlüssel öffnet jetzt alles rein symmetrisch.`,
-  caseRekeyed: (from, to, members) => `Akte neu verschlüsselt nach ${to} (${members} Beleg(e)). Die alte Akte in ${from} bleibt unverändert; löschen Sie sie, wenn die neue geprüft ist.`,
+  caseRekeyed: (from, to, members, mayDelete) => `Akte neu verschlüsselt nach ${to} (${members} Beleg(e)). ${mayDelete ? `Die alte Akte in ${from} bleibt unverändert; löschen Sie sie, wenn die neue geprüft ist.` : `Behalten Sie die alte Akte in ${from}.`}`,
   plainShareWritten: (file) => `Teilschlüssel (Klartext, nur für Sie lesbar) in ${file}. Bitte außerhalb jedes Rechners weitergeben (Papier, Stick) und die Datei danach löschen.`,
   caseKeyFilesWritten: (file, pub, kind) =>
     [`Neuer Schlüssel (${kind}) gespeichert in ${file} (nur für Sie lesbar).`, 'Bitte an einem sicheren Ort aufbewahren (z. B. verschlüsselter Stick) – die Datei ist zu groß für manche Schlüsselbunde.', `Öffentlicher Empfänger zum Weitergeben (für --recipient): ${pub}`].join('\n'),
@@ -728,6 +740,10 @@ const de: CliMessages = {
       'register-working-copy': `Das ist eine geöffnete Arbeitskopie mit Zeilen im Geräte-Register (Ereignis ${detail}). Nur die verschlüsselte Akte, aus der sie stammt, kann diese Zeilen bestätigen. Nichts wurde verschlüsselt. Die verschlüsselte Akte mit „case rekey“ neu verschlüsseln; Änderungen in der Arbeitskopie gehen dabei nicht mit.`,
       'register-not-anchored': `Die Akte ist signiert und hat ein Geräte-Register, aber dieses Gerät kennt ihren Fingerabdruck nicht als geprüft: ${detail}. Der Schlüssel könnte von jemand anderem stammen. Nichts wurde verschlüsselt. Bitte den Fingerabdruck auf sicherem Weg vergleichen (z. B. am Telefon) und dann angeben: --case-fingerprint …`,
       'temp-folder': `Der Ordner für temporäre Dateien ist voll oder lässt sich nicht beschreiben: ${detail}. Nichts wurde verschlüsselt. Bitte dort Platz schaffen (bis zur doppelten Größe der Akte) oder mit der Variable TMPDIR (Windows: TEMP) einen anderen privaten Ordner wählen.`,
+      'shares-inside': `Teilschlüssel dürfen nicht in der Akte liegen, sonst geben Sie sie mit der Akte weiter: ${detail}. Es wurde nichts angelegt. Bitte bei --shares-out einen Ordner außerhalb der Akte wählen. Liegt er schon außerhalb, legen Sie ihn vorher selbst an und starten Sie neu.`,
+      'shares-folder': `Der Ordner für Teilschlüssel ist nicht nutzbar: ${detail}. Entweder ist es kein Ordner, oder es lässt sich nicht feststellen, wo er wirklich liegt. Bitte bei --shares-out einen anderen Ordner angeben, mit seinem gewöhnlichen Pfad.`,
+      'target-inside': `Die neue Akte darf nicht in der bisherigen liegen: ${detail}. Wer die bisherige später löscht oder vernichtet, würde die neue mit verlieren. Es wurde nichts angelegt. Bitte einen Ordner außerhalb wählen, mit seinem gewöhnlichen Pfad.`,
+      'original-changed': `Während des Umschlüsselns hat sich im Original etwas geändert: ${detail}. Es wurde keine neue Akte angelegt. Bitte ansehen und dann erneut starten, damit nichts fehlt.`,
       'changed-meanwhile': 'Die Akte wurde während des Prüfens geändert. Nichts wurde verschlüsselt. Bitte erneut versuchen.',
       'device-findings': `Die Akte hat Gerätebefunde und wird darum nicht verschlüsselt (in der verschlüsselten Akte wären sie nur mit Schlüssel zu sehen): ${deDeviceFinding(detail)}. Lassen sich die Befunde nicht beheben (z. B. Zeilen eines gestohlenen Geräts nach seiner Sperre), mit --despite-device-findings verschlüsseln: Dann steht ihre Zahl sichtbar im Siegel.`,
       'pin-store': `Die Datei mit den gemerkten Fingerabdrücken ist beschädigt: ${detail}. Bitte prüfen oder löschen (dann gilt jede Akte wieder als erster Kontakt).`,
@@ -766,6 +782,7 @@ const de: CliMessages = {
       incomplete: `Dieser Ordner ist als unfertig markiert (.incomplete): Dort schreibt gerade ein anderer Lauf, oder ein Lauf wurde hart beendet bzw. konnte nicht zurückgenommen werden. Er zählt nicht als Akte. Läuft dort nichts mehr, löschen Sie die Markierung .incomplete und was das Werkzeug dort angelegt hat (oder den ganzen Ordner, wenn er nur dafür da war), oder nehmen Sie einen neuen Ordner: ${detail}`,
       'storage-findings': `In der Ablage der Akte liegen Dateien, die zu keiner Zeile gehören oder die dieses Werkzeug dort nicht schreibt. Solange das so ist, nimmt die Akte nichts mehr an, damit so eine Datei nie wie ein Teil einer späteren Zeile aussieht. Die Akte bleibt lesbar und prüfbar; case check zeigt jede Datei mit ihrer Art. Weiterarbeiten können Sie in einer neuen Akte (case init), in der eine Notiz auf diese verweist. Betroffen: ${deLabels(detail)}`,
       'move-failed': `Umzug bzw. Öffnen ist gescheitert (z. B. keine Schreibrechte oder Laufwerk voll). Was das Werkzeug im Ziel abgelegt hatte, wurde zurückgenommen: ${detail}`,
+      'work-changed': `Während des Laufs hat ein anderes Programm etwas im Arbeitsordner des Werkzeugs geändert: ${detail}. Die Akte wurde nicht abgelegt. Der Arbeitsordner wurde mit allem darin gelöscht, Teilschlüssel auch. Bitte noch einmal starten.`,
       'foreign-left': `Umzug bzw. Öffnen ist gescheitert. Das Werkzeug hat zurückgenommen, was sicher von ihm stammt. Bei diesen Einträgen ist das nicht sicher (von jemand anderem angelegt, seitdem geändert oder nicht lesbar); sie bleiben deshalb liegen: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen.`,
       unmarked: `Umzug bzw. Öffnen ist gescheitert, und das Zurücknehmen ist nicht ganz gelungen. Achtung: Die Markierung .incomplete fehlt und ließ sich nicht neu anlegen: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Andere Befehle erkennen den Ordner vielleicht nicht als unfertig. Benutzen Sie ihn nicht als Akte, und räumen Sie ihn auf.`,
       'marker-unknown': `Umzug bzw. Öffnen ist gescheitert, und das Zurücknehmen ist nicht ganz gelungen. Achtung: Ob die Markierung .incomplete da ist, konnte nicht geprüft werden: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Fehlt sie, erkennen andere Befehle den Ordner nicht als unfertig. Benutzen Sie ihn nicht als Akte, und räumen Sie ihn auf.`,
@@ -801,6 +818,27 @@ const de: CliMessages = {
   caseOpenNotRecorded: (why, oldFormat) => oldFormat ? 'WARNUNG Das Öffnen steht nicht im Protokoll der Akte. Das Format der Akte (Version 0.18) nimmt keine Einträge auf. Ob jemand die Akte ausgetauscht hat, ist nicht zu erkennen. Vergleichen Sie zuerst den Inhalt mit einer vertrauenswürdigen Kopie. Danach „case rekey“ nutzen: Das bringt die Akte in das neue Format und signiert, was jetzt darin steht.' : `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
   caseEventNotStamped: 'HINWEIS Dieses Ereignis einer verschlüsselten Akte hat keinen eigenen Zeitstempel. Es ist durch die Signatur der Akte geschützt; der Zeitstempel des nächsten Belegs liegt danach.',
   rekeyOldNotRecorded: 'HINWEIS Die alte Akte ist älter oder hat keinen Signaturschlüssel; dort steht die Neu-Verschlüsselung nicht im Protokoll. Die neue Akte vermerkt sie.',
+  rekeyOldNotWritable: (dir, code) => `HINWEIS Das Original lässt sich nicht beschreiben (${code}): ${dir}. Dort steht die Neu-Verschlüsselung nicht im Protokoll. Die neue Akte ist fertig und vermerkt sie.`,
+  rekeyOldFailed: (dir, detail) => `HINWEIS Der Vermerk im Original ist gescheitert (${detail}): ${dir}. Dort steht die Neu-Verschlüsselung nicht im Protokoll. Die neue Akte ist fertig und vermerkt sie.`,
+  rekeyOriginalChanged: (dir, detail, fingerprint) => `WARNUNG Während des Umschlüsselns hat sich in der alten Akte etwas geändert, oder sie war danach nicht mehr lesbar: ${detail}. In der neuen Akte kann etwas fehlen. Löschen Sie die alte Akte nicht: ${dir}. Bitte ansehen.${fingerprint === undefined ? '' : ` Warten Sie, bis kein anderes Programm mehr in sie schreibt. Sind neue Erfassungen dazugekommen, bestätigen Sie diese zuerst mit 'case sign'. Dann noch einmal in einen neuen Ordner umschlüsseln. Geben Sie bei beiden Befehlen den Fingerabdruck der alten Akte an: --case-fingerprint ${fingerprint}`}`,
+  rekeyNotCompared: (dir) => `WARNUNG Die alte Akte wurde danach nicht noch einmal verglichen. Vielleicht ist inzwischen etwas Neues in ihr, das in der neuen Akte fehlt. Löschen Sie die alte Akte nicht: ${dir}`,
+  caseDoneStopped: ({ target, fingerprint, plainShares, rekeyed, withoutNote }) =>
+    [
+      `Abgebrochen. Die neue Akte ist fertig und bleibt: ${target}. Ihr Fingerabdruck: ${fingerprint}. Dieses Gerät hat ihn vielleicht noch nicht gespeichert; prüfen Sie die neue Akte mit --case-fingerprint${rekeyed ? ' und --replace-pin' : ''}.`,
+      ...(plainShares.length === 0 ? [] : [`Teilschlüssel liegen hier: ${plainShares.join(', ')}.`]),
+      ...(withoutNote === undefined ? [] : [`Im Original fehlt der Vermerk zur Neu-Verschlüsselung: ${withoutNote}`]),
+    ].join(' '),
+  encryptNotPlaced: (detail) => `Die verschlüsselte Akte konnte nicht abgelegt werden (z. B. keine Schreibrechte oder Laufwerk voll): ${detail}. Alles aus diesem Lauf wurde zurückgenommen, auch Teilschlüssel.`,
+  plainTextLeft: (folder, why) => `ACHTUNG Ein privater Zwischenordner ließ sich nicht löschen (${why}). Darin kann Ihre Akte unverschlüsselt liegen. Bitte löschen Sie ihn selbst: ${folder}`,
+  encryptLeft: ({ target, left, beside, marker }, stopped) =>
+    [
+      `${stopped ? 'Abgebrochen.' : 'Die verschlüsselte Akte konnte nicht abgelegt werden.'} Das Zurücknehmen ist nicht ganz gelungen.`,
+      ...(left.length === 0 ? [] : [`Diese Einträge in ${target} stammen nicht sicher vom Werkzeug und bleiben liegen: ${left.join(', ')}.`]),
+      ...(beside.length === 0 ? [] : [`Achtung: In diesen Dateien kann ein Teilschlüssel im Klartext stehen. Sie wurden seitdem geändert oder verschoben oder ließen sich nicht löschen: ${beside.join(', ')}. Bitte ansehen und selbst löschen.`]),
+      marker === 'there'
+        ? `Die Markierung .incomplete bleibt, und die case-Befehle lehnen diesen Ordner ab: ${target}. Entfernen Sie ihn vor einem neuen Versuch selbst (oder nur die Markierung und was das Werkzeug dort angelegt hat), oder nehmen Sie einen neuen Ordner.`
+        : `Achtung: ${marker === 'missing' ? 'Die Markierung .incomplete fehlt und ließ sich nicht neu anlegen' : 'Ob die Markierung .incomplete da ist, konnte nicht geprüft werden'}: ${target}. Benutzen Sie diesen Ordner nicht als Akte, und räumen Sie ihn vor einem neuen Versuch selbst auf.`,
+    ].join(' '),
   caseSignatures: (fp, upTo, after) => `Signatur der Akte: gültig bis Ereignis ${upTo}${after > 0 ? `; danach ${after} Ereignis(se) ohne Signatur (bestätigen mit case sign)` : ''}. Fingerabdruck ${fp}`,
   caseSignatureProblem: (text) => `FEHLER  Signatur der Akte: ${deSignatureFinding(text)}`,
   storageFinding: (kind, file) => `${kind === 'strange' ? 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt' : 'Ablage (OCFL), Datei, die zu keiner Zeile gehört'}: ${deLabels(file)}`,
@@ -1201,7 +1239,7 @@ const en: CliMessages = {
   destroyUnfinished: 'The destruction did not finish (or keys came back, for example from a backup). Running "case destroy" with the same confirmation finishes it.',
   caseResealed: (dir, count) =>
     count === 0 ? `Case ${dir}: every file already opens with the case key; nothing to do.` : `Case ${dir}: ${count} file(s) now also sealed to the case key. The case key now opens everything purely symmetrically.`,
-  caseRekeyed: (from, to, members) => `Case encrypted anew into ${to} (${members} capture(s)). The old case in ${from} is left as it is; delete it once the new one is checked.`,
+  caseRekeyed: (from, to, members, mayDelete) => `Case encrypted anew into ${to} (${members} capture(s)). ${mayDelete ? `The old case in ${from} is left as it is; delete it once the new one is checked.` : `Keep the old case in ${from}.`}`,
   plainShareWritten: (file) => `Key share (plain, only you can read it) in ${file}. Please pass it on outside any computer (paper, stick), then delete the file.`,
   caseKeyFilesWritten: (file, pub, kind) =>
     [`New key (${kind}) saved in ${file} (only you can read it).`, 'Please keep it in a safe place (for example an encrypted stick) – the file is too large for some keychains.', `Public recipient to pass on (for --recipient): ${pub}`].join('\n'),
@@ -1279,6 +1317,10 @@ const en: CliMessages = {
       'register-working-copy': `This is an opened working copy with device register lines (event ${detail}). Only the encrypted case it came from can confirm them. Nothing was encrypted. Encrypt the encrypted case again with "case rekey"; changes made in the working copy do not go along.`,
       'register-not-anchored': `The case is signed and has a device register, but this device does not know its fingerprint as verified: ${detail}. The key could be someone else's. Nothing was encrypted. Please compare the fingerprint over a safe channel (for example by phone) and then give it: --case-fingerprint …`,
       'temp-folder': `The folder for temporary files is full or cannot be written: ${detail}. Nothing was encrypted. Please free some space there (up to twice the size of the case) or choose another private folder with the variable TMPDIR (Windows: TEMP).`,
+      'shares-inside': `Key shares must not lie in the case, or you pass them on with it: ${detail}. Nothing was made. Please choose a folder outside the case for --shares-out. If it is outside already, make it yourself first and start again.`,
+      'shares-folder': `The folder for key shares cannot be used: ${detail}. Either it is not a folder, or it cannot be told where it really is. Please give another folder for --shares-out, by its usual path.`,
+      'target-inside': `The new case must not lie in the old one: ${detail}. Whoever deletes or destroys the old one later would lose the new one with it. Nothing was made. Please choose a folder outside of it, by its usual path.`,
+      'original-changed': `Something changed in the original while it was being rekeyed: ${detail}. No new case was made. Please look at it and then start again, so nothing is missing.`,
       'changed-meanwhile': 'The case changed while it was being checked. Nothing was encrypted. Please try again.',
       'device-findings': `The case has device findings and is therefore not encrypted (inside the encrypted case they could only be seen with a key): ${detail}. If they cannot be fixed (e.g. lines a stolen device signed after its revocation), encrypt with --despite-device-findings: their number is then shown in the seal.`,
       'pin-store': `The file with the stored fingerprints is damaged: ${detail}. Please check or delete it (then every case counts as a first contact again).`,
@@ -1317,6 +1359,7 @@ const en: CliMessages = {
       incomplete: `This folder is marked as unfinished (.incomplete): another run is writing there, or a run was ended hard or could not be taken back. It does not count as a case. If nothing runs there any more, delete the .incomplete marker and what the tool put there (or the whole folder if it was only for this), or use a new folder: ${detail}`,
       'storage-findings': `The case's storage holds files that belong to no line, or files this tool does not write there. While it does, the case takes nothing more, so such a file can never look like part of a later line. The case stays readable and can be checked; case check shows each file and its kind. To go on, use a new case (case init) with a note that points to this one. Files: ${detail}`,
       'move-failed': `The move or opening failed (for example no permission to write, or the disk is full). What the tool had put into the target was taken back: ${detail}`,
+      'work-changed': `While the tool was running, another program changed something in its working folder: ${detail}. The case was not put in place. The working folder was deleted with everything in it, key shares too. Please start again.`,
       'foreign-left': `The move or opening failed. The tool took back what is surely its own. For these entries that is not sure (made by someone else, changed since, or not readable), so they stay where they are: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. The marker .incomplete stays, and every command refuses the folder until you clean it up.`,
       unmarked: `The move or opening failed, and taking back did not fully work. Attention: the marker .incomplete is missing and could not be made again: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. Other commands may not see that the folder is unfinished. Do not use it as a case, and clean it up.`,
       'marker-unknown': `The move or opening failed, and taking back did not fully work. Attention: it could not be checked whether the marker .incomplete is there: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. If it is missing, other commands do not see that the folder is unfinished. Do not use it as a case, and clean it up.`,
@@ -1352,6 +1395,27 @@ const en: CliMessages = {
   caseOpenNotRecorded: (why, oldFormat) => oldFormat ? 'WARNING The opening is not in the case log. The format of the case (version 0.18) takes no entries. It cannot be told whether someone exchanged the case. Compare its content with a trusted copy first. Then use "case rekey": it moves the case into the new format and signs what is in it now.' : `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,
   caseEventNotStamped: 'NOTE    This event of an encrypted case has no time-stamp of its own. The case signature protects it; the time-stamp of the next capture comes after it.',
   rekeyOldNotRecorded: 'NOTE    The old case is older or has no signing key, so the rekeying is not in its log. The new case records it.',
+  rekeyOldNotWritable: (dir, code) => `NOTE    The original cannot be written to (${code}): ${dir}. The rekeying is not in its log. The new case is finished and records it.`,
+  rekeyOldFailed: (dir, detail) => `NOTE    The note in the original failed (${detail}): ${dir}. The rekeying is not in its log. The new case is finished and records it.`,
+  rekeyOriginalChanged: (dir, detail, fingerprint) => `WARNING Something changed in the old case while it was being rekeyed, or it could not be read afterwards: ${detail}. Something may be missing in the new case. Do not delete the old case: ${dir}. Please look at it.${fingerprint === undefined ? '' : ` Wait until no other program writes into it any more. If new captures were added, confirm them first with 'case sign'. Then rekey it again, into a new folder. Give the fingerprint of the old case with both commands: --case-fingerprint ${fingerprint}`}`,
+  rekeyNotCompared: (dir) => `WARNING The old case was not compared once more after that. Something new may be in it that is missing in the new case. Do not delete the old case: ${dir}`,
+  caseDoneStopped: ({ target, fingerprint, plainShares, rekeyed, withoutNote }) =>
+    [
+      `Stopped. The new case is finished and stays: ${target}. Its fingerprint: ${fingerprint}. This device may not have stored it yet; check the new case with --case-fingerprint${rekeyed ? ' and --replace-pin' : ''}.`,
+      ...(plainShares.length === 0 ? [] : [`The key shares are here: ${plainShares.join(', ')}.`]),
+      ...(withoutNote === undefined ? [] : [`The original has no note about the rekeying: ${withoutNote}`]),
+    ].join(' '),
+  encryptNotPlaced: (detail) => `The encrypted case could not be put in place (for example no permission to write, or the disk is full): ${detail}. Everything from this run was taken back, key shares too.`,
+  plainTextLeft: (folder, why) => `WARNING A private temporary folder could not be deleted (${why}). Your case may be in it without encryption. Please delete it yourself: ${folder}`,
+  encryptLeft: ({ target, left, beside, marker }, stopped) =>
+    [
+      `${stopped ? 'Stopped.' : 'The encrypted case could not be put in place.'} Taking back did not fully work.`,
+      ...(left.length === 0 ? [] : [`For these entries in ${target} it is not sure that the tool made them, so they stay: ${left.join(', ')}.`]),
+      ...(beside.length === 0 ? [] : [`Warning: these files may hold a key share in plain text. They were changed or moved since, or could not be deleted: ${beside.join(', ')}. Please look at them and delete them yourself.`]),
+      marker === 'there'
+        ? `The marker .incomplete stays, and the case commands refuse this folder: ${target}. Remove it yourself before you try again (or only the marker and what the tool put there), or use a new folder.`
+        : `Warning: ${marker === 'missing' ? 'the marker .incomplete is missing and could not be made again' : 'it could not be checked whether the marker .incomplete is there'}: ${target}. Do not use this folder as a case, and clean it up yourself before you try again.`,
+    ].join(' '),
   caseSignatures: (fp, upTo, after) => `Case signature: valid up to event ${upTo}${after > 0 ? `; after that ${after} event(s) without signature (confirm with case sign)` : ''}. Fingerprint ${fp}`,
   caseSignatureProblem: (text) => `ERROR   Case signature: ${text}`,
   storageFinding: (kind, file) => `${kind === 'strange' ? 'storage (OCFL), a file this tool does not write there' : 'storage (OCFL), a file that belongs to no line'}: ${file}`,

@@ -91,7 +91,13 @@ export function encryptPinTests(layout: 'folder' | 'ocfl'): void {
         await refused('stopped while locking', target(), /stop/u, { 'encrypt-locking': () => Promise.reject(new Error('stop')) });
         await refused('a passphrase that is too short', target(), /passphrase is too short/u, {}, ['--passphrase', 'env:SHORT']);
         await refused('a passphrase that is not there', target(), /NOWHERE/u, {}, ['--passphrase', 'env:NOWHERE']);
-        await refused('a target that cannot be made', join(d, 'case.json', 'locked'), /ENOTDIR|EEXIST|ENOENT/u);
+        // Windows says "not there" of a path below a file, so there the
+        // target is found to lie in the case before anyone tries to make it.
+        await refused('a target below a file of the case', join(d, 'case.json', 'locked'), /ENOTDIR|EEXIST|ENOENT|must not lie in the old one/u);
+        // Outside the case no system has another reason than the file itself;
+        // only its code differs (ENOTDIR, on Windows ENOENT).
+        await writeFile(join(root, 'file'), 'x');
+        await refused('a target below a file outside the case', join(root, 'file', 'locked'), /The encrypted case could not be put in place .*[\\/]file[\\/]locked \((?:ENOTDIR|ENOENT)\)/u);
         // Something in the case that its check does not accept.
         const bad = layout === 'ocfl' ? join(d, 'ocfl', 'stray.txt') : join(d, 'case-log', '2.tsr');
         await mkdir(join(bad, '..'), { recursive: true });

@@ -11,6 +11,7 @@ import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CASE_FILE, caseRoot } from '@print-to-pdf/core';
 import { checkSignatures, SIGNATURES, STAMP_NAME, takeSnapshot, type SignatureCheck, type SigningInfo, type Snapshot } from './casesign.ts';
+import { refuseIncomplete } from './caseplace.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import { CryptError, FORMAT_V1, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, LOG_SIGNATURES_AGE, PENDING_FILE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, type SealLine, isKeyFile, sha, linesOf } from './caseformat.ts';
@@ -267,10 +268,7 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
     }
   }
   // Encrypted files the seal does not list are reported and never opened.
-  const unlisted: string[] = [];
-  for (const folder of [ITEMS, LOG_DIR, KEYS, 'casekey']) {
-    for (const n of await readdir(join(dir, folder)).catch(() => [] as string[])) if (!n.startsWith('.') && locked.files[`${folder}/${n}`] === undefined) unlisted.push(`${folder}/${n}`);
-  }
+  const unlisted = await unlistedFiles(dir, locked.files);
   // A destruction line may carry its own time-stamp over the exact line.
   let destroyedStampedAt: Date | undefined;
   if (destroyedLine !== undefined) {
@@ -310,6 +308,23 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
     ...(unlisted.length === 0 || destroyedLine !== undefined ? {} : { unlisted }),
     ...(accepted === undefined ? {} : { acceptedDeviceFindings: accepted }),
   };
+}
+
+/**
+ * What: Names what lies in the folders for encrypted files and keys without
+ *   being in the seal's list of files.
+ * Why: Such a file is left over from a run cut short, or belongs to a step
+ *   whose seal line has not arrived yet (a program that syncs folders).
+ * Security/quality: Names only, nothing is opened. Hidden files, such as
+ *   ".DS_Store" and the "._" files of a Mac, never count. A folder that is
+ *   missing or cannot be read has none.
+ */
+export async function unlistedFiles(dir: string, files: Readonly<Record<string, string>>): Promise<string[]> {
+  const out: string[] = [];
+  for (const folder of [ITEMS, LOG_DIR, KEYS, 'casekey']) {
+    for (const n of await readdir(join(dir, folder)).catch(() => [] as string[])) if (!n.startsWith('.') && files[`${folder}/${n}`] === undefined) out.push(`${folder}/${n}`);
+  }
+  return out;
 }
 
 /**
@@ -360,8 +375,10 @@ export interface Inspected {
  *     has no signing key); otherwise it is reported as a signature problem.
  *   - The snapshot is the one later used for signing or encrypting, so a
  *     change in between cannot slip past the check.
+ *   - A case marked as unfinished is refused before anything is read.
  */
 export async function inspectCase(dir: string, rule: { readonly signature: 'must-hold' | 'may-fail'; readonly format2?: boolean; readonly lists?: TrustedLists; readonly fingerprint?: string }): Promise<Inspected> {
+  await refuseIncomplete(dir);
   const snapshot = await takeSnapshot(dir).catch(() => {
     throw new CryptError('broken', 'case.json, the seal or a recipient file is missing or unreadable');
   });

@@ -15,7 +15,7 @@ import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, rmdirSync, rmSync, unlinkSync, type BigIntStats, writeFileSync } from 'node:fs';
+import { lstatSync, openSync, readdirSync, rmdirSync, rmSync, unlinkSync, type BigIntStats, writeFileSync } from 'node:fs';
 import { appendFile, chmod, cp, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, rmdir, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -133,6 +133,8 @@ function steps(plan: { failAt?: number; code?: string; failTakeBack?: boolean; f
       lstatSync: (p) => lstatSync(p, { bigint: true }),
       readdirSync: (p) => readdirSync(p),
       writeFileSync: (p, d, o) => writeFileSync(p, d, o),
+      createSync: (p, mode) => openSync(p, 'wx+', mode),
+      fillSync: (_p, handle, d) => writeFileSync(handle, d),
     },
   };
 }

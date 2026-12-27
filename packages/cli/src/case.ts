@@ -57,21 +57,15 @@ import {
 import { checkFolder, lineDeviceProblem, type SignedLine } from './check.ts';
 import { deviceField, stampCustodyLine, writeLineStamps, type LineStamper } from './custody.ts';
 import { activeDevice, CASE_SIGNATURE_FOLDER, deviceFingerprint, withLineSignature } from './device.ts';
-import { CryptError } from './caseformat.ts';
+import { CaseError, CryptError } from './caseformat.ts';
 import { continuesPin, countingPin, fingerprintOf, normaliseFingerprint, pinAt, readPin, SIGNATURES, writePin } from './casesign.ts';
 import { checkPlainSignatures, createPlainSigningKey, dropStatement, hasSigningField, hasStatementFor, lineNonce, MIN_SIGNING_PASSPHRASE, openPlainSigningKey, PlainSignError, plainSigningOf, signLogState, type PlainSignatureCheck } from './plainsign.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
 
-/** Why a case operation failed; the message names files, never content. */
-export class CaseError extends Error {
-  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'special-file' | 'storage-findings' | 'move-failed' | 'foreign-left' | 'unmarked' | 'marker-unknown';
-  constructor(reason: CaseError['reason'], message: string) {
-    super(message);
-    this.name = 'CaseError';
-    this.reason = reason;
-  }
-}
+// The error class lives with the other shared parts, so modules that case.ts
+// itself needs can use it, too.
+export { CaseError } from './caseformat.ts';
 
 /** Contents of case.json. */
 export interface CaseInfo {
