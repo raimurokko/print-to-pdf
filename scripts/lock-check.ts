@@ -4,13 +4,18 @@
  *   - the lock file has exactly the form npm writes;
  *   - every package comes from registry.npmjs.org, under the name and
  *     version the lock file gives, with a SHA-512 checksum;
- *   - its entries hold only the fields listed below;
+ *   - its entries hold only the fields listed below and are only at places
+ *     where npm installs to;
+ *   - a link leads to a workspace of this repository and has its name;
  *   - no other file is there that npm would read in place of it;
  *   - every package.json and lock file entry asks for other packages by
  *     plain version numbers only;
  *   - every new or changed package is at least 7 days old, has the checksum
  *     the registry gives, and brings no others inside it;
  *   - no package brings an install script that had none before;
+ *   - no package and no part of this repository gets an older version of a
+ *     package than before;
+ *   - a package that stays the same says the same about itself as before;
  *   - .npmrc holds exactly the settings listed below.
  * Why: Harmful versions of packages are mostly found within days. A lock
  *   file is long and hard to read in review, and "npm ci" installs what it
@@ -21,8 +26,10 @@
  *   file does not show, is a finding. Age, checksum, install scripts and
  *   bundled packages are asked from the registry, as a pull request can
  *   write the lock file as it likes. No answer from the registry or no
- *   state to compare with is a failure, never a pass. There is no list of
- *   exceptions: an urgent update has to change this check, in plain sight.
+ *   state to compare with is a failure, never a pass. There is only
+ *   one list of exceptions, LOWERED below, for wanted steps back to an older
+ *   version. Every other rule has none: an urgent update has to change this
+ *   check. Either way, the exception is in plain sight.
  *   Only package names are sent, the same ones "npm ci" sends.
  */
 import { execFileSync } from 'node:child_process';
@@ -61,6 +68,16 @@ const NPMRC: readonly string[] = [
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as const;
 
 /**
+ * What: The fields that come from the package itself and stay the same as
+ *   long as its version and checksum do.
+ * Why: They decide what a package asks for and where it is installed.
+ * Security/quality: A lock file that changes one of them alone could hide
+ *   who gets an older version: a package no longer says what it asks for,
+ *   or a newer copy lies there for show but fits no computer.
+ */
+const FIXED_FIELDS = [...DEPENDENCY_FIELDS, 'peerDependenciesMeta', 'os', 'cpu', 'libc', 'engines'] as const;
+
+/**
  * What: All fields an entry of the lock file may have.
  * Why: npm also acts on fields it never writes there itself, and some of
  *   them let a package bring others along that this check cannot see.
@@ -94,6 +111,47 @@ const RANGE = String.raw`(?:\*|${VERSION}(?: +- +${VERSION}|(?: +${VERSION})*))`
 const ARCHIVE = String.raw`.*\.(?:[tT][gG][zZ]|[tT][aA][rR](?:\.[gG][zZ])?)$`;
 const PLAIN_RANGE = new RegExp(String.raw`^(?!.{257}|${ARCHIVE})${RANGE}(?: *\|\| *${RANGE})*$`, 'u');
 
+/**
+ * What: The places of packages and links: "node_modules/<package>", also
+ *   several in a row, in the top folder or in a workspace.
+ * Why: npm writes no others, but it reads them: "./node_modules/a" is the
+ *   same folder as "node_modules/a" for npm, and another entry here.
+ * Security/quality: A second spelling, or a copy at a place such as
+ *   "packages/node_modules", could make this check see another version than
+ *   the one npm installs. No part of a name starts with a dot or is
+ *   "node_modules", in upper or lower case, as some file systems do not
+ *   tell them apart.
+ */
+const NAME_PART = String.raw`(?!(?i:node_modules)(?:/|$))[\w~-][\w.~-]*`;
+const IN_MODULES = String.raw`node_modules/(?:@${NAME_PART}/)?${NAME_PART}`;
+const PLACE = new RegExp(String.raw`^(?:packages/[a-z-]+/)?${IN_MODULES}(?:/${IN_MODULES})*$`, 'u');
+
+/** A complete version: three numbers, then perhaps "-" and "+" with text. */
+const FULL_VERSION = new RegExp(String.raw`^(${NUMBER})\.(${NUMBER})\.(${NUMBER})(?:-(${WORDS}))?(?:\+${WORDS})?$`, 'u');
+
+/** One step back to an older version: who gets which package, from, to. */
+export interface Lowered {
+  /**
+   * "<name>@<version>" of a package, with its version after the step;
+   * "top folder", or the path of a workspace.
+   */
+  readonly user: string;
+  readonly name: string;
+  readonly from: string;
+  readonly to: string;
+}
+
+/**
+ * What: The steps back to an older version that are wanted.
+ * Why: Going back can be right, for example to the last checked version
+ *   after a harmful one was published.
+ * Security/quality: An entry allows exactly one step of one user; all four
+ *   parts must fit. It lifts no other rule, and it does not cover versions
+ *   that cannot be compared. Remove an entry again once its change is
+ *   merged, or the same step would pass unseen a second time.
+ */
+export const LOWERED: readonly Lowered[] = [];
+
 /** One entry of the lock file, as far as it is checked. */
 interface LockEntry extends Readonly<Record<string, unknown>> {
   readonly name?: unknown;
@@ -125,6 +183,7 @@ interface Package {
   readonly version: string;
   readonly integrity: string;
   readonly script: boolean;
+  readonly entry: LockEntry;
   /** Everything that decides what is installed, for comparing two states. */
   readonly identity: string;
 }
@@ -187,7 +246,8 @@ export function manifestFindings(path: string, text: string): string[] {
  * Security/quality: Name and version come from the address that is really
  *   downloaded and must match the entry; otherwise the age of a harmless
  *   package could be shown for another one. The workspaces of this
- *   repository may have no address, and a link may only lead to one of them.
+ *   repository may have no address, and a link may only lead to one of them
+ *   and must bear its name, or it could stand in for a real package.
  *   Entries of packages inside another package, or with a lock file of
  *   their own, are refused through ENTRY_FIELDS: nothing here could say how
  *   old what they bring is or where it comes from. What an entry keeps quiet
@@ -195,10 +255,14 @@ export function manifestFindings(path: string, text: string): string[] {
  */
 function readPackages(text: string, which: string): { packages: Package[]; findings: string[] } {
   const entries = entriesOf(text, which);
-  const own = new Set(entries.map(([path]) => path).filter((path) => !/(?:^|\/)node_modules\//u.test(path)));
+  const own = new Map(entries.filter(([path]) => !/(?:^|\/)node_modules\//u.test(path)));
   const packages: Package[] = [];
   const findings: string[] = [];
   for (const [path, entry] of entries) {
+    if (!own.has(path) && !PLACE.test(path)) {
+      findings.push(`${path}: not a place npm installs to`);
+      continue;
+    }
     const where = path === '' ? 'top folder' : path;
     for (const field of Object.keys(entry)) if (!ENTRY_FIELDS.has(field)) findings.push(`${where}: field "${field}" is not on the list`);
     for (const field of DEPENDENCY_FIELDS) findings.push(...rangeFindings(`${where}: ${field}`, entry[field], { empty: !own.has(path) && entry.link !== true }));
@@ -206,8 +270,12 @@ function readPackages(text: string, which: string): { packages: Package[]; findi
       if (entry.resolved !== undefined || !(path === '' || /^packages\/[a-z-]+$/u.test(path))) findings.push(`${path}: not a workspace of this repository`);
       continue;
     }
+    const wanted = path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
     if (entry.link === true) {
-      if (typeof entry.resolved !== 'string' || !own.has(entry.resolved)) findings.push(`${path}: link to something other than a workspace`);
+      const target = typeof entry.resolved === 'string' ? own.get(entry.resolved) : undefined;
+      if (target === undefined) findings.push(`${path}: link to something other than a workspace`);
+      // npm leaves the name out where it is the same as that of the folder.
+      else if ((target.name ?? String(entry.resolved).split('/').pop()) !== wanted) findings.push(`${path}: link to a workspace of another name`);
       continue;
     }
     const source = typeof entry.resolved === 'string' && entry.resolved.startsWith(REGISTRY) ? /^((?:@[\w.~-]+\/)?([\w.~-]+))\/-\/([\w.~+-]+)\.tgz$/u.exec(entry.resolved.slice(REGISTRY.length)) : null;
@@ -216,7 +284,6 @@ function readPackages(text: string, which: string): { packages: Package[]; findi
       findings.push(`${path}: does not come from ${REGISTRY}`);
       continue;
     }
-    const wanted = path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
     if (typeof entry.version !== 'string' || name !== wanted || (entry.name ?? name) !== name || source?.[3] !== `${source?.[2]}-${entry.version}`) {
       findings.push(`${path}: name or version does not match the address it comes from`);
       continue;
@@ -226,9 +293,169 @@ function readPackages(text: string, which: string): { packages: Package[]; findi
       continue;
     }
     const script = entry.hasInstallScript === true;
-    packages.push({ path, name, version: entry.version, integrity: entry.integrity, script, identity: JSON.stringify([name, entry.version, entry.integrity, script]) });
+    packages.push({ path, name, version: entry.version, integrity: entry.integrity, script, entry, identity: JSON.stringify([name, entry.version, entry.integrity, script]) });
   }
   return { packages, findings };
+}
+
+/**
+ * What: Splits a version into the parts that decide its order; undefined if
+ *   it is not a complete version.
+ * Why: A final version comes after its early ones ("2.0.0-rc.1"). The "~"
+ *   that stands for "final" sorts after every text a version may hold.
+ * Security/quality: Text after "+" is left out, as it has no order.
+ */
+function versionParts(version: string): string[] | undefined {
+  const match = FULL_VERSION.exec(version);
+  return match === null ? undefined : [...match.slice(1, 4), ...(match[4]?.split('.') ?? ['~'])] as string[];
+}
+
+/**
+ * What: Compares two versions: below 0 if the first is older, above 0 if it
+ *   is newer, 0 if neither; undefined if one of them cannot be read.
+ * Why: Follows the order of semantic versioning: numbers count as numbers
+ *   and come before text, and a longer list of parts comes later. Written
+ *   here because no dependency is installed yet when this check runs.
+ * Security/quality: The caller has to handle undefined, so a version that
+ *   cannot be read does not pass as equal. BigInt keeps long numbers exact.
+ */
+function compareVersions(a: string, b: string): number | undefined {
+  const [x, y] = [versionParts(a), versionParts(b)];
+  if (x === undefined || y === undefined) return undefined;
+  for (const [i, p] of x.entries()) {
+    const q = y[i];
+    if (q === undefined) return 1;
+    if (p === q) continue;
+    const [pNumber, qNumber] = [/^\d+$/u.test(p), /^\d+$/u.test(q)];
+    if (pNumber !== qNumber) return pNumber ? -1 : 1;
+    const [v, w] = pNumber ? [BigInt(p), BigInt(q)] : [p, q];
+    if (v !== w) return v < w ? -1 : 1;
+  }
+  return x.length - y.length;
+}
+
+/**
+ * What: Finds the entry a user gets for a package, as Node does: first in
+ *   the user's own node_modules, then in each folder above.
+ * Why: The lock file may hold several copies of a package; only the place
+ *   says who gets which.
+ * Security/quality: Like Node, it never looks for a node_modules directly
+ *   inside another one, so an entry there cannot pose as the one in use.
+ */
+function resolveEntry(entries: ReadonlyMap<string, LockEntry>, user: string, name: string): LockEntry | undefined {
+  const folders = user === '' ? [] : user.split('/');
+  for (let i = folders.length; i >= 0; i--) {
+    if (folders[i - 1] === 'node_modules') continue;
+    const found = entries.get([...folders.slice(0, i), 'node_modules', name].join('/'));
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** The version of a package that one user gets. */
+interface Use {
+  /** Name of a package, "top folder", or the path of a workspace. */
+  readonly user: string;
+  /** The user's own version; empty for the top folder and workspaces. */
+  readonly own: string;
+  readonly name: string;
+  readonly version: string;
+}
+
+/**
+ * What: Lists which version each user gets of each package it asks for.
+ *   Users are the top folder, the workspaces and each version of a package.
+ * Why: npm may move copies around freely; only what a user gets matters.
+ * Security/quality: Of several copies of the same version of a user, the
+ *   lowest version counts, and one that cannot be read counts as lower than
+ *   all others. The limit of this: if one copy already had such a version
+ *   before, another copy that falls back is not noticed. Links to
+ *   workspaces have no version and are left out, as is an optional package
+ *   that is not installed.
+ */
+function usesOf(list: ReadonlyArray<[string, LockEntry]>): Use[] {
+  const entries = new Map(list);
+  const uses = new Map<string, Use>();
+  for (const [path, entry] of entries) {
+    const user = path === '' ? 'top folder' : path.replace(/^(?:.*\/)?node_modules\//u, '');
+    const own = user !== path && path !== '' && typeof entry.version === 'string' ? entry.version : '';
+    for (const name of DEPENDENCY_FIELDS.flatMap((field) => Object.keys(entry[field] ?? {}))) {
+      const version = resolveEntry(entries, path, name)?.version;
+      if (typeof version !== 'string') continue;
+      const key = JSON.stringify([user, own, name]);
+      const other = uses.get(key)?.version;
+      if (other === undefined || versionParts(version) === undefined || (compareVersions(version, other) ?? 0) < 0) uses.set(key, { user, own, name, version });
+    }
+  }
+  return [...uses.values()];
+}
+
+/**
+ * What: Finds what to compare a use with: that of the same version of the
+ *   user before, or else of its highest version before that is not higher.
+ * Why: Several versions of a user can be there at once. Each has its own
+ *   needs, and an old one that a new package brings along is no step back.
+ * Security/quality: Without such a version there is nothing to compare
+ *   with. So a package that was removed and comes back later, a workspace
+ *   with a new name and a dependency moved to another workspace count as
+ *   new; this check does not notice a step back there. A user's own version
+ *   that cannot be read is compared only with the very same one.
+ */
+function useBefore(before: readonly Use[], { user, own, name }: Use): Use | undefined {
+  const uses = before.filter((u) => u.user === user && u.name === name);
+  const lower = uses.filter((u) => (compareVersions(u.own, own) ?? 1) <= 0).sort((a, b) => compareVersions(b.own, a.own) ?? 0);
+  return uses.find((u) => u.own === own) ?? lower[0];
+}
+
+/**
+ * What: Finds every user that gets an older version of a package than
+ *   before.
+ * Why: "npm update" may merge two copies of a package into the older one.
+ *   That version is neither new nor too young, so no other rule sees it.
+ * Security/quality: An older version can bring back faults that were
+ *   already mended. A user or package missing on one side is no step back.
+ *   Versions that differ and cannot be compared are a finding.
+ */
+function loweredFindings(lock: string, base: string, lowered: readonly Lowered[]): string[] {
+  const before = usesOf(entriesOf(base, 'package-lock.json before the change'));
+  return usesOf(entriesOf(lock, 'package-lock.json')).flatMap((use) => {
+    const { name, version: to } = use;
+    const from = useBefore(before, use)?.version;
+    if (from === undefined || from === to) return [];
+    const user = use.own === '' ? use.user : `${use.user}@${use.own}`;
+    const order = compareVersions(to, from);
+    if (order === undefined) return [`${user}: cannot compare ${name} ${to} with ${from}`];
+    if (order >= 0 || lowered.some((l) => l.user === user && l.name === name && l.from === from && l.to === to)) return [];
+    return [`${user}: gets ${name} ${to} instead of ${from}; if this is wanted, add it to LOWERED in scripts/lock-check.ts`];
+  });
+}
+
+/**
+ * What: Writes a value as text, the same for every order of the keys.
+ * Why: The order of keys has no meaning, so another one is no change.
+ * Security/quality: The order in lists is kept, and a missing value differs
+ *   from an empty one: in doubt there is a finding.
+ */
+function sortedText(value: unknown): string | undefined {
+  return JSON.stringify(value, (_, v: unknown) => (typeof v === 'object' && v !== null && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v));
+}
+
+/**
+ * What: Finds packages with the name, version and checksum of one before,
+ *   but with other FIXED_FIELDS.
+ * Why: The same checksum means the same package, so it cannot ask for
+ *   something else now.
+ * Security/quality: Compared wherever the package lay before, so moving it
+ *   hides nothing. What an entirely new version says about itself is not
+ *   checked here. A new version of npm that writes one of these fields in
+ *   another way needs a deliberate change of this check.
+ */
+function fixedFindings(packages: readonly Package[], before: readonly Package[]): string[] {
+  return packages.flatMap((p) => {
+    const same = before.filter((b) => b.name === p.name && b.version === p.version && b.integrity === p.integrity);
+    return FIXED_FIELDS.filter((field) => same.length > 0 && !same.some((b) => sortedText(b.entry[field]) === sortedText(p.entry[field])))
+      .map((field) => `${p.path}: ${p.name} ${p.version} has another "${field}" than before`);
+  });
 }
 
 /** The states to compare, the registry and the present time. */
@@ -238,6 +465,8 @@ export interface LockCheck {
   readonly base: string | undefined;
   readonly lookup: Lookup;
   readonly now: Date;
+  /** Wanted steps back to an older version; LOWERED if not given. */
+  readonly lowered?: readonly Lowered[];
 }
 
 /**
@@ -248,12 +477,14 @@ export interface LockCheck {
  *   compared with the registry for new and changed ones. A script counts as
  *   new if no version of that package had one before. Without a state
  *   before, nothing can be new in that sense, so scripts are then left out
- *   (the settings in .npmrc keep them from running in any case). An error of
- *   the registry is passed on, so the check ends without a result.
+ *   (the settings in .npmrc keep them from running in any case). For the
+ *   same reason no step back to an older version is looked for then. An
+ *   error of the registry is passed on, so the check ends without a result.
  */
-export async function lockFindings({ lock, base, lookup, now }: LockCheck): Promise<string[]> {
+export async function lockFindings({ lock, base, lookup, now, lowered = LOWERED }: LockCheck): Promise<string[]> {
   const { packages, findings } = readPackages(lock, 'package-lock.json');
   const before = base === undefined ? [] : readPackages(base, 'package-lock.json before the change').packages;
+  if (base !== undefined) findings.push(...loweredFindings(lock, base, lowered), ...fixedFindings(packages, before));
   const known = new Set(before.map((p) => p.identity));
   const hadScript = new Set(before.filter((p) => p.script).map((p) => p.name));
   const changed = [...new Map(packages.filter((p) => !known.has(p.identity)).map((p) => [p.identity, p])).values()];
