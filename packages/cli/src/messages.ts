@@ -228,6 +228,8 @@ export interface CliMessages {
   readonly encryptNotPlaced: (detail: string) => string;
   /** The private folder with the plain case could not be removed after "case init", "case encrypt" or "case rekey". */
   readonly plainTextLeft: (folder: string, why: string) => string;
+  /** The private folder with a copy of a PDF for the PDF/A check could not be removed. */
+  readonly pdfCopyLeft: (folder: string, why: string) => string;
   readonly encryptLeft: (left: LeftOver, stopped: boolean) => string;
   readonly caseSignatures: (fingerprint: string, signedUpTo: number, unsignedAfter: number) => string;
   readonly caseSignatureProblem: (text: string) => string;
@@ -830,6 +832,7 @@ const de: CliMessages = {
     ].join(' '),
   encryptNotPlaced: (detail) => `Die verschlüsselte Akte konnte nicht abgelegt werden (z. B. keine Schreibrechte oder Laufwerk voll): ${detail}. Alles aus diesem Lauf wurde zurückgenommen, auch Teilschlüssel.`,
   plainTextLeft: (folder, why) => `ACHTUNG Ein privater Zwischenordner ließ sich nicht löschen (${why}). Darin kann Ihre Akte unverschlüsselt liegen. Bitte löschen Sie ihn selbst: ${folder}`,
+  pdfCopyLeft: (folder, why) => `ACHTUNG Ein privater Zwischenordner ließ sich nicht löschen (${why}). Darin kann eine unverschlüsselte Kopie des PDFs liegen. Bitte löschen Sie ihn selbst: ${folder}`,
   encryptLeft: ({ target, left, beside, marker }, stopped) =>
     [
       `${stopped ? 'Abgebrochen.' : 'Die verschlüsselte Akte konnte nicht abgelegt werden.'} Das Zurücknehmen ist nicht ganz gelungen.`,
@@ -1407,6 +1410,7 @@ const en: CliMessages = {
     ].join(' '),
   encryptNotPlaced: (detail) => `The encrypted case could not be put in place (for example no permission to write, or the disk is full): ${detail}. Everything from this run was taken back, key shares too.`,
   plainTextLeft: (folder, why) => `WARNING A private temporary folder could not be deleted (${why}). Your case may be in it without encryption. Please delete it yourself: ${folder}`,
+  pdfCopyLeft: (folder, why) => `WARNING A private temporary folder could not be deleted (${why}). An unencrypted copy of the PDF may be in it. Please delete it yourself: ${folder}`,
   encryptLeft: ({ target, left, beside, marker }, stopped) =>
     [
       `${stopped ? 'Stopped.' : 'The encrypted case could not be put in place.'} Taking back did not fully work.`,

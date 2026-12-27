@@ -126,14 +126,23 @@ export function stopWith(plan: Plan, signal: NodeJS.Signals = 'SIGINT', afterMs 
   return inTurn(async () => {
     const child = spawn(process.execPath, [CHILD, JSON.stringify(plan)], { env: { PATH: process.env['PATH'] ?? '', TMPDIR: plan.dir }, stdio: ['ignore', 'pipe', 'pipe'] });
     let [out, err, sent] = ['', '', false];
+    const begun = performance.now();
+    // When it was ready and when it got the signal, to tell a slow start from a clean-up that does not end.
+    const times: string[] = [];
+    const note = (what: string): void => void times.push(`${what} after ${Math.round(performance.now() - begun)} ms`);
+    const send = (): void => {
+      note('signal');
+      child.kill(signal);
+    };
     const timer = setTimeout(() => child.kill('SIGKILL'), RUN_LIMIT_MS);
     child.stderr.on('data', (d: Buffer) => void (err += d.toString()));
     child.stdout.on('data', (d: Buffer) => {
       out += d.toString();
       if (sent || !out.startsWith('ready\n')) return;
       sent = true;
-      if (afterMs === 0) child.kill(signal);
-      else setTimeout(() => child.kill(signal), afterMs);
+      note('ready');
+      if (afterMs === 0) send();
+      else setTimeout(send, afterMs);
     });
     try {
       const [code, by] = await new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
@@ -145,7 +154,7 @@ export function stopWith(plan: Plan, signal: NodeJS.Signals = 'SIGINT', afterMs 
         if (f.locked === 'inside' && existsSync(join(pathOf(plan.dir, f), 'inside'))) chmodSync(join(pathOf(plan.dir, f), 'inside'), 0o700);
       }
       const last = out.split('\n')[1] ?? '';
-      if (last === '') throw new Error(`the process gave no account (exit code ${String(code)}, signal ${String(by)}): ${err}`);
+      if (last === '') throw new Error(`the process gave no account (exit code ${String(code)}, signal ${String(by)}; ${[...times, 'end'].join(', ')} after ${Math.round(performance.now() - begun)} ms): ${err}`);
       const left = plan.folders.filter((f) => lstatSync(pathOf(plan.dir, f), { throwIfNoEntry: false }) !== undefined).map((f) => f.name);
       return { ...(JSON.parse(last) as Account), code, signal: by, left };
     } finally {

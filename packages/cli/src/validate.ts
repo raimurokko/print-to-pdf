@@ -12,9 +12,10 @@
  *   it sees only one temporary folder, read-only. Every run has a time limit.
  */
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { onSignal, removeOnSignal, removePlain } from './cleanup.ts';
 
 /** Official veraPDF command-line image, version 1.30.4, pinned by digest. */
 export const VERAPDF_IMAGE = 'verapdf/cli@sha256:33c75662a7e35b4984b1debb67b6be92aaa7831137d3b78f555f67662f8e2733';
@@ -86,19 +87,29 @@ export function reportVerdict(json: string): Verdict {
 export type Verdict = 'pass' | 'fail' | 'error';
 
 /**
- * What: Writes the PDF to a fresh private temporary folder, calls `inner`
- *   with that folder, and removes it afterwards.
- * Why: The validator (and the container) should see nothing but this file.
- * Security/quality: mkdtemp creates a folder only this user can read; it
- *   is removed in every case.
+ * Told once about a private folder that could not be removed, with the
+ * reason. "stopped": on a stop signal; it must then write synchronously, as
+ * the process ends right after.
  */
-async function withTempPdf<T>(pdf: Uint8Array, inner: (folder: string) => Promise<T>): Promise<T> {
+export type PdfStays = (folder: string, error: unknown, stopped: boolean) => void;
+
+/**
+ * What: Writes the PDF to a fresh private temporary folder, calls `inner`
+ *   with that folder, and removes it afterwards, also on a stop signal.
+ * Why: The validator (and the container) should see nothing but this file.
+ * Security/quality: mkdtemp creates a folder only this user can read. The
+ *   PDF may come from an encrypted case, so the folder is registered for
+ *   removal before anything is written into it. If it stays, "stays" is told
+ *   so, and the result, or the real reason of a failure, still counts.
+ */
+async function withTempPdf<T>(pdf: Uint8Array, stays: PdfStays, inner: (folder: string) => Promise<T>): Promise<T> {
   const folder = await mkdtemp(join(tmpdir(), 'ptp-verapdf-'));
+  const forget = removeOnSignal(folder, (path, error) => stays(path, error, true));
   try {
     await writeFile(join(folder, 'input.pdf'), pdf, { mode: 0o644 });
     return await inner(folder);
   } finally {
-    await rm(folder, { recursive: true, force: true });
+    await removePlain(folder, forget, (path, error) => stays(path, error, false));
   }
 }
 
@@ -125,33 +136,51 @@ export function containerArgs(folder: string, flavour: string): string[] {
 }
 
 /**
+ * What: Puts the tool's own handlers for stop signals in place, with nothing
+ *   to do yet.
+ * Why: The browser library adds handlers of its own when a browser starts,
+ *   and the one for Ctrl+C ends the process at once. Handlers run in the
+ *   order they were added, so the tool's must be there before the browser.
+ * Security/quality: Without this, Ctrl+C during a check would leave the
+ *   unencrypted copy of the PDF behind. The browser still ends, because the
+ *   library also stops it when the process exits.
+ */
+function handleSignalsFirst(): void {
+  onSignal(() => undefined);
+}
+
+/**
  * What: Finds a usable validator: local "verapdf", then Docker, then Podman.
  * Why: People install things differently; all three are common on Linux,
  *   macOS and Windows.
  * Security/quality: For containers, only an image that is already present
- *   (with the exact digest) is used; nothing is downloaded.
+ *   (with the exact digest) is used; nothing is downloaded. "stays" is
+ *   required, so no caller can leave a copy of a PDF behind in silence. Call
+ *   this before a browser is started (see handleSignalsFirst).
  */
-export async function findValidator(preferred: ValidatorKind | 'auto' = 'auto'): Promise<Validator> {
+export async function findValidator(preferred: ValidatorKind | 'auto', stays: PdfStays): Promise<Validator> {
   const order: ValidatorKind[] = preferred === 'auto' ? ['local', 'docker', 'podman'] : [preferred];
   for (const kind of order) {
     if (kind === 'none') break;
     if (kind === 'local') {
       if ((await run('verapdf', ['--version'], 20_000)).code !== 0) continue;
+      handleSignalsFirst();
       return {
         kind,
         label: 'veraPDF (local)',
         check: (pdf, flavour) =>
-          withTempPdf(pdf, async (folder) =>
+          withTempPdf(pdf, stays, async (folder) =>
             reportVerdict((await run('verapdf', ['--flavour', flavour, ...VERAPDF_ARGS, join(folder, 'input.pdf')])).stdout),
           ),
       };
     }
     if ((await run(kind, ['image', 'inspect', VERAPDF_IMAGE], 20_000)).code !== 0) continue;
+    handleSignalsFirst();
     return {
       kind,
       label: `${VERAPDF_LABEL} (${kind})`,
       check: (pdf, flavour) =>
-        withTempPdf(pdf, async (folder) => reportVerdict((await run(kind, containerArgs(folder, flavour))).stdout)),
+        withTempPdf(pdf, stays, async (folder) => reportVerdict((await run(kind, containerArgs(folder, flavour))).stdout)),
     };
   }
   return { kind: 'none', label: '', check: () => Promise.resolve('error') };
