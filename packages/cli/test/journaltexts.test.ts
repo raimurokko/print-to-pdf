@@ -867,6 +867,17 @@ function memoryFor(dir: string, { seen, settings }: Memory): string {
 }
 
 /**
+ * What: The time after which a test that runs many commands side by side is
+ *   ended.
+ * Why: These tests share one process, so the clock of each also counts the
+ *   work of all the others, and a slow computer needs several times as long as
+ *   a fast one. The limit is to end a test that hangs, not to measure speed.
+ * Security/quality: No assertion depends on it; a hang still fails the test
+ *   instead of blocking the whole run.
+ */
+const HANG_MS = 300_000;
+
+/**
  * What: Tests that no command calls a case whole or its journal harmless when
  *   this device knows a newer state, or another case at this place.
  * Why: The folder may be whole in itself and still be the wrong one.
@@ -892,7 +903,7 @@ describe('a case this device has reason to doubt', { concurrency: true }, () => 
   for (const known of ['a newer state', 'another case'] as const) {
     const memories = new Map<string, Promise<Memory>>();
     for (const [what, kind, make, lock] of STATES) {
-      it(`${known} is known, ${what}: no command reassures, and each names the finding`, { timeout: 90_000 }, async () => {
+      it(`${known} is known, ${what}: no command reassures, and each names the finding`, { timeout: HANG_MS }, async () => {
         const memory = memories.get(kind) ?? remembers(kind, known);
         memories.set(kind, memory);
         const found: string[] = [];
@@ -918,7 +929,7 @@ describe('a case this device has reason to doubt', { concurrency: true }, () => 
   }
 
   for (const known of ['exactly this state', 'an earlier state'] as const) {
-    it(`does not mean one of which ${known} is known: the hints come as ever`, { timeout: 90_000 }, async () => {
+    it(`does not mean one of which ${known} is known: the hints come as ever`, { timeout: HANG_MS }, async () => {
       const seen = copyOf(bases.dirs.reseal);
       const settings = place('settings');
       const signed = await cli(['case', 'sign', seen, ...opening], 'en', undefined, settings);
@@ -950,7 +961,7 @@ describe('a case this device has reason to doubt', { concurrency: true }, () => 
     });
   }
 
-  it('does not mean another case whose right fingerprint is given: the hints come as ever', { timeout: 90_000 }, async () => {
+  it('does not mean another case whose right fingerprint is given: the hints come as ever', { timeout: HANG_MS }, async () => {
     const memory = await remembers('reseal', 'another case');
     const right = (await tool.checkSeal(bases.dirs.reseal)).signature?.fingerprint;
     assert.ok(right !== undefined);
