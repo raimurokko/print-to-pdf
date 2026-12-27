@@ -11,10 +11,11 @@ import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CASE_FILE, caseRoot } from '@print-to-pdf/core';
 import { checkSignatures, SIGNATURES, STAMP_NAME, takeSnapshot, type SignatureCheck, type SigningInfo, type Snapshot } from './casesign.ts';
+import { readJournal } from './casepending.ts';
 import { refuseIncomplete } from './caseplace.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
-import { CryptError, FORMAT_V1, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, LOG_SIGNATURES_AGE, PENDING_FILE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, type SealLine, isKeyFile, sha, linesOf } from './caseformat.ts';
+import { CryptError, FORMAT_V1, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, LOG_SIGNATURES_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, type SealLine, isKeyFile, sha, linesOf } from './caseformat.ts';
 
 /** Result of checking an encrypted case without a key. */
 export interface SealCheck {
@@ -31,7 +32,7 @@ export interface SealCheck {
   readonly signature?: SignatureCheck;
   /** True if everything but the signature is in order (chain, files, stamps). */
   readonly structuralOk?: boolean;
-  /** True if a key holder's step was cut short (a journal is waiting). */
+  /** True if something lies under the name of the journal (a key holder's step was cut short); says nothing about the case itself. */
   readonly pending?: true;
   /** Encrypted files the seal does not cover (left by an interrupted capture, or planted); never opened. */
   readonly unlisted?: readonly string[];
@@ -136,9 +137,23 @@ async function notFirstFormat(dir: string, info: Readonly<Record<string, unknown
  * Security/quality: The seal chain and own hashes; member counts and roots
  *   in order; each encrypted file against its hash; each public stamp
  *   against the hash of its log line, with times never going back. A case
- *   in the first format must show no sign of the second.
+ *   in the first format must show no sign of the second. A journal that is
+ *   waiting is only mentioned ("pending"); it never changes the finding.
  */
 export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?: string, given?: Snapshot): Promise<SealCheck> {
+  const lying = await readJournal(dir);
+  const check = await checkSealed(dir, lists, fingerprint, given, lying.state === 'good' ? new Set(lying.journal.moves.map((m) => m.from)) : new Set());
+  return lying.state === 'none' ? check : { ...check, pending: true };
+}
+
+/**
+ * What: The check itself, as if there were no journal; "staged" are the
+ *   files a waiting step has put ready.
+ * Why: A journal must neither block a whole case nor hide a finding.
+ * Security/quality: See checkSeal. Staged files are left out of "unlisted"
+ *   only when the journal has the one form this tool writes.
+ */
+async function checkSealed(dir: string, lists: TrustedLists | undefined, fingerprint: string | undefined, given: Snapshot | undefined, staged: ReadonlySet<string>): Promise<SealCheck> {
   const empty = { events: 0, members: 0, stamps: { valid: 0, invalid: 0 } };
   // The public part is read once; the caller may pass what it read itself,
   // so that what is checked is exactly what it then uses.
@@ -148,9 +163,6 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
   } catch {
     return { ...empty, ok: false, problem: `${SEAL_FILE}, ${CASE_FILE} or a recipient file missing or unreadable` };
   }
-  // A step a key holder left half done is finished by the next change
-  // (or by opening); until then the case is reported as such.
-  if (await stat(join(dir, PENDING_FILE)).then(() => true, () => false)) return { ...empty, ok: false, pending: true, problem: `a step was cut short (${PENDING_FILE}); the next command that changes or opens the case finishes it if it is signed, or drops it` };
   const text = snapshot.sealText;
   const lines = linesOf(text);
   const seals: SealLine[] = [];
@@ -268,7 +280,7 @@ export async function checkSeal(dir: string, lists?: TrustedLists, fingerprint?:
     }
   }
   // Encrypted files the seal does not list are reported and never opened.
-  const unlisted = await unlistedFiles(dir, locked.files);
+  const unlisted = (await unlistedFiles(dir, locked.files)).filter((n) => !staged.has(n));
   // A destruction line may carry its own time-stamp over the exact line.
   let destroyedStampedAt: Date | undefined;
   if (destroyedLine !== undefined) {

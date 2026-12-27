@@ -35,7 +35,7 @@ import { isOcflCase, type CaseStore } from './casestore.ts';
 import { guardOcflCase, importCapture, importLegacyCase, initOcflCase, materialiseCase, claimCaseTarget, keepMarker, releaseCaseTarget, releaseCaseTargetSync, type MarkerState, type MoveFs, ocflDevice, ocflRemoveOrNote, ocflSign, ocflTransfer, proveOcflRegister } from './ocflcase.ts';
 import { copyCase, type CreateFile, isDriveFull, isUnchanged, temporaryFolderError } from './casecopy.ts';
 import { type PlaceOptions, type PlacePoint, refuseIncomplete } from './caseplace.ts';
-import { appendToEncryptedCase, checkEncryptable, checkSeal, CryptError, type EncryptOptions, type EncryptPlacing, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, finishInterrupted, FORMAT_V2, hasEncryptedFiles, isEncryptedCase, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, signCase } from './casecrypt.ts';
+import { appendToEncryptedCase, checkEncryptable, checkSeal, CryptError, type EncryptOptions, type EncryptPlacing, encryptCase, encryptedCaseDevice, encryptedCaseTransfer, FORMAT_V2, hasEncryptedFiles, isEncryptedCase, lookTwice, openAndRecord, openCase, rekeyCase, resealCase, destroyCase, type SealCheck, signCase, type StepReport } from './casecrypt.ts';
 import { fingerprintOf, type SigningInfo } from './casesign.ts';
 import { onSignal, removeOnSignal, removePlain } from './cleanup.ts';
 import { continuesPin, normaliseFingerprint, pinAt, pinFile, readPin, writePin, type Pin } from './casesign.ts';
@@ -46,7 +46,7 @@ import { buildPrivateRecord } from './privaterecord.ts';
 import { addCustodyEvent, CustodyError, isPlainCase, listCustody, stampMissing, writeReceipt, type LineStamper } from './custody.ts';
 import { deviceRegister, type Locale } from '@print-to-pdf/core';
 import { namingLeftLocks } from './filelock.ts';
-import { cliMessages, type CliMessages } from './messages.ts';
+import { type CaseState, cliMessages, type CliMessages } from './messages.ts';
 import { PlainSignError } from './plainsign.ts';
 import { createDevice, DeviceError, deviceFingerprint, devicePaths, readDeviceRecord, setActiveDevice, unlockDevice } from './device.ts';
 import { collectionMessages } from './collectionmessages.ts';
@@ -319,6 +319,49 @@ async function beforeSigning(dir: string): Promise<boolean> {
  */
 async function inOldFormat(dir: string): Promise<boolean> {
   return (JSON.parse(await readFile(join(dir, 'case.json'), 'utf8')) as { encrypted?: { format?: unknown } }).encrypted?.format !== FORMAT_V2;
+}
+
+/**
+ * What: Reads the lines of a case's seal.
+ * Why: They are compared with the state this device has seen last.
+ * Security/quality: None if the seal cannot be read, which never counts as
+ *   continuing a known state.
+ */
+async function sealLinesOf(dir: string): Promise<string[]> {
+  return readFile(join(dir, 'seal.jsonl'), 'utf8').then((t) => t.split('\n').filter((l) => l !== ''), () => []);
+}
+
+/**
+ * What: Sorts what the case check found for the notice on a waiting step.
+ * Why: Only a case whose sole problem is the trace of a key may be told
+ *   that repeating "add a signing key" probably helps.
+ * Security/quality: A destroyed case, or one with any other finding,
+ *   counts as damaged; so does one this device knows in a later state, or a
+ *   folder that held another case ("notAsKnown"), which the check of the
+ *   case alone cannot see.
+ */
+function stateOf(r: SealCheck, notAsKnown: boolean): CaseState {
+  if (notAsKnown) return 'damaged';
+  if (r.ok) return 'whole';
+  return r.destroyed === undefined && r.structuralOk === true && r.signature?.problem === 'signing-removed' ? 'keyGone' : 'damaged';
+}
+
+/**
+ * What: Tells the user what became of a key holder's step that was cut
+ *   short: finished, thrown away, or still waiting, and why.
+ * Why: Every command that works on an encrypted case says the same, before
+ *   its own work.
+ * Security/quality: "state" is the finding about the case itself, so a
+ *   waiting step never sounds like a damaged case, nor the other way round.
+ *   A key added by a step that was finished later is named as unconfirmed.
+ *   Files that were replaced are named even if the step still waits.
+ */
+function tellStep(io: Output, m: CliMessages, step: StepReport, state: CaseState): void {
+  if (step.outcome === 'waiting') {
+    io.err(m.stepWaiting({ wait: step.wait ?? { why: 'failed', detail: '' }, ...(step.kind === undefined ? {} : { kind: step.kind }), staged: step.staged ?? [], unreadable: step.unreadable === true }, state));
+  } else if (step.outcome !== 'none') io.err(m.pendingFinished(step.outcome, step.signed === true));
+  if (step.replaced !== undefined && step.replaced.length > 0) io.err(m.stepReplaced(step.replaced));
+  if (step.outcome === 'finished' && step.kind === 'signing-key') io.err(m.stepUnconfirmed);
 }
 
 /**
@@ -655,7 +698,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         const replacing = options.replacePin && given !== undefined && stored.pin !== undefined && stored.pin.fingerprint !== given;
         if (replacing || (options.replacePin && given !== undefined)) stored = { ...stored, otherCasesThere: false };
         const pin = replacing ? undefined : stored.pin;
-        const sealLines = await readFile(join(dir, 'seal.jsonl'), 'utf8').then((t) => t.split('\n').filter((l) => l !== ''), () => [] as string[]);
+        const sealLines = await sealLinesOf(dir);
         const expected = given ?? pin?.fingerprint;
         const anchor = given ?? (pin?.verified === true ? pin.fingerprint : undefined);
         return { caseId, ...(given === undefined ? {} : { given }), ...(pin === undefined ? {} : { pin }), otherCasesThere: stored.otherCasesThere, ...(expected === undefined ? {} : { expected }), ...(anchor === undefined ? {} : { anchor }), rolledBack: pin !== undefined && (given === undefined || given === pin.fingerprint) && !continuesPin(pin, sealLines) };
@@ -688,13 +731,28 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         // the pin also says which case this folder held and the last state.
         // A key holder's step that was cut short is finished first (only if
         // its signature covers it); the check then sees the case whole.
-        const finished = await finishInterrupted(c.target);
-        if (finished !== 'none') io.err(m.pendingFinished(finished));
-        const k = await known(c.target, false);
-        const r = await checkSeal(c.target, lists, k.expected);
+        const { seen, step, preliminary } = await lookTwice(
+          c.target,
+          async () => {
+            try {
+              const k = await known(c.target, false);
+              return { k, r: await checkSeal(c.target, lists, k.expected) };
+            } catch (error) {
+              return { error };
+            }
+          },
+          (x) => 'error' in x || ((x.r.ok || x.r.destroyed !== undefined) && !x.k.rolledBack),
+        );
+        // What became of the step is told even if the check cannot go on.
+        if ('error' in seen) {
+          tellStep(io, m, step, 'damaged');
+          throw seen.error;
+        }
+        const { k, r } = seen;
         const sig = r.signature;
         const replaced = k.given === undefined && k.otherCasesThere;
         const rolled = k.rolledBack;
+        tellStep(io, m, step, stateOf(r, rolled || replaced));
         const source = k.given !== undefined ? 'given' : k.pin === undefined ? 'none' : k.pin.verified ? 'pinned' : 'first-contact';
         if (sig?.state === 'valid') io.out(m.signatureValid(sig.fingerprint ?? '', sig.seq ?? 0, sig.unsignedCaptures ?? 0, source));
         else if (sig?.state === 'none') io.err(m.signatureNone(await beforeSigning(c.target), await inOldFormat(c.target).catch(() => false)));
@@ -708,6 +766,7 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
           if (r.structuralOk !== true) io.err(m.caseCheckDetail('log', r.problem ?? `${r.stamps.invalid}`));
           if (r.destroyed?.unfinished === true) io.err(m.destroyUnfinished);
         }
+        if (preliminary) io.err(m.checkPreliminary);
         if ((r.stamps.extraInvalid ?? 0) > 0) io.err(m.caseExtraInvalid(r.stamps.extraInvalid ?? 0));
         if ((r.stamps.chainInvalid ?? 0) > 0) io.err(m.caseChainStampsInvalid(r.stamps.chainInvalid ?? 0));
         if (r.acceptedDeviceFindings !== undefined) io.err(m.sealDeviceFindings(r.acceptedDeviceFindings));
@@ -715,6 +774,18 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         if (ok && k.given !== undefined && sig?.state === 'valid' && sig.fingerprint === k.given) await remember(c.target, k.given, options.replacePin);
         emit('case', { action: 'check', encrypted: true, ...(r.destroyed === undefined ? {} : { destroyedAt: r.destroyed.at }), ...(sig === undefined ? {} : { signature: { state: sig.state, ...(sig.problem === undefined ? {} : { problem: sig.problem }), ...(sig.fingerprint === undefined ? {} : { fingerprint: sig.fingerprint }), ...(sig.seq === undefined ? {} : { seq: sig.seq, unsignedCaptures: sig.unsignedCaptures }), compared: source, pinContinues: !rolled, sameCaseAtFolder: !replaced } }), ok, members: r.members, events: r.events, ...(r.root === undefined ? {} : { root: r.root }), stamps: { valid: r.stamps.valid, invalid: r.stamps.invalid, ...(r.stamps.extraInvalid === undefined ? {} : { extraInvalid: r.stamps.extraInvalid }), ...(r.stamps.chainInvalid === undefined ? {} : { chainInvalid: r.stamps.chainInvalid }) }, ...(r.acceptedDeviceFindings === undefined ? {} : { acceptedDeviceFindings: r.acceptedDeviceFindings }) });
         return ok ? EXIT.ok : EXIT.someFailed;
+      }
+      // The other commands on an encrypted case finish a waiting step here,
+      // before their own work, so the user learns what became of it.
+      if (['open', 'sign', 'reseal', 'rekey', 'destroy', 'hand-over', 'receive', 'role', 'device'].includes(c.sub) && (await isEncryptedCase(c.target))) {
+        const { seen, step, preliminary } = await lookTwice(c.target, () => checkSeal(c.target, lists), (x) => x.ok || x.destroyed !== undefined);
+        // Finished or not, the step must not be called harmless in a case
+        // that was rolled back or exchanged; the command itself refuses later.
+        // If this device's memory cannot be used, the case counts as doubtful,
+        // and what became of the step is told all the same.
+        const doubtful = await known(c.target, false).then((k) => k.rolledBack || (k.given === undefined && k.otherCasesThere), () => true);
+        tellStep(io, m, step, stateOf(seen, doubtful));
+        if (preliminary) io.err(m.checkPreliminary);
       }
       // Secrets are read once, from references only, and never printed.
       const secret = async (ref: NonNullable<typeof c.passphrase>): Promise<string> => (await readSecret(ref, env)).value.trim();
@@ -1613,9 +1684,11 @@ async function runCommand(argv: readonly string[], env: NodeJS.ProcessEnv, strea
         }
         if (caseGiven !== undefined && casePin !== undefined && caseGiven !== casePin.fingerprint) throw new CryptError('broken', m.fingerprintConflict);
         caseExpected = caseGiven ?? casePin?.fingerprint;
-        const finished = await finishInterrupted(options.caseDir);
-        if (finished !== 'none') io.err(m.pendingFinished(finished));
-        const seal = await checkSeal(options.caseDir, options.trustedList ? indexLists : undefined, caseExpected);
+        const caseFolder = options.caseDir;
+        const { seen: seal, step, preliminary } = await lookTwice(caseFolder, () => checkSeal(caseFolder, options.trustedList ? indexLists : undefined, caseExpected), (x) => x.ok || x.destroyed !== undefined);
+        // An entry that is null comes from a spoilt file; it continues nothing.
+        tellStep(io, m, step, stateOf(seal, casePin !== undefined && !(casePin !== null && continuesPin(casePin, await sealLinesOf(caseFolder)))));
+        if (preliminary) io.err(m.checkPreliminary);
         if (seal.destroyed !== undefined) throw new CryptError('destroyed', seal.destroyed.at);
         if (seal.signature?.problem !== undefined) throw new CryptError('signature', seal.signature.problem);
         if (!seal.ok) throw new CryptError('broken', seal.problem ?? 'seal');

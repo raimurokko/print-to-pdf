@@ -5,9 +5,66 @@
  *   as arguments and printed as plain text; nothing is interpreted.
  */
 import type { CaptureNote, CaseProofProblem, Locale, NetworkEvidence, PlannedProtection, ProtectionLevel, TdmEvidence } from '@print-to-pdf/core';
+import type { StepWait } from './casejournal.ts';
 import type { LeftOver } from './caseplace.ts';
 
 /** Texts of the command-line tool. */
+/**
+ * What: Says in one language why a step with a journal cannot be finished
+ *   now; takes the reason itself or its text form "why: detail" (as in the
+ *   message of an error).
+ * Why: The user must know whether to free space, wait or look closer.
+ * Security/quality: File names and system codes only. A reason that is not
+ *   known is shown as it is, never hidden.
+ */
+const stepWhy =
+  (texts: Readonly<Record<StepWait['why'], (detail: string) => string>>, full: string, rights: string) =>
+  (wait: StepWait | string): string => {
+    const [why, detail] = typeof wait !== 'string' ? [wait.why, wait.detail] : wait.includes(': ') ? [wait.slice(0, wait.indexOf(': ')), wait.slice(wait.indexOf(': ') + 2)] : [wait, ''];
+    if (why === 'failed' && (detail === 'ENOSPC' || detail === 'EDQUOT')) return `${full} (${detail})`;
+    if (why === 'failed' && (detail === 'EACCES' || detail === 'EPERM' || detail === 'EROFS')) return `${rights} (${detail})`;
+    return Object.hasOwn(texts, why) ? texts[why as StepWait['why']](detail) : String(wait);
+  };
+const stepWhyDe = stepWhy(
+  {
+    'changed-meanwhile': () => 'Die Akte wurde inzwischen verändert',
+    files: (d) => `Datei fehlt oder ist nicht die richtige: ${d}`,
+    signature: (d) => `keine gültige Signatur für diesen Schritt: ${d}`,
+    seal: (d) => `das Siegel fehlt oder passt nicht zu diesem Schritt: ${d}`,
+    'not-json': (d) => `kein lesbares JSON: ${d}`,
+    'not-a-file': (d) => `keine Datei: ${d}`,
+    locked: () => 'ein anderer Lauf arbeitet gerade an der Akte',
+    failed: (d) => (d === '' ? 'unerwarteter Fehler' : `Fehler des Systems: ${d}`),
+  },
+  'kein freier Platz',
+  'keine Rechte für diese Datei oder diesen Ordner',
+);
+const stepWhyEn = stepWhy(
+  {
+    'changed-meanwhile': () => 'The case was changed in the meantime',
+    files: (d) => `a file is missing or not the right one: ${d}`,
+    signature: (d) => `no valid signature for this step: ${d}`,
+    seal: (d) => `the seal is missing or does not fit this step: ${d}`,
+    'not-json': (d) => `not readable JSON: ${d}`,
+    'not-a-file': (d) => `not a file: ${d}`,
+    locked: () => 'another run is working on the case',
+    failed: (d) => (d === '' ? 'unexpected error' : `system error: ${d}`),
+  },
+  'no free space',
+  'no permission for this file or folder',
+);
+
+/**
+ * What: What the notice on a waiting step needs to know of the case:
+ *   "whole", it passes its check; "keyGone", its only problem is a trace of
+ *   a signing key that case.json does not name; "damaged", anything else.
+ * Why: The advice differs. After adding a key was cut short, a later seal
+ *   line leaves exactly that trace, and only repeating the step helps.
+ * Security/quality: "keyGone" is for a case that is not destroyed and has
+ *   no other finding, so the advice never plays down a real change.
+ */
+export type CaseState = 'whole' | 'keyGone' | 'damaged';
+
 /**
  * What: German and US English texts for each signature problem of an
  *   encrypted case (codes from casesign.ts).
@@ -154,7 +211,15 @@ export interface CliMessages {
   readonly caseStateToCompare: (seq: number, at: string, registered: readonly string[], revoked: readonly string[]) => string;
   /** At the end of a command: a lock file of its own could not be removed. */
   readonly lockLeft: (file: string) => string;
-  readonly pendingFinished: (outcome: 'finished' | 'dropped') => string;
+  readonly pendingFinished: (outcome: 'finished' | 'dropped', signed: boolean) => string;
+  /** A step was finished whose files were not all as the seal had them. */
+  readonly stepReplaced: (files: readonly string[]) => string;
+  /** Adding a signing key was finished later: nobody has compared the new fingerprint yet. */
+  readonly stepUnconfirmed: string;
+  /** A journal still lies in the case. */
+  readonly stepWaiting: (step: { readonly wait: StepWait; readonly kind?: 'resealed' | 'signing-key'; readonly staged: readonly string[]; readonly unreadable?: boolean }, state: CaseState) => string;
+  /** The case is not whole, but another run is at work. */
+  readonly checkPreliminary: string;
   readonly destroyUnsigned: (why: string) => string;
   readonly openReplacedWarning: string;
   readonly rekeyNewFingerprint: string;
@@ -175,7 +240,7 @@ export interface CliMessages {
   readonly caseOpenedPlain: (target: string, members: number) => string;
   readonly sealOk: (members: number, events: number, root: string, stamped: number) => string;
   readonly caseKeyWritten: (file: string, recipient: string) => string;
-  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'original-changed' | 'shares-inside' | 'shares-folder' | 'target-inside' | 'temp-folder', detail: string) => string;
+  readonly cryptProblem: (reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'original-changed' | 'shares-inside' | 'shares-folder' | 'target-inside' | 'temp-folder' | 'step-waiting', detail: string) => string;
   readonly destroyStamped: (time: string) => string;
   readonly destroyStampFailed: string;
   readonly destroyUnfinished: string;
@@ -698,7 +763,26 @@ const de: CliMessages = {
   casePinNotStored: (file, why) => `ACHTUNG Die Zeile steht signiert in der Akte, aber dieses Gerät konnte den neuen Stand nicht merken (${file}: ${why}). Es erkennt darum nicht, wenn jemand eine Fassung von vor dieser Zeile zurücklegt. Bitte die Ursache beheben und „case sign“ ausführen.`,
   caseStateToCompare: (seq, at, registered, revoked) => `HINWEIS Dieses Gerät hat noch keinen Stand dieser Akte gemerkt und kann eine ältere Fassung nicht erkennen. Bitte vergleichen: letzte Zeile ist Ereignis ${seq} vom ${at}; eingetragene Geräte: ${registered.length === 0 ? 'keine' : registered.join(', ')}; gesperrte Geräte: ${revoked.length === 0 ? 'keine' : revoked.join(', ')}.`,
   pinNotStored: (file, why) => `Hinweis: Der Beleg ist in der Akte, aber dieses Gerät konnte seinen letzten Stand nicht speichern (${file}: ${why}). Die Prüfung auf Zurückdrehen beginnt beim früheren Stand.`,
-  pendingFinished: (o) => o === 'finished' ? 'Hinweis: Ein abgebrochener Schritt (z. B. reseal) war signiert und wurde jetzt zu Ende geführt.' : 'Hinweis: Ein Journal eines abgebrochenen Schritts passte nicht zur Akte (oder war nicht signiert) und wurde verworfen; an der Akte wurde nichts geändert.',
+  pendingFinished: (o, signed) => o === 'finished' ? `Hinweis: Ein abgebrochener Schritt (z. B. reseal) ${signed ? 'war signiert und ' : ''}wurde jetzt zu Ende geführt.` : 'Hinweis: Ein Journal eines abgebrochenen Schritts passte nicht zur Akte und wurde verworfen; an der Akte wurde nichts geändert.',
+  stepReplaced: (files) => `Beim Beenden ersetzt: ${files.join(', ')}. Diese Datei fehlte oder war anders als im Siegel. Können Sie das nicht erklären, nehmen Sie es ernst.`,
+  stepUnconfirmed: 'Der Fingerabdruck aus `case check` ist noch nicht bestätigt. Starten Sie `case sign` mit Ihrer Passphrase oder Ihren Teilen und notieren Sie erst den Fingerabdruck, den dieser Befehl zeigt.',
+  stepWaiting: ({ wait, kind, staged, unreadable }, caseState) => {
+    const whole = caseState === 'whole';
+    const keyFirst = 'Die Akte ist heil. Beenden Sie aber zuerst diesen Schritt, bevor Sie etwas erfassen oder `case reseal` oder `case destroy` starten. Sonst meldet die Akte einen entfernten Signaturschlüssel und nimmt nichts mehr an, bis jemand mit Passphrase oder Teilen `case sign --add-signing-key` wiederholt. Nach `case destroy` geht das nicht mehr.';
+    if (whole && wait.why === 'locked') return `Ein anderer Lauf arbeitet gerade an der Akte. ${kind === 'signing-key' ? keyFirst : 'Die Akte ist heil.'}`;
+    if (wait.why === 'not-json') return 'Das Journal `seal.pending.json` ist kein lesbares JSON. In einem abgeglichenen Ordner warten Sie, bis der Abgleich fertig ist. Starten Sie dann `case check`. Bitte verschieben Sie die Datei nicht.';
+    if (wait.why === 'not-a-file') return `Unter dem Namen \`seal.pending.json\` liegt keine Datei, sondern ein Ordner, ein Link oder etwas anderes.${whole ? ' Bitte verschieben Sie genau diesen Eintrag aus der Akte und starten Sie dann `case check`.' : ' Bitte lassen Sie ihn liegen und klären Sie zuerst, warum die Akte nicht unversehrt ist.'}`;
+    const state = !whole
+      ? ` Bis dahin nimmt die Akte nichts Neues an.${caseState === 'keyGone' && kind === 'signing-key' ? ' Vermutlich kam nach dem abgebrochenen Nachrüsten eine Erfassung oder ein anderer Schritt dazu. Dann wiederholt jemand mit Passphrase oder Teilen `case sign --add-signing-key`. Lehnt der Befehl ab, nehmen Sie die Meldung ernst.' : ''}`
+      : kind === 'resealed'
+        ? ' Es sperrt nichts.'
+        : kind === 'signing-key'
+          ? ` ${keyFirst}`
+          : '';
+    const again = whole && wait.why === 'files' && kind !== undefined ? ` Kommt die Datei nicht mehr, wiederholen Sie \`${kind === 'resealed' ? 'case reseal' : 'case sign --add-signing-key'}\`.` : '';
+    return `Das Journal \`seal.pending.json\` gehört zu einem Schritt, der sich gerade nicht beenden lässt (Grund: ${stepWhyDe(wait)}).${state}${again}${unreadable === true ? ' Bitte löschen Sie nichts.' : ''}${staged.length === 0 ? '' : ` Diese Dateien nennt es, bitte nicht löschen: ${staged.join(', ')}.`} Prüfen Sie Platz und Rechte; ein nur lesbares Laufwerk kopieren Sie zuerst. In einem abgeglichenen Ordner warten Sie, bis der Abgleich fertig ist. Starten Sie dann \`case check\`. Legen Sie bis dahin keine Sicherung zurück. Meldet \`case check\` danach noch eine Veränderung, nehmen Sie sie ernst.`;
+  },
+  checkPreliminary: 'Ein anderer Lauf arbeitet gerade an der Akte. Dieses Ergebnis ist vorläufig; bitte prüfen Sie später noch einmal. Eine liegen gebliebene Sperre läuft nach spätestens 15 Minuten ab.',
   destroyUnsigned: (why) => `Achtung: Notlöschung ohne Signatur (${SIGNATURE_DE[why] ?? why}). Später lässt sich nicht von einer gefälschten Löschung unterscheiden, dass Sie gelöscht haben.`,
   openReplacedWarning: 'Achtung: Dieses Gerät hat in diesem Ordner eine andere Akte oder einen späteren Stand gesehen. Die Akte wurde trotzdem geöffnet und vollständig geprüft – bitte mit dem Fingerabdruck und Ihrem letzten Stand vergleichen.',
   rekeyNewFingerprint: '      Die neue Akte hat einen neuen Fingerabdruck. Geräte, die die alte Akte kennen, brauchen ihn: --case-fingerprint <neu> --replace-pin.',
@@ -752,6 +836,7 @@ const de: CliMessages = {
       'signing-key-swapped': `Der Signaturschlüssel in case.json passt nicht zum verschlüsselten Schlüssel der Akte. Jemand hat ihn ausgetauscht. Nichts wurde signiert.`,
       'state-changed': `Der öffentliche Teil der Akte wurde geändert (${detail}), verglichen mit dem, was der verschlüsselte Signaturschlüssel festhält. Nichts wurde signiert.`,
       signature: `${SIGNATURE_DE[detail] ?? detail} Nichts wurde geändert.`,
+      'step-waiting': `Der Schritt ist noch nicht fertig (Grund: ${stepWhyDe(detail)}). Bitte löschen Sie nichts, auch nicht \`seal.pending.json\`. Sorgen Sie für freien Platz und Schreibrechte und starten Sie dann \`case check\`. Das beendet den Schritt, wenn es möglich ist. Ist danach kein Schritt mehr offen und nichts geändert, wiederholen Sie den Befehl.`,
       locked: `Ein anderer Lauf ändert die Akte gerade (Sperrdatei ${detail} im Akten-Ordner). Bitte versuchen Sie es gleich noch einmal. Läuft kein anderer Lauf mehr, übernimmt der nächste Lauf die Sperre: sofort, wenn sie von diesem Rechner und einem beendeten Prozess stammt, sonst nach spätestens 15 Minuten.`,
       'work-left': `In der Akte liegen noch unverschlüsselte Arbeitsordner von fehlgeschlagenen Erfassungen: ${detail}. Bitte erst ansehen und entfernen (oder neu erfassen); sonst blieben sie nach dem Löschen lesbar.`,
     })[reason],
@@ -1276,7 +1361,26 @@ const en: CliMessages = {
   casePinNotStored: (file, why) => `WARNING The line is in the case, signed, but this device could not remember the new state (${file}: ${why}). It will not notice if someone puts back a version from before this line. Please fix the cause and run "case sign".`,
   caseStateToCompare: (seq, at, registered, revoked) => `NOTE    This device has not remembered a state of this case yet and cannot tell an older version. Please compare: the last line is event ${seq} of ${at}; registered devices: ${registered.length === 0 ? 'none' : registered.join(', ')}; revoked devices: ${revoked.length === 0 ? 'none' : revoked.join(', ')}.`,
   pinNotStored: (file, why) => `Note: the capture is in the case, but this device could not store its last state (${file}: ${why}). The roll-back check starts from the earlier state.`,
-  pendingFinished: (o) => o === 'finished' ? 'Note: a step that was cut short (for example reseal) was signed and has now been finished.' : 'Note: a journal of a step that was cut short did not fit the case (or was not signed) and was dropped; nothing in the case was changed.',
+  pendingFinished: (o, signed) => o === 'finished' ? `Note: a step that was cut short (for example reseal) ${signed ? 'was signed and ' : ''}has now been finished.` : 'Note: a journal of a step that was cut short did not fit the case and was dropped; nothing in the case was changed.',
+  stepReplaced: (files) => `Replaced while finishing: ${files.join(', ')}. This file was missing or differed from the seal. If you cannot explain this, take it seriously.`,
+  stepUnconfirmed: 'The fingerprint shown by `case check` is not confirmed yet. Run `case sign` with your passphrase or shares, and note only the fingerprint that command shows.',
+  stepWaiting: ({ wait, kind, staged, unreadable }, caseState) => {
+    const whole = caseState === 'whole';
+    const keyFirst = 'The case is whole. But finish this step first, before you capture anything or run `case reseal` or `case destroy`. Otherwise the case reports a removed signing key and accepts nothing more until someone with the passphrase or the shares runs `case sign --add-signing-key` again. After `case destroy` that is no longer possible.';
+    if (whole && wait.why === 'locked') return `Another run is working on the case right now. ${kind === 'signing-key' ? keyFirst : 'The case is whole.'}`;
+    if (wait.why === 'not-json') return 'The journal `seal.pending.json` is not readable JSON. In a synced folder, wait until syncing is done. Then run `case check`. Please do not move the file.';
+    if (wait.why === 'not-a-file') return `Under the name \`seal.pending.json\` there is no file but a folder, a link or something else.${whole ? ' Please move exactly this entry out of the case, then run `case check`.' : ' Please leave it there and find out first why the case is not intact.'}`;
+    const state = !whole
+      ? ` Until then the case accepts nothing new.${caseState === 'keyGone' && kind === 'signing-key' ? ' A capture or another step was probably added after adding the signing key was cut short. In that case, someone with the passphrase or the shares runs `case sign --add-signing-key` again. If the command refuses, take the message seriously.' : ''}`
+      : kind === 'resealed'
+        ? ' It blocks nothing.'
+        : kind === 'signing-key'
+          ? ` ${keyFirst}`
+          : '';
+    const again = whole && wait.why === 'files' && kind !== undefined ? ` If the file will not come back, run \`${kind === 'resealed' ? 'case reseal' : 'case sign --add-signing-key'}\` again.` : '';
+    return `The journal \`seal.pending.json\` belongs to a step that cannot be finished right now (reason: ${stepWhyEn(wait)}).${state}${again}${unreadable === true ? ' Please delete nothing.' : ''}${staged.length === 0 ? '' : ` It names these files, please do not delete them: ${staged.join(', ')}.`} Check free space and permissions; copy a read-only drive first. In a synced folder, wait until syncing is done. Then run \`case check\`. Until then, do not put back a backup. If \`case check\` still reports a change after that, take it seriously.`;
+  },
+  checkPreliminary: 'Another run is working on the case. This result is preliminary; please check again later. A lock left behind expires after 15 minutes at the latest.',
   destroyUnsigned: (why) => `Warning: emergency destruction without a signature (${SIGNATURE_EN[why] ?? why}). Later nobody can tell it apart from a forged destruction.`,
   openReplacedWarning: 'Warning: this device saw another case or a later state in this folder. The case was opened and fully checked anyway – please compare with the fingerprint and your last state.',
   rekeyNewFingerprint: '      The new case has a new fingerprint. Devices that know the old case need it: --case-fingerprint <new> --replace-pin.',
@@ -1330,6 +1434,7 @@ const en: CliMessages = {
       'signing-key-swapped': `The signing key in case.json does not match the encrypted key of the case. Someone swapped it. Nothing was signed.`,
       'state-changed': `The public part of the case was changed (${detail}), compared with what the encrypted signing key records. Nothing was signed.`,
       signature: `${SIGNATURE_EN[detail] ?? detail} Nothing was changed.`,
+      'step-waiting': `The step is not finished yet (reason: ${stepWhyEn(detail)}). Please delete nothing, not even \`seal.pending.json\`. Make sure there is free space and that you can write there, then run \`case check\`. It finishes the step if possible. If no step is left open after that and nothing has changed, run the command again.`,
       locked: `Another run is changing the case right now (lock file ${detail} in the case folder). Please try again in a moment. If no other run is active any more, the next run takes over the lock: at once if it comes from this computer and a process that has ended, otherwise after 15 minutes at the latest.`,
       'work-left': `The case still holds unencrypted working folders from failed captures: ${detail}. Please look at them and remove them (or capture again) first; otherwise they would stay readable after the destruction.`,
     })[reason],

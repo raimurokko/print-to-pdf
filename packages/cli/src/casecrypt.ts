@@ -47,13 +47,13 @@ import { continuesPin, fingerprintOf, newSigningKey, pinAt, recipientHashes, sam
 import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
 import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, LOG_SIGNATURES_AGE, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, SELECTORS_PLAIN, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
-import { commitStaged, finishInterrupted, preparedStep, replaceSeal, signedStep, withCaseLock } from './casejournal.ts';
+import { lookTwice, preparedStep, replaceSeal, signedStep, stagedStep, withCaseLock } from './casejournal.ts';
 import { ageProgram, downgradeError, ownKeyOf, resolveKeys, sharedIdentity, trustedSigning } from './casekeyring.ts';
-import { checkSeal, inspectCase, leftovers, unlistedFiles, type CaseInfo, type Inspected } from './caseseal.ts';
+import { checkSeal, type SealCheck, inspectCase, leftovers, unlistedFiles, type CaseInfo, type Inspected } from './caseseal.ts';
 
 // The public interface stays here; parts live in their own modules.
 export { type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, MIN_PASSPHRASE, SEAL_FILE, SEAL_STAMPS, type SealLine, recipientKind } from './caseformat.ts';
-export { finishInterrupted } from './casejournal.ts';
+export { finishInterrupted, lookTwice, type StepReport, type StepWait } from './casejournal.ts';
 export { type SealCheck, checkSeal, hasEncryptedFiles, isEncryptedCase } from './caseseal.ts';
 
 /**
@@ -649,7 +649,7 @@ async function verifyByOpening(dir: string, keys: CaseKeys, before: Snapshot, li
   const staging = await mkdtemp(join(tmpdir(), 'ptp-verify-'));
   const forget = removeOnSignal(staging);
   try {
-    await openCase(dir, join(staging, 'case'), keys, lists, { tolerateSignature: true });
+    await openCase(dir, join(staging, 'case'), keys, lists, { tolerateSignature: true, underLock: true });
   } finally {
     await rm(staging, { recursive: true, force: true });
     forget();
@@ -671,17 +671,19 @@ async function verifyByOpening(dir: string, keys: CaseKeys, before: Snapshot, li
  *     private record keeps mode 0600, and on any failure the target is
  *     removed again, so no partial plain copy stays behind.
  */
-export async function openCase(dir: string, target: string, keys: CaseKeys, lists?: TrustedLists, options: { readonly fingerprint?: string; readonly tolerateSignature?: boolean } = {}): Promise<{ members: number; root: string; signatureProblem?: string; deviceProblems?: readonly string[] }> {
+export async function openCase(dir: string, target: string, keys: CaseKeys, lists?: TrustedLists, options: { readonly fingerprint?: string; readonly tolerateSignature?: boolean; /** The caller holds the case lock: any step cut short is finished, and nobody else is waited for. */ readonly underLock?: boolean } = {}): Promise<{ members: number; root: string; signatureProblem?: string; deviceProblems?: readonly string[] }> {
   // With an expected fingerprint a signature problem stops the opening (it
   // may be another case); without one the key holder still gets their
   // evidence, with a warning, as the full case check below decides.
   await refuseIncomplete(dir);
-  await finishInterrupted(dir);
   // One snapshot: the files opened below are checked against its seal.
-  const snapshot = await takeSnapshot(dir).catch(() => {
-    throw new CryptError('broken', 'case.json, the seal or a recipient file is missing or unreadable');
-  });
-  const seal = await checkSeal(dir, lists, options.fingerprint, snapshot);
+  const look = async (): Promise<{ readonly snapshot: Snapshot; readonly seal: SealCheck } | undefined> => {
+    const snapshot = await takeSnapshot(dir).catch(() => undefined);
+    return snapshot === undefined ? undefined : { snapshot, seal: await checkSeal(dir, lists, options.fingerprint, snapshot) };
+  };
+  const seen = options.underLock === true ? await look() : (await lookTwice(dir, look, (s) => s !== undefined && (s.seal.ok || s.seal.destroyed !== undefined))).seen;
+  if (seen === undefined) throw new CryptError('broken', 'case.json, the seal or a recipient file is missing or unreadable');
+  const { snapshot, seal } = seen;
   // A destruction line counts only if it is signed (or the case has no
   // signing key at all); otherwise it is reported as what it is.
   if (seal.destroyed !== undefined && seal.signature?.state === 'invalid') throw new CryptError('signature', seal.signature.problem ?? 'unsigned-line');
@@ -1600,24 +1602,7 @@ async function resealUnlocked(dir: string, keys: CaseKeys, lists?: TrustedLists,
   const body = { schema: 'print-to-pdf/case-seal' as const, schemaVersion: 1 as const, seq: lines.length + 1, caseId: info.caseId, at: formatIsoWithOffset(now, localOffsetMinutes(now)), action: 'locked' as const, reason: 'resealed' as const, nonce: nonce(), members: last.members, root: last.root, files, prev: sha(lines[lines.length - 1] as string) };
   const after = [...lines, sealLine(body)];
   const confirmed = record === undefined ? [] : await confirmedCaptures(dir, seals, sig?.seq ?? lines.length);
-  const write = async (): Promise<void> => {
-    const temps: Array<[string, string]> = [];
-    for (const [name, data] of updates) {
-      const tmp = join(dir, `${name}.${randomUUID()}.tmp`);
-      await writeFile(tmp, data, { flag: 'wx', mode: 0o644 });
-      temps.push([tmp, join(dir, name)]);
-    }
-    // The seal is compared before the first rename, so a changed case
-    // stops the step while all files are still as they were.
-    const nowSeal = linesOf(await readFile(join(dir, SEAL_FILE), 'utf8'));
-    if (nowSeal.length !== lines.length || nowSeal.some((l, i) => l !== lines[i])) {
-      for (const [tmp] of temps) await rm(tmp, { force: true });
-      throw new CryptError('broken', 'the case changed meanwhile; please try again');
-    }
-    await commitStaged(dir, lines, after, temps.map(([tmp, final], i) => ({ from: relative(dir, tmp).split(sep).join('/'), to: relative(dir, final).split(sep).join('/'), sha256: sha((updates[i] as [string, Uint8Array])[1]) })));
-  };
-  if (record === undefined) await write();
-  else await signedStep(dir, statementOf(info.caseId, snapshot, after, body.at), record.secretKey, write);
+  await stagedStep(dir, lines, after, updates, record === undefined ? undefined : signStatement(statementOf(info.caseId, snapshot, after, body.at), record.secretKey));
   return { resealed: updates.length, confirmed };
 }
 
@@ -1809,7 +1794,7 @@ export async function rekeyCase(dir: string, target: string, keys: CaseKeys, wan
   // The same rule as for signing: a new case (with a fresh signature) is
   // made only from a case whose signature holds and whose captures added
   // without a key were confirmed; otherwise forged lines would be blessed.
-  await finishInterrupted(dir);
+  await lookTwice(dir, () => checkSeal(dir, lists, fingerprint), (s) => s.ok || s.destroyed !== undefined);
   const { snapshot, seal, info } = await inspectCase(dir, { signature: 'must-hold', ...(lists === undefined ? {} : { lists }), ...(fingerprint === undefined ? {} : { fingerprint }) });
   const checked = await seeState(dir, snapshot);
   if ((seal.signature?.unsignedCaptures ?? 0) > 0) throw new CryptError('signature', 'unconfirmed');
@@ -2212,27 +2197,12 @@ async function signUnlocked(
   const envelopeText = new TextEncoder().encode(`${JSON.stringify(envelope)}\n`);
   const ownText = await lockWithKey(new TextEncoder().encode(JSON.stringify({ schema: OWN_KEY_SCHEMA, secret: ownRecord.secret, signingPublicKey: made.publicKey })), opening.caseKey, true);
   await mkdir(join(dir, 'casekey'), { recursive: true });
-  const staged: Array<[string, string]> = [];
-  const stagedSha: string[] = [];
-  for (const [name, data] of [[SIGNING_AGE, cipher], [envelopeName(SIGNING_AGE), envelopeText], [CASE_RECIPIENT, ownText], [CASE_FILE, caseJson]] as const) {
-    const tmp = join(dir, `${name}.${randomUUID()}.tmp`);
-    await writeFile(tmp, data, { flag: 'wx', mode: 0o644 });
-    staged.push([tmp, join(dir, name)]);
-    stagedSha.push(sha(data));
-  }
   const files = { ...lastFiles, [SIGNING_AGE]: sha(cipher), [envelopeName(SIGNING_AGE)]: sha(envelopeText), [CASE_RECIPIENT]: sha(ownText) };
   const body = { schema: 'print-to-pdf/case-seal' as const, schemaVersion: 1 as const, seq: lines.length + 1, caseId: info.caseId, at, action: 'locked' as const, reason: 'signing-key' as const, nonce: nonce(), members: last.members, root: last.root, files, prev: sha(lines[lines.length - 1] as string) };
   const after = [...lines, sealLine(body)];
-  await signedStep(dir, statementOf(info.caseId, { ...snapshot, caseJson }, after, at), made.secretKey, async () => {
-    // Compared before the first rename, so a changed case stops the step
-    // while every file is still as it was.
-    const nowSeal = linesOf(await readFile(join(dir, SEAL_FILE), 'utf8'));
-    if (nowSeal.length !== lines.length || nowSeal.some((l, i) => l !== lines[i])) {
-      for (const [tmp] of staged) await rm(tmp, { force: true });
-      throw new CryptError('broken', 'the case changed meanwhile; please try again');
-    }
-    await commitStaged(dir, lines, after, staged.map(([tmp, final], i) => ({ from: relative(dir, tmp).split(sep).join('/'), to: relative(dir, final).split(sep).join('/'), sha256: stagedSha[i] as string })));
-  });
+  // case.json comes last: until then the case still names no key.
+  const parts = [[SIGNING_AGE, cipher], [envelopeName(SIGNING_AGE), envelopeText], [CASE_RECIPIENT, ownText], [CASE_FILE, caseJson]] as const;
+  await stagedStep(dir, lines, after, parts, signStatement(statementOf(info.caseId, { ...snapshot, caseJson }, after, at), made.secretKey));
   return { fingerprint: fingerprintOf(info.caseId, signing), seq: after.length, newKey: true, confirmed: [], recipients: recipientNames };
 }
 

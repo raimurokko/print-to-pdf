@@ -25,11 +25,12 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { slh_dsa_sha2_128s as slh } from '@noble/post-quantum/slh-dsa.js';
 import { envelopeName, FORMAT_V1, FORMAT_V2, LOG_SIGNATURES_AGE, SIGNING_AGE } from './caseformat.ts';
+import { syncFolder, writeDurable } from './durable.ts';
 import { freeLock, type LockFs, NODE_LOCK_FS, takeLock, whileBusy } from './filelock.ts';
 
 /** Name of the signature method, as written into case.json. */
@@ -303,7 +304,8 @@ export const statementText = (record: SignedStatement): string => `${JSON.string
  * What: Stores a signed statement as signatures/<seq>.json.
  * Why: The other half of signState (see there).
  * Security/quality: New file with a name nobody can guess, then a rename,
- *   so no link is followed and no half a file is ever read.
+ *   so no link is followed and no half a file is ever read. Flushed to the
+ *   disk, as a line must never survive a power cut without its signature.
  */
 export async function storeStatement(dir: string, record: SignedStatement): Promise<void> {
   const { statement } = record;
@@ -312,8 +314,14 @@ export async function storeStatement(dir: string, record: SignedStatement): Prom
   // A new, unguessable name created exclusively, so a link someone placed
   // in the folder is never followed.
   const tmp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(tmp, statementText(record), { flag: 'wx', mode: 0o644 });
-  await rename(tmp, file);
+  try {
+    await writeDurable(tmp, statementText(record));
+    await rename(tmp, file);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+  await syncFolder(join(dir, SIGNATURES));
 }
 
 /**
