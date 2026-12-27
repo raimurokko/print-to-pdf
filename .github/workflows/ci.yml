@@ -73,6 +73,16 @@ jobs:
             *) echo "No rule for the event $EVENT." >&2; exit 1 ;;
           esac
   test:
+    # What: Runs the first half of the test files, and everything that is
+    #   needed only once per system: type check, build, SBOM, browser test,
+    #   extension ZIP. The second half runs in "test-part-2".
+    # Why: The tests grow, and all of them in one job would soon reach its
+    #   time limit. The names of this job stayed as they were, so they do not
+    #   say "part 1".
+    # Security/quality: A green job here means only half of the tests passed;
+    #   the names with "part 2" must be required checks as well. Change both
+    #   jobs together: scripts/test/workflows.test.ts compares them and
+    #   checks that no test file is left out.
     needs: guard
     name: ${{ matrix.os }} / Node ${{ matrix.node }}
     strategy:
@@ -109,7 +119,21 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      # What: Node sorts the test files and gives every second one to each part.
+      # Why: A new test file is included without any change here.
+      # Security/quality: The switch must stand before the patterns; after them
+      #   Node ignores it. If no file fits, Node still ends with code 0.
+      - run: node --test --test-shard=1/2 "packages/*/test/**/*.test.ts" "scripts/test/**/*.test.ts"
+      # What: Runs the tests of the workflow files once more, on their own.
+      # Why: They find out if one of the two parts would run no test, but they
+      #   are in one of these parts themselves and would be missing with it.
+      # Security/quality: Without "--test" and with empty Node options, a wrong
+      #   start folder or Node setting cannot skip them without an error, and
+      #   neither can a missing file.
+      - name: Both parts together run every test file
+        env:
+          NODE_OPTIONS: ''
+        run: node scripts/test/workflows.test.ts
       - run: npm run build
       - run: npm run sbom:check
       # What: Checks the registry's signatures and the provenance statements
@@ -144,6 +168,39 @@ jobs:
         with:
           name: zip-${{ runner.os }}
           path: zip-${{ runner.os }}.sha256
+  test-part-2:
+    # What: Runs the second half of the test files on the same systems and
+    #   Node versions as "test", and nothing else.
+    # Why: Two jobs side by side leave more room below the time limit. The
+    #   matrix is written out again because YAML anchors are not allowed here;
+    #   the reasons for its values are given in "test". With this job, a pull
+    #   request has three macOS jobs; with Node 24 on macOS it would have five.
+    #   Three can keep a release job waiting too long, so make a release tag
+    #   only while no other run is going on.
+    # Security/quality: Same pinned actions, no stored credentials, and it
+    #   waits for the guard job too. Its names are required checks of their
+    #   own, except macOS with Node 24, which does not run in pull requests
+    #   and would block every one of them.
+    needs: guard
+    name: ${{ matrix.os }} / Node ${{ matrix.node }} / part 2
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26, windows-latest]
+        node: [24, 26]
+        exclude: ${{ github.event_name == 'pull_request' && fromJSON('[{"os":"macos-26","node":24}]') || fromJSON('[]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: node --test --test-shard=2/2 "packages/*/test/**/*.test.ts" "scripts/test/**/*.test.ts"
   reproducible:
     name: Same extension ZIP on every system
     needs: test
