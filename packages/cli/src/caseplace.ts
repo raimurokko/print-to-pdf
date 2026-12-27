@@ -472,6 +472,10 @@ async function removeMade(fs: MoveFs, journal: MoveJournal, target: string, rel:
   if (!info.isDirectory()) return fs.unlink(path);
   for (const name of await fs.readdir(path)) await removeMade(fs, journal, target, `${rel}/${name}`, foreign, moving);
   if (foreign.some((f) => f.startsWith(`${rel}/`))) return;
+  // Looked at again: on Windows rmdir would also remove a link that has
+  // taken the folder's place since. Synchronous, so nothing of this
+  // process comes between the look and the removal.
+  if (!madeByRun(journal, rel, fs.lstatSync(path), moving)) return void foreign.push(rel);
   await fs.rmdir(path);
 }
 
@@ -502,6 +506,8 @@ function removeMadeSync(fs: MoveFs, journal: MoveJournal, target: string, rel: s
   if (!info.isDirectory()) return fs.unlinkSync(path);
   for (const name of fs.readdirSync(path)) removeMadeSync(fs, journal, target, `${rel}/${name}`, foreign, moving);
   if (foreign.some((f) => f.startsWith(`${rel}/`))) return;
+  // Looked at again, as in removeMade.
+  if (!madeByRun(journal, rel, fs.lstatSync(path), moving)) return void foreign.push(rel);
   fs.rmdirSync(path);
 }
 
@@ -706,8 +712,10 @@ export async function releaseCaseTarget(claim: CaseTargetClaim, fs: MoveFs = NOD
  * Why: A failed run into "a/b/case" that made all three leaves none of
  *   them behind.
  * Security/quality: rmdir only removes empty folders, so a file the user
- *   or the system put there meanwhile keeps its folder; it stops at the
- *   first folder it cannot remove. All in one go, so a stop signal never
+ *   or the system put there meanwhile keeps its folder. On Windows rmdir
+ *   also removes a link to a folder, so each is looked at first: a link
+ *   another program put in a folder's place stays. It stops at the first
+ *   folder it cannot remove. All in one go, so a stop signal never
  *   comes between two of them; forgotten, as a folder of the same name that
  *   is there later is someone else's.
  */
@@ -715,7 +723,10 @@ function removeMadeFolders(claim: CaseTargetClaim, fs: MoveFs): void {
   const folders = madeFolders(claim);
   delete claim.made;
   try {
-    for (const dir of folders) fs.rmdirSync(dir);
+    for (const dir of folders) {
+      if (!fs.lstatSync(dir).isDirectory()) return;
+      fs.rmdirSync(dir);
+    }
   } catch {
     // Not empty, or not to be removed: it stays, and so do those above it.
   }

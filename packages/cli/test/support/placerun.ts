@@ -20,7 +20,7 @@ import { setImmediate as turn } from 'node:timers/promises';
 import { isMainThread } from 'node:worker_threads';
 import type { MoveFs } from '../../src/ocflcase.ts';
 import type { RunHooks } from '../../src/run.ts';
-import { type MacDrive, macDrive, numberedLate } from './drives.ts';
+import { type MacDrive, macDrive, numberedLate, removingLinks } from './drives.ts';
 import { useTestLibraries } from './testlibs.ts';
 
 /** Something another program does while the command runs. */
@@ -33,8 +33,10 @@ export type Act =
   | { readonly kind: 'append'; readonly path: string; readonly text: string }
   /** Sets the rights of a folder and of every folder in it, or of a file. */
   | { readonly kind: 'rights'; readonly path: string; readonly mode: number }
-  /** Puts a link to "to" at a path; what is there is moved aside, to the same name with "-aside". */
-  | { readonly kind: 'swap'; readonly path: string; readonly to: string }
+  /** Puts a link to "to" at a path; what is there is moved to "aside" first, or else to the same name with "-aside". */
+  | { readonly kind: 'swap'; readonly path: string; readonly to: string; readonly aside?: string }
+  /** The same for the folder in which the entry of a file step lies, whatever its name; only during a step. */
+  | { readonly kind: 'swap-around'; readonly to: string; readonly aside: string }
   /** Takes the name of the key share with that number; with "linkTo" by a link. */
   | { readonly kind: 'take-share'; readonly index: number; readonly text: string; readonly linkTo?: string }
   /** Adds text to the key share with that number. */
@@ -104,6 +106,8 @@ export interface Plan {
   readonly macDrive?: MacDrive;
   /** A file gets its number only with its first content (see drives.ts). */
   readonly numberedLate?: boolean;
+  /** Removing a folder also removes a link to a folder, as on Windows (see drives.ts). */
+  readonly removesLinks?: boolean;
   /** Only in a process of its own: a signal comes while the seal of the original gets its name. */
   readonly signalAtSeal?: boolean;
   /** Only in a process of its own: a signal comes while the original is compared once more, after the case was placed. */
@@ -241,8 +245,8 @@ function sharePath(plan: Plan, index: number): string {
   return join(plan.places.shares, `${(JSON.parse(text) as { caseId: string }).caseId}-share-${index}-of-${count}.json`);
 }
 
-/** Does what another program does (see Act). */
-function perform(plan: Plan, act: Act): void {
+/** Does what another program does (see Act); "during" is the path of the file step it comes with, if any. */
+function perform(plan: Plan, act: Act, during?: string): void {
   switch (act.kind) {
     case 'overlay': {
       const differs = filesBelow(act.from).map((p) => relative(act.from, p)).filter((p) => textOf(join(act.from, p)) !== textOf(join(act.to, p)) && (act.without === undefined || !new RegExp(act.without, 'u').test(p.split(sep).join('/'))));
@@ -266,9 +270,12 @@ function perform(plan: Plan, act: Act): void {
       return;
     case 'swap':
       mkdirSync(dirname(act.path), { recursive: true });
-      if (existsSync(act.path)) renameSync(act.path, `${act.path}-aside`);
+      if (existsSync(act.path)) renameSync(act.path, act.aside ?? `${act.path}-aside`);
       symlinkSync(act.to, act.path, 'junction');
       return;
+    case 'swap-around':
+      if (during === undefined) throw new Error('only during a file step');
+      return perform(plan, { kind: 'swap', path: dirname(during), to: act.to, aside: act.aside });
     case 'take-share':
       if (act.linkTo === undefined) return perform(plan, { kind: 'write', path: sharePath(plan, act.index), text: act.text });
       mkdirSync(plan.places.shares, { recursive: true });
@@ -366,7 +373,7 @@ function countingFs(real: MoveFs, plan: Plan, steps: Step[]): MoveFs {
   const events = [...(plan.during ?? [])];
   const meanwhile = (when: 'before' | 'after', name: string, path: string): void => {
     const i = events.findIndex((e) => e.when === when && e.step === name && new RegExp(e.path, 'u').test(path));
-    for (const e of i < 0 ? [] : events.splice(i, 1)) perform(plan, e.act);
+    for (const e of i < 0 ? [] : events.splice(i, 1)) perform(plan, e.act, path);
   };
   const before = (name: string, args: readonly unknown[]): number => {
     const path = String(args[0]);
@@ -722,7 +729,8 @@ export async function follow(plan: Plan): Promise<Report> {
     if (name === plan.failPoint) throw coded('EIO', name);
     if (name === plan.holdPoint) await hold(name);
   };
-  const hooks: RunHooks = { pause, moveFs: countingFs(plan.numberedLate === true ? numberedLate(NODE_MOVE_FS) : NODE_MOVE_FS, plan, steps) };
+  const numbered = plan.numberedLate === true ? numberedLate(NODE_MOVE_FS) : NODE_MOVE_FS;
+  const hooks: RunHooks = { pause, moveFs: countingFs(plan.removesLinks === true ? removingLinks(numbered) : numbered, plan, steps) };
   const code = await run(plan.args, { ...plan.env }, { out: say(out, process.stdout), err: say(err, process.stderr) }, hooks);
   if (plan.holdLater === 'end') await hold('end');
   return { code, out: out.join('\n'), err: err.join('\n'), steps, points, temporary, derived: [...DERIVED] };

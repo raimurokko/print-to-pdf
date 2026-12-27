@@ -2,14 +2,15 @@
  * What: Drives that behave unlike the one the tests run on, for a run in a
  *   worker or in a process of its own: one without hard links where the
  *   system keeps a "._" file beside every file and folder (a Mac writing to
- *   FAT or exFAT), and one that numbers a file only with its first content.
+ *   FAT or exFAT), one that numbers a file only with its first content, and
+ *   one where removing a folder also removes a link to a folder (Windows).
  * Why: Placing a case and taking it back must work there, too, and no system
  *   the tests run on has such a drive at hand.
  * Security/quality: Test fixture only, never part of the tool; loaded by
  *   placerun.ts alone. Replaces functions for this worker or process only;
  *   the real ones still do the work, and only below the folders named.
  */
-import fs, { type BigIntStats } from 'node:fs';
+import fs, { type BigIntStats, lstatSync, statSync, unlinkSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
 import type { MoveFs } from '../../src/ocflcase.ts';
@@ -99,4 +100,24 @@ export function numberedLate(steps: MoveFs): MoveFs {
   Object.assign(fs, { fstatSync: (...args: Parameters<typeof fstatSync>) => seen(fstatSync(...args)) });
   syncBuiltinESMExports();
   return { ...steps, lstat: async (path) => seen(await steps.lstat(path)), lstatSync: (path) => seen(steps.lstatSync(path)) };
+}
+
+/**
+ * What: The given file steps, but removing a folder (rmdir, at once or in the
+ *   background) also removes a link to a folder: the link itself, never what
+ *   it leads to. Anything else is left to the real step.
+ * Why: Windows does this, while macOS and Linux refuse it with ENOTDIR. A run
+ *   that relies on that refusal deletes a link someone else has put in the
+ *   place of its folder, and this must show on every system.
+ * Security/quality: Looks at the entry right before the step, without
+ *   following it, as Windows does; so a link is only spared if the tool
+ *   itself does not ask for its removal.
+ */
+export function removingLinks(steps: MoveFs): MoveFs {
+  const isFolderLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true && statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+  return {
+    ...steps,
+    rmdir: async (path) => (isFolderLink(path) ? unlinkSync(path) : steps.rmdir(path)),
+    rmdirSync: (path) => (isFolderLink(path) ? unlinkSync(path) : steps.rmdirSync(path)),
+  };
 }

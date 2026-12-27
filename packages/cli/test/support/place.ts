@@ -434,10 +434,20 @@ export class Place {
     return inProcess(this.plan(extra), signal, further);
   }
 
+  /** The plan for any other command in this folder. */
+  private otherPlan(args: readonly string[], extra: Extra): Plan {
+    const { lang = 'en' } = extra;
+    return { ...this.plan(extra), args: [...args, ...QUIET, '--lang', lang, ...(extra.json === true ? ['--json'] : [])] };
+  }
+
   /** Runs any other command in this folder. */
   other(args: readonly string[], extra: Extra = {}): Promise<Report> {
-    const { lang = 'en' } = extra;
-    return inWorker({ ...this.plan(extra), args: [...args, ...QUIET, '--lang', lang, ...(extra.json === true ? ['--json'] : [])] });
+    return inWorker(this.otherPlan(args, extra));
+  }
+
+  /** Runs any other command in this folder in a process of its own and stops it (see stop). */
+  stopOther(args: readonly string[], extra: Extra, signal: NodeJS.Signals = 'SIGINT'): Promise<Stopped> {
+    return inProcess(this.otherPlan(args, extra), signal, []);
   }
 
   /** Moves this folder's original to another place, for a target with a case in it. */
