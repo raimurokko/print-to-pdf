@@ -348,8 +348,15 @@ async function stopped(): Promise<void> {
   await new Promise(() => undefined);
 }
 
-/** Says where the run holds and waits for good; the parent sends the signal. */
+/** Says where the run holds and waits for good; the parent sends the signal. Ends the process if a planned fault of the lock has not come by then. */
 async function hold(where: string): Promise<never> {
+  try {
+    lockWasRefused();
+  } catch (error) {
+    // Thrown here, the tool would take it for a fault of its own.
+    writeSync(2, `${(error as Error).message}\n`);
+    process.exit(99);
+  }
   process.stdout.write(`at ${where}\n`);
   setInterval(() => undefined, 1000);
   return new Promise(() => undefined);
@@ -468,30 +475,71 @@ function noteTemporary(made: string[]): void {
   syncBuiltinESMExports();
 }
 
+/** Set while a run is to be refused the lock of the original and has not been yet. */
+let lockStillToFail = false;
+
+/** What happens at the two moments of making the lock: when its file is to be made, and when its text is to be written into it. */
+interface AtLock {
+  readonly made?: () => void;
+  readonly written?: () => void;
+}
+
 /**
- * What: Makes creating the lock of the original fail with the planned code.
- * Why: A full disk or a used-up quota cannot be had in a test otherwise.
- * Security/quality: Replaces the function for this worker or process only;
- *   every other file is written as usual.
+ * What: Calls back right before the lock of the original is made and right
+ *   before its text is written; throwing there makes that step fail.
+ * Why: The tool opens the lock as a new file and then writes through the
+ *   number of the open file, so the name alone does not tell what is written.
+ * Security/quality: Replaces the functions for this worker or process only;
+ *   every other file is treated as usual. Only opening to write counts.
  */
-function refuseLock(plan: Plan): void {
-  const { lockFails: code, places } = plan;
-  if (code === undefined || places.original === undefined) return;
-  const lock = join(places.original, '.lock');
-  const real = { sync: fs.writeFileSync, later: promises.writeFile };
+function aroundLock(original: string, { made, written }: AtLock): void {
+  const lock = join(original, '.lock');
+  const real = { open: fs.openSync, write: fs.writeFileSync, close: fs.closeSync };
+  /** Numbers under which the lock is open to be written. */
+  const open = new Set<number>();
   Object.assign(fs, {
-    writeFileSync: (...args: Parameters<typeof real.sync>) => {
-      if (String(args[0]) === lock) throw coded(code, lock);
-      real.sync(...args);
+    openSync: (...args: Parameters<typeof real.open>) => {
+      const mine = String(args[0]) === lock && /[wa+]/u.test(String(args[1] ?? 'r'));
+      if (mine) made?.();
+      const handle = real.open(...args);
+      if (mine) open.add(handle);
+      return handle;
     },
-  });
-  Object.assign(promises, {
-    writeFile: async (...args: Parameters<typeof real.later>) => {
-      if (String(args[0]) === lock) throw coded(code, lock);
-      return real.later(...args);
+    writeFileSync: (...args: Parameters<typeof real.write>) => {
+      if (typeof args[0] === 'number' && open.has(args[0])) written?.();
+      real.write(...args);
+    },
+    closeSync: (handle: number) => {
+      open.delete(handle);
+      real.close(handle);
     },
   });
   syncBuiltinESMExports();
+}
+
+/**
+ * What: Makes creating the lock of the original fail with the planned code:
+ *   for want of room when its text is written, for anything else when its
+ *   file is made.
+ * Why: A full disk or a used-up quota cannot be had in a test otherwise. On
+ *   such a disk an empty file can still be made.
+ * Security/quality: A run that is never refused the lock does not count (see
+ *   lockWasRefused), so no test passes because its fault never came.
+ */
+function refuseLock(plan: Plan): void {
+  const { lockFails: code, places } = plan;
+  lockStillToFail = code !== undefined;
+  if (code === undefined || places.original === undefined) return;
+  const refuse = (): never => {
+    lockStillToFail = false;
+    throw coded(code, join(places.original as string, '.lock'));
+  };
+  aroundLock(places.original, code === 'ENOSPC' || code === 'EDQUOT' ? { written: refuse } : { made: refuse });
+}
+
+/** Fails if the run was to be refused the lock and never was. */
+function lockWasRefused(): void {
+  if (lockStillToFail) throw new Error('the planned fault of the lock never came');
 }
 
 /**
@@ -586,32 +634,15 @@ function signalAtSeal(plan: Plan): void {
 
 /**
  * What: Sends this process the signal of Ctrl+C at the moment the lock of the
- *   original is made.
- * Why: A lock that is made after the signal was dealt with stays for good and
- *   keeps others out of the case.
- * Security/quality: As in signalAtSeal, a write in the background is still
- *   carried out when the process ends, so the result never depends on how
- *   fast the computer is.
+ *   original is made: its file is there, its text is not yet.
+ * Why: A lock that stays after the signal was dealt with keeps others out of
+ *   the case for good.
+ * Security/quality: The step goes on and ends, as a quick call does, so the
+ *   result never depends on how fast the computer is.
  */
 function signalAtLock(plan: Plan): void {
   if (plan.signalAtLock !== true || plan.places.original === undefined) return;
-  const lock = join(plan.places.original, '.lock');
-  const real = { sync: fs.writeFileSync, later: promises.writeFile };
-  Object.assign(fs, {
-    writeFileSync: (...args: Parameters<typeof real.sync>) => {
-      if (args[0] === lock) stopNow('lock');
-      real.sync(...args);
-    },
-  });
-  Object.assign(promises, {
-    writeFile: async (...args: Parameters<typeof real.later>) => {
-      if (args[0] !== lock) return real.later(...args);
-      process.once('exit', () => real.sync(lock, args[1] as string, args[2] as { flag: string; mode: number }));
-      stopNow('lock');
-      return stopped();
-    },
-  });
-  syncBuiltinESMExports();
+  aroundLock(plan.places.original, { written: () => stopNow('lock') });
 }
 
 /**
@@ -733,5 +764,6 @@ export async function follow(plan: Plan): Promise<Report> {
   const hooks: RunHooks = { pause, moveFs: countingFs(plan.removesLinks === true ? removingLinks(numbered) : numbered, plan, steps) };
   const code = await run(plan.args, { ...plan.env }, { out: say(out, process.stdout), err: say(err, process.stderr) }, hooks);
   if (plan.holdLater === 'end') await hold('end');
+  lockWasRefused();
   return { code, out: out.join('\n'), err: err.join('\n'), steps, points, temporary, derived: [...DERIVED] };
 }

@@ -373,6 +373,8 @@ function authority(): { lists: TrustedLists; stamp: (hash: string, to: string) =
 /** The file functions a step uses in a case folder, as the system has them. */
 const LATER = ['readFile', 'writeFile', 'rename', 'open', 'mkdir', 'rm', 'lstat', 'readdir', 'stat'] as const;
 const SYNC = ['renameSync', 'readFileSync'] as const;
+/** What a step does with a file it has opened, by the name it is told under. */
+const OPENED = ['writeFile', 'write', 'sync', 'datasync', 'close'] as const;
 
 /** One file step in a case folder: its number, its name and the path within the case. */
 interface FileStep {
@@ -387,7 +389,8 @@ interface FileStep {
  * Why: What a failure leaves behind depends on the very step at which it
  *   comes, down to reading the seal back after it got its new name.
  * Security/quality: "at" is called before each step; throwing there makes
- *   the step fail. Steps taken while "at" waits are its own and not told. The
+ *   the step fail. Steps taken while "at" waits are its own and not told. An
+ *   open file is told of by its path, and closed even if that is to fail. The
  *   real functions are put back whatever happens.
  */
 async function watched<T>(dir: string, at: (step: FileStep) => void | Promise<void>, work: () => Promise<T>): Promise<T> {
@@ -399,13 +402,32 @@ async function watched<T>(dir: string, at: (step: FileStep) => void | Promise<vo
     const path = String(name.startsWith('rename') ? args[1] : args[0]);
     if (!busy && path.startsWith(dir)) return at({ n: (n += 1), name, path: relative(dir, path).split(sep).join('/') });
   };
-  Object.assign(promises, Object.fromEntries(Object.entries(real.later).map(([name, call]) => [name, async (...args: unknown[]) => {
+  const before = async (name: string, args: readonly unknown[]): Promise<void> => {
     const waits = ask(name, args);
-    if (waits !== undefined) {
-      busy = true;
-      await waits.finally(() => (busy = false));
+    if (waits === undefined) return;
+    busy = true;
+    await waits.finally(() => (busy = false));
+  };
+  /** Tells of the steps with an open file, too: they name no path themselves. */
+  const opened = (handle: Record<string, Call>, path: unknown): unknown => {
+    for (const name of OPENED) {
+      const call = (handle[name] as Call).bind(handle);
+      handle[name] = async (...args: unknown[]) => {
+        try {
+          await before(name, [path]);
+        } catch (error) {
+          if (name === 'close') await call();
+          throw error;
+        }
+        return call(...args);
+      };
     }
-    return call(...args);
+    return handle;
+  };
+  Object.assign(promises, Object.fromEntries(Object.entries(real.later).map(([name, call]) => [name, async (...args: unknown[]) => {
+    await before(name, args);
+    const result = await call(...args);
+    return name === 'open' ? opened(result as Record<string, Call>, args[0]) : result;
   }])));
   Object.assign(fs, Object.fromEntries(Object.entries(real.sync).map(([name, call]) => [name, (...args: unknown[]) => {
     void ask(name, args);

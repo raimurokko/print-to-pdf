@@ -204,7 +204,17 @@ export async function trustedSigning(dir: string, caseId: string, snapshot: Snap
   const info = JSON.parse(new TextDecoder().decode(snapshot.caseJson)) as { encrypted?: { signing?: SigningInfo } };
   const signing = info.encrypted?.signing;
   if (signing === undefined) throw new CryptError('not-anchored', 'no signing key');
-  const envelope = await readFile(join(dir, envelopeName(SIGNING_AGE)), 'utf8').then((t) => JSON.parse(t) as Envelope, () => undefined);
+  const envelope = await readFile(join(dir, envelopeName(SIGNING_AGE)), 'utf8').then(
+    (t) => {
+      try {
+        return JSON.parse(t) as Envelope | null;
+      } catch {
+        // A damaged envelope is a finding, not a missing key.
+        throw new CryptError('signing-key-swapped', envelopeName(SIGNING_AGE));
+      }
+    },
+    () => undefined,
+  );
   if (envelope?.file !== SIGNING_AGE) throw new CryptError('not-anchored', 'no signing key');
   let fileKey: string | undefined;
   let byCaseKey = false;

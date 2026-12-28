@@ -52,7 +52,7 @@ export const MIN_PASSPHRASE = 20;
 
 /** Why an encryption step failed; messages name files or kinds, never secrets. */
 export class CryptError extends Error {
-  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'original-changed' | 'shares-inside' | 'shares-folder' | 'target-inside' | 'temp-folder';
+  readonly reason: 'bad-recipient' | 'weak-passphrase' | 'no-key' | 'wrong-key' | 'bad-share' | 'not-encrypted' | 'exists' | 'broken' | 'age-program' | 'destroyed' | 'not-confirmed' | 'old-format' | 'needs-shares' | 'work-left' | 'not-anchored' | 'signing-key-swapped' | 'state-changed' | 'signature' | 'pin-store' | 'locked' | 'device-findings' | 'register-unconfirmed' | 'register-working-copy' | 'register-not-anchored' | 'changed-meanwhile' | 'original-changed' | 'shares-inside' | 'shares-folder' | 'target-inside' | 'temp-folder' | 'step-waiting';
   constructor(reason: CryptError['reason'], message: string) {
     super(message);
     this.name = 'CryptError';
