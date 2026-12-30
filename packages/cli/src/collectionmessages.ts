@@ -9,6 +9,7 @@
  *   of control characters before it gets here (see search.ts).
  */
 import type { Locale, SelectorKind } from '@print-to-pdf/core';
+import { NOT_REAL } from './messages.ts';
 
 /** Texts of the collection commands. */
 export interface CollectionMessages {
@@ -20,7 +21,7 @@ export interface CollectionMessages {
   readonly searchSelectors: (values: string) => string;
   readonly skipped: (id: string, reason: string) => string;
   readonly skipReason: Readonly<Record<string, string>>;
-  readonly problem: (reason: 'encrypted' | 'not-found' | 'no-fts' | 'broken-case' | 'bad-selectors', detail: string) => string;
+  readonly problem: (reason: 'encrypted' | 'not-found' | 'no-fts' | 'broken-case' | 'bad-selectors' | 'not-real', detail: string) => string;
   readonly badQuery: (reason: string, detail: string) => string;
   readonly selectorsNone: string;
   readonly selectorsHeader: (count: number) => string;
@@ -53,6 +54,7 @@ const de: CollectionMessages = {
       'no-fts': `Die Volltextsuche ist in dieser Node-Version nicht verfügbar (SQLite ohne FTS5). Bitte Node 24 oder neuer nutzen. (${detail})`,
       'broken-case': `Die Akte ist beschädigt oder unvollständig; bitte „case check“ ausführen: ${detail}`,
       'bad-selectors': `selectors.json ist ungültig oder gehört zu einer anderen Akte: ${detail}`,
+      'not-real': NOT_REAL.de(detail),
     })[reason],
   badQuery: (reason, detail) =>
     ({
@@ -93,6 +95,7 @@ const en: CollectionMessages = {
       'no-fts': `Full-text search is not available in this Node version (SQLite without FTS5). Please use Node 24 or newer. (${detail})`,
       'broken-case': `The case is damaged or incomplete; please run "case check": ${detail}`,
       'bad-selectors': `selectors.json is not valid or belongs to another case: ${detail}`,
+      'not-real': NOT_REAL.en(detail),
     })[reason],
   badQuery: (reason, detail) =>
     ({

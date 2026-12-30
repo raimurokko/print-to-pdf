@@ -20,7 +20,7 @@ const plan = JSON.parse(process.env['PTP_TEST_PLAN'] as string) as Plan;
 const { hold } = plan;
 const PREFIX = 'ptp-verapdf-';
 /** The real functions, kept before any is replaced. */
-const real = { rmSync: fs.rmSync, existsSync: fs.existsSync, mkdtemp: promises.mkdtemp, rm: promises.rm, readFile: promises.readFile, writeFile: promises.writeFile };
+const real = { rmSync: fs.rmSync, existsSync: fs.existsSync, mkdtemp: promises.mkdtemp, rm: promises.rm, readFile: promises.readFile, writeFile: promises.writeFile, open: promises.open };
 
 /** An error as the system gives it (test helper). */
 const coded = (code: string, path: string): Error => Object.assign(new Error(`${code}: planned, ${path}`), { code, path });
@@ -40,6 +40,16 @@ async function step(what: string): Promise<void> {
   found = true;
   await held();
 }
+
+/**
+ * What: Whether a file is opened only to be read.
+ * Why: The tool reads some files by their path and others through an open
+ *   file; to a test both are "read <name>".
+ * Security/quality: The two lowest bits of a number tell reading from
+ *   writing, whatever other flags are set. Opening to write is never taken
+ *   for reading, so a run is not held at the wrong moment.
+ */
+const onlyReads = (flags: unknown): boolean => (typeof flags === 'number' ? (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR)) === 0 : flags === undefined || flags === 'r' || flags === 'rs');
 
 let loads = 0;
 /** What the stand-in for the browser calls when a page is loaded. */
@@ -78,6 +88,12 @@ Object.assign(promises, {
   readFile: async (...args: Parameters<typeof promises.readFile>) => {
     await step(`read ${basename(String(args[0]))}`);
     return real.readFile(...args);
+  },
+  // The one step of a file read through its handle: what is done with the
+  // handle afterwards is not told of again.
+  open: async (...args: Parameters<typeof promises.open>) => {
+    if (onlyReads(args[1])) await step(`read ${basename(String(args[0]))}`);
+    return real.open(...args);
   },
   writeFile: async (...args: Parameters<typeof promises.writeFile>) => {
     const path = String(args[0]);

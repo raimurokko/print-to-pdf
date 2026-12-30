@@ -11,7 +11,7 @@
  *   relaxes a check of either implementation.
  */
 
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { CASE_FILE, CASE_STAMP_FOLDER, type CaseEvent, type CaseMember, type CaseProof, type LineRef } from '@print-to-pdf/core';
 import { CaseError, checkCase, type GuardResult, guardPlainCase, plainPinId, proveInCase, readCase, recordChainHead, type CaseCheck } from './case.ts';
@@ -20,6 +20,8 @@ import { CaseStore, isOcflCase } from './casestore.ts';
 import type { LineStamper } from './custody.ts';
 import { checkOcflCase, guardOcflCase, ocflRecordChainHead, proveOcfl, readOcflCase } from './ocflcase.ts';
 import { hasSigningField, plainSigningOf } from './plainsign.ts';
+import { refuseNotReal } from './caseentries.ts';
+import { readPlainFile, readPlainText } from './plainfile.ts';
 import type { TrustedLists } from './trustedlist.ts';
 
 /** What every reader of a case needs, whatever its storage. */
@@ -39,15 +41,18 @@ export interface AnyCaseState {
 /**
  * What: Reads a case of either kind.
  * Why: Search, report and selectors only read.
- * Security/quality: Both readers check the log first.
+ * Security/quality: Both readers check the log first. A log without any
+ *   event is read in both layouts, so a report can still say that it is
+ *   missing. Only the report asks for a case with links in it, too
+ *   ("evenNotReal"), and names them.
  */
-export async function readAnyCase(dir: string): Promise<AnyCaseState> {
+export async function readAnyCase(dir: string, options: { readonly evenNotReal?: boolean } = {}): Promise<AnyCaseState> {
   if (await isOcflCase(dir)) {
-    const s = await readOcflCase(dir);
+    const s = await readOcflCase(dir, options);
     const createdAt = (JSON.parse(new TextDecoder().decode(s.caseJson)) as { createdAt?: unknown }).createdAt;
     return { caseId: s.store.info.caseId, ...(s.title === undefined ? {} : { title: s.title }), createdAt: typeof createdAt === 'string' ? createdAt : '', lines: s.lines, members: s.members, events: s.events, store: s.store, logStamped: (seq) => Promise.resolve(s.logNames.includes(`stamps/${seq}.tsr`)) };
   }
-  const s = await readCase(dir);
+  const s = await readCase(dir, { emptyLog: true, ...options });
   return { caseId: s.info.caseId, ...(s.info.title === undefined ? {} : { title: s.info.title }), createdAt: s.info.createdAt, lines: s.lines, members: s.members, events: s.events, logStamped: (seq) => stat(join(dir, CASE_STAMP_FOLDER, `${seq}.tsr`)).then(() => true, () => false) };
 }
 
@@ -60,9 +65,10 @@ export async function readAnyCase(dir: string): Promise<AnyCaseState> {
  *   "not a case" reason; an encrypted case is recognised by its seal.
  */
 export async function requireOcflCase(dir: string): Promise<void> {
+  await refuseNotReal(dir);
   if (await isOcflCase(dir)) return;
   if (await stat(join(dir, 'seal.jsonl')).then((s) => s.isFile(), () => false)) throw new CaseError('encrypted', dir);
-  const known = await readFile(join(dir, CASE_FILE), 'utf8').then(() => true, () => false);
+  const known = await readPlainText(join(dir, CASE_FILE)).then(() => true, () => false);
   throw new CaseError(known ? 'legacy' : 'not-a-case', dir);
 }
 
@@ -77,6 +83,7 @@ export async function requireOcflCase(dir: string): Promise<void> {
  */
 export async function legacyCaseAround(capture: string): Promise<string | undefined> {
   const parent = dirname(capture);
+  await refuseNotReal(parent);
   if (!(await stat(join(parent, CASE_FILE)).then((s) => s.isFile(), () => false))) return undefined;
   if (await isOcflCase(parent)) return undefined;
   // An encrypted case is never sent to "migrate"; it has its own steps.
@@ -116,8 +123,8 @@ export type PinComparison = 'continues' | 'none' | 'rolled-back' | 'other-finger
  *     working copy made with "case open".
  */
 export async function comparePin(dir: string, options: { readonly expectedFingerprint?: string; readonly replacePin?: boolean; readonly env: NodeJS.ProcessEnv }): Promise<PinComparison | undefined> {
-  const { caseId, lines } = await readAnyCase(dir);
-  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  const { caseId, lines } = await readAnyCase(dir, { evenNotReal: true });
+  const caseJson = await readPlainFile(join(dir, CASE_FILE));
   const signing = plainSigningOf(caseJson);
   // A signing field of the wrong form is an error of the check already.
   if (signing === undefined && hasSigningField(caseJson)) return undefined;

@@ -37,6 +37,7 @@ import {
 import { lockWithKey, openWithKey } from './casekeys.ts';
 import { base32, configDir, publicKeyOfSecret } from './casesign.ts';
 import { moveAside } from './plainsign.ts';
+import { readFollowed } from './plainfile.ts';
 
 /** Folder of the device signatures of a case log's lines. */
 export const CASE_SIGNATURE_FOLDER = 'case-log-signatures';
@@ -249,7 +250,7 @@ export function deviceRecordName(deviceId: string): string {
  *   form is checked by checkLineSignature.
  */
 export async function readLineSignature(folder: string | ((name: string) => Promise<Uint8Array | undefined>), seq: number, deviceId: string): Promise<{ signature?: unknown; record?: DeviceRecord }> {
-  const readName = typeof folder === 'string' ? (name: string) => readFile(join(folder, name)).then((b) => new Uint8Array(b), () => undefined) : folder;
+  const readName = typeof folder === 'string' ? (name: string) => readFollowed(join(folder, name)).catch(() => undefined) : folder;
   const parse = async (name: string): Promise<unknown> => {
     const bytes = await readName(name);
     const text = bytes === undefined ? undefined : new TextDecoder().decode(bytes);

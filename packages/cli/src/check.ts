@@ -12,15 +12,16 @@
  */
 import { checkWaczSignature } from './waczsign.ts';
 import { createHash } from 'node:crypto';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { checkCustody, custodyFileName, custodyLateStampName, custodyStampFolder, custodyStampName, EXTRA_TIMESTAMP, MAX_EVENT_STAMPS, isBundleFolderName, LEGACY_TIMESTAMP_NAME, MANIFEST_NAME, MANIFEST_SCHEMA, statedManifestHash, TIMESTAMP_CHECK_NAME, TIMESTAMP_NAME, TIMESTAMP_REPORT_NAME, type DeviceRecord } from '@print-to-pdf/core';
+import { readFollowed, readPlainFile } from './plainfile.ts';
 import { qualifiedLevel, type QualifiedLevel } from './qualification.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { ListCheck, TrustedLists } from './trustedlist.ts';
 import type { Validator } from './validate.ts';
 import { openZip } from './zip.ts';
-import { checkLineSignature, deviceFingerprint, readLineSignature } from './device.ts';
+import { checkLineSignature, deviceFingerprint, readLineSignature, type LineSignatureCheck } from './device.ts';
 
 /** Ending of a capture packed as ZIP (see --bundle zip). */
 export const BUNDLE_ZIP_ENDING = '.zip';
@@ -45,13 +46,14 @@ export interface CaptureSource {
  * What: A side reader for a folder on disk.
  * Why: Folders and ZIPs keep their chain and private record next to them.
  * Security/quality: Names may hold one "/" (into "<id>_custody/") and no
- *   "..", so reading never leaves the folder.
+ *   "..", so reading never leaves the folder. It never waits for a pipe; in
+ *   a case ("inCase") it follows no link either.
  */
-export function folderSide(dir: string): SideReader {
+export function folderSide(dir: string, inCase = false): SideReader {
   return async (name) => {
     const parts = name.split('/');
     if (parts.length > 2 || parts.some((p) => p === '' || p === '.' || p === '..' || p.includes('\\'))) return undefined;
-    return readFile(join(dir, ...parts)).then((b) => new Uint8Array(b), () => undefined);
+    return (inCase ? readPlainFile : readFollowed)(join(dir, ...parts)).catch(() => undefined);
   };
 }
 
@@ -60,13 +62,13 @@ export function folderSide(dir: string): SideReader {
  * Why: Checks and the index work the same on both forms.
  * Security/quality: ZIPs are read fully into memory with the strict reader;
  *   only entries inside the capture's own folder are used. Folder reads
- *   take plain names only.
+ *   take plain names only. For "inCase" see folderSide.
  */
-export async function openCapture(path: string): Promise<CaptureSource> {
+export async function openCapture(path: string, inCase = false): Promise<CaptureSource> {
   const name = basename(path);
   if (name.endsWith(BUNDLE_ZIP_ENDING)) {
     const id = name.slice(0, -BUNDLE_ZIP_ENDING.length);
-    const zip = openZip(new Uint8Array(await readFile(path)));
+    const zip = openZip(await readFollowed(path));
     const prefix = `${id}/`;
     // Entries outside the capture's own folder are listed under their full
     // name, so the check reports them as not belonging to the manifest.
@@ -83,11 +85,12 @@ export async function openCapture(path: string): Promise<CaptureSource> {
     read: async (file) => {
       if (/[/\\]/u.test(file) || file === '.' || file === '..') return undefined;
       try {
-        return new Uint8Array(await readFile(join(path, file)));
+        return await (inCase ? readPlainFile : readFollowed)(join(path, file));
       } catch {
         return undefined;
       }
     },
+    ...(inCase ? { side: folderSide(dirname(path), true) } : {}),
   };
 }
 
@@ -196,10 +199,11 @@ export interface SignedLine {
  * Why: Shared by chains and case logs.
  * Security/quality: A line that names a device must carry a valid
  *   signature of that device; a missing, broken or foreign signature is a
- *   problem, never a silent "unsigned". Returns the device's record on
+ *   problem, never a silent "unsigned". "why" gives the kind of a signature
+ *   problem, so the caller need not read the text. Returns the record on
  *   success.
  */
-export async function lineDeviceProblem(folder: string | SideReader, seq: number, line: string): Promise<{ problem?: string; record?: DeviceRecord }> {
+export async function lineDeviceProblem(folder: string | SideReader, seq: number, line: string): Promise<{ problem?: string; why?: LineSignatureCheck; record?: DeviceRecord }> {
   let device: unknown;
   try {
     device = (JSON.parse(line) as { device?: unknown }).device;
@@ -212,7 +216,7 @@ export async function lineDeviceProblem(folder: string | SideReader, seq: number
   const result = checkLineSignature(line, device, read.signature, read.record);
   if (result === 'valid') return { ...(read.record === undefined ? {} : { record: read.record }) };
   const why = result === 'missing' ? 'device signature missing' : result === 'unknown-device' ? 'device record missing' : 'device signature not valid';
-  return { problem: `event ${seq}: ${why}` };
+  return { problem: `event ${seq}: ${why}`, why: result };
 }
 
 /**

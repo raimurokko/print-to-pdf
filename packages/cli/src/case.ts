@@ -15,7 +15,7 @@
  *   the log first, so a damaged log is never extended.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFile, cp, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { appendFile, cp, lstat, mkdir, readdir, realpath, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import {
   buildCaseProof,
@@ -29,6 +29,7 @@ import {
   custodyStampName,
   formatIsoWithOffset,
   isBundleFolderName,
+  isDeviceId,
   localOffsetMinutes,
   MANIFEST_NAME,
   MAX_EVENT_STAMPS,
@@ -54,12 +55,16 @@ import {
   type RevokeReason,
   type RoleHint,
 } from '@print-to-pdf/core';
-import { checkFolder, lineDeviceProblem, type SignedLine } from './check.ts';
+import { lies, notRealEntries, refuseNotReal, touches } from './caseentries.ts';
+import { checkFolder, lineDeviceProblem, openCapture, type SignedLine } from './check.ts';
 import { deviceField, stampCustodyLine, writeLineStamps, type LineStamper } from './custody.ts';
-import { activeDevice, CASE_SIGNATURE_FOLDER, deviceFingerprint, withLineSignature } from './device.ts';
+import { activeDevice, CASE_SIGNATURE_FOLDER, deviceFingerprint, deviceRecordName, lineSignatureName, withLineSignature } from './device.ts';
 import { CaseError, CryptError } from './caseformat.ts';
 import { continuesPin, countingPin, fingerprintOf, normaliseFingerprint, pinAt, readPin, SIGNATURES, writePin } from './casesign.ts';
-import { checkPlainSignatures, createPlainSigningKey, dropStatement, hasSigningField, hasStatementFor, lineNonce, MIN_SIGNING_PASSPHRASE, openPlainSigningKey, PlainSignError, plainSigningOf, signLogState, type PlainSignatureCheck } from './plainsign.ts';
+import { checkPlainSignatures, dropStatement, finishSigningKey, giveSigningKey, hasKeyFile, hasSigningField, hasStatementFor, lineNonce, MIN_SIGNING_PASSPHRASE, newPlainSigningKey, openPlainSigningKey, PlainSignError, plainSigningOf, type SignHooks, signingKeyFileState, signLogState, type PlainSignatureCheck, KEY_WITHOUT_EVENT, keyFileShape, keyFolderBlocked, keyFolderLinked, SIGNATURE_WRONG, type SigningKeyFileState } from './plainsign.ts';
+import { isReadFault, UnreadableError } from './ocfl.ts';
+import { readFollowed, readPlainFile, readPlainText } from './plainfile.ts';
+import { findKeyShares, foundNoShares, type ShareSearch } from './sharesearch.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
 
@@ -85,17 +90,25 @@ export function iso(now: Date): string {
 /**
  * What: Reads case.json and the log, and checks the log.
  * Why: Every operation starts from a known-good state.
- * Security/quality: Refuses folders that are not cases and damaged logs.
+ * Security/quality: Refuses folders that are not cases, damaged logs and a
+ *   log without any event. Only what reads and reports asks for such a case
+ *   too ("emptyLog"), to say what else is wrong with it. The same goes for a
+ *   case with a link or a special file in it ("evenNotReal").
  */
-export async function readCase(dir: string): Promise<{ info: CaseInfo; lines: string[]; members: CaseMember[]; events: readonly CaseEvent[] }> {
+export async function readCase(dir: string, options: { readonly emptyLog?: boolean; readonly evenNotReal?: boolean } = {}): Promise<{ info: CaseInfo; lines: string[]; members: CaseMember[]; events: readonly CaseEvent[] }> {
+  if (options.evenNotReal !== true) await refuseNotReal(dir);
   let info: CaseInfo;
   try {
-    info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as CaseInfo;
+    info = JSON.parse(await readPlainText(join(dir, CASE_FILE))) as CaseInfo;
   } catch {
     throw new CaseError('not-a-case', join(dir, CASE_FILE));
   }
   if (info.schema !== 'print-to-pdf/case') throw new CaseError('not-a-case', join(dir, CASE_FILE));
-  const text = await readFile(join(dir, CASE_LOG_FILE), 'utf8').catch(() => '');
+  const text = await readPlainText(join(dir, CASE_LOG_FILE)).catch(() => '');
+  if (text.trim() === '') {
+    if (options.emptyLog === true) return { info, lines: [], members: [], events: [] };
+    throw logMissingError(dir, await readPlainFile(join(dir, CASE_FILE)));
+  }
   const check = await checkCaseLog(text, info.caseId);
   if (!check.ok) throw new CaseError('broken', check.problem ?? 'broken');
   return { info, lines: text.split('\n').filter((l) => l !== ''), members: [...check.members], events: check.events };
@@ -124,7 +137,7 @@ async function append(dir: string, state: Awaited<ReturnType<typeof readCase>>, 
     caseId: state.info.caseId,
   });
   const event = JSON.parse(next.line) as CaseEvent;
-  const statement = keyholder === undefined ? undefined : await signLogState(dir, state.info.caseId, [...state.lines, next.line], await readFile(join(dir, CASE_FILE)), keyholder.secretKey, iso(now), 'keyholder-line');
+  const statement = keyholder === undefined ? undefined : await signLogState(dir, state.info.caseId, [...state.lines, next.line], await readPlainFile(join(dir, CASE_FILE)), keyholder.secretKey, iso(now), 'keyholder-line');
   try {
     await withLineSignature(join(dir, CASE_SIGNATURE_FOLDER), event.seq, next.line, () => appendFile(join(dir, CASE_LOG_FILE), `${next.line}\n`, { mode: 0o644 }));
   } catch (error) {
@@ -160,7 +173,7 @@ export async function appendToPlainLog(dir: string, input: CaseFields, now: Date
  *   capture reports it).
  */
 async function chainHead(dir: string, folder: string, captureId: string): Promise<LineRef | undefined> {
-  const text = await readFile(join(dir, custodyFileName(folder)), 'utf8').catch(() => undefined);
+  const text = await readPlainText(join(dir, custodyFileName(folder))).catch(() => undefined);
   if (text === undefined) return undefined;
   const check = await checkCustody(text, { captureId });
   const last = check.events[check.events.length - 1];
@@ -184,8 +197,9 @@ export function who(options: { readonly actor?: string; readonly performerRole?:
  *   existing case or collection is never overwritten. The pin of a signed
  *   case goes to the configuration "env" names (the process environment
  *   when none is given), so callers and tests choose where it is kept.
+ *   With a signing passphrase the case gets its key as giveSigningKey says.
  */
-export async function initCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper; signingPassphrase?: string; env?: NodeJS.ProcessEnv } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true; fingerprint?: string }> {
+export async function initCase(dir: string, options: { title?: string; actor?: string; performerRole?: PerformerRole; now?: Date; stamp?: LineStamper; signingPassphrase?: string; env?: NodeJS.ProcessEnv; signHooks?: SignHooks } = {}): Promise<{ caseId: string; event: CaseEvent; stampedAt?: Date; stampFailed?: true; fingerprint?: string }> {
   await mkdir(dir, { recursive: true });
   if ((await readdir(dir)).some((n) => !n.startsWith('.'))) throw new CaseError('exists', dir);
   const now = options.now ?? new Date();
@@ -200,16 +214,29 @@ export async function initCase(dir: string, options: { title?: string; actor?: s
   };
   if (options.signingPassphrase !== undefined && [...options.signingPassphrase].length < MIN_SIGNING_PASSPHRASE) throw new PlainSignError('weak-passphrase', String(MIN_SIGNING_PASSPHRASE));
   await writeFile(join(dir, CASE_FILE), `${JSON.stringify(info, null, 2)}\n`, { flag: 'wx', mode: 0o644 });
+  const open = (): ReturnType<typeof append> => append(dir, { info, lines: [], members: [], events: [] }, { action: 'opened', ...who(options) }, now, options.stamp);
+  if (options.signingPassphrase === undefined) return { caseId: info.caseId, ...(await open()) };
   // With a signing passphrase the case gets its key at once, and the first
   // line is confirmed by a statement.
-  const key = options.signingPassphrase === undefined ? undefined : await createPlainSigningKey(dir, info.caseId, options.signingPassphrase);
-  const done = await append(dir, { info, lines: [], members: [], events: [] }, { action: 'opened', ...who(options) }, now, options.stamp);
-  if (key !== undefined) {
-    const state = await readCase(dir);
-    await signLogState(dir, info.caseId, state.lines, await readFile(join(dir, CASE_FILE)), key.secretKey, iso(now), 'state');
-    await writePin(plainPinId(info.caseId), await pinLocations(dir), pinAt(key.fingerprint, state.lines, true), options.env ?? process.env, true);
-  }
-  return { caseId: info.caseId, ...done, ...(key === undefined ? {} : { fingerprint: key.fingerprint }) };
+  const before = await readPlainFile(join(dir, CASE_FILE));
+  const key = await newPlainSigningKey(info.caseId, before, options.signingPassphrase);
+  let lines: readonly string[] = [];
+  const done = await giveSigningKey(
+    dir,
+    before,
+    key,
+    'case',
+    options.signHooks ?? {},
+    async (made, stored) => {
+      const opened = await open();
+      lines = (await readCase(dir)).lines;
+      await options.signHooks?.pause?.('sign-statement-made');
+      await signLogState(dir, info.caseId, lines, made.caseJson, made.secretKey, iso(now), 'state', stored);
+      return opened;
+    },
+    async () => writePin(plainPinId(info.caseId), await pinLocations(dir), pinAt(key.fingerprint, lines, true), options.env ?? process.env, true),
+  );
+  return { caseId: info.caseId, ...done, fingerprint: key.fingerprint };
 }
 
 /**
@@ -224,31 +251,73 @@ export async function initCase(dir: string, options: { title?: string; actor?: s
  *   nothing is signed. The pin of this device is updated and marked
  *   verified (key holders know their own case). A case this device knows
  *   as signed never gets a new key: the old one was taken out, and a new
- *   key would hide that.
+ *   key would hide that. A key a stopped run left is finished instead
+ *   ("finished", see finishSigningKey).
  */
-export async function signPlainCase(dir: string, passphrase: string, now: Date = new Date(), env: NodeJS.ProcessEnv = process.env): Promise<{ fingerprint: string; seq: number; created: boolean }> {
-  let state = await readCase(dir);
-  let caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
-  let secretKey: string;
-  let created = false;
+export async function signPlainCase(dir: string, passphrase: string, now: Date = new Date(), env: NodeJS.ProcessEnv = process.env, hooks: SignHooks = {}): Promise<{ fingerprint: string; seq: number; created: boolean; finished?: true }> {
+  const state = await readCase(dir);
+  const caseId = state.info.caseId;
+  const caseJson = await readPlainFile(join(dir, CASE_FILE));
+  const remember = async (fingerprint: string): Promise<void> => writePin(plainPinId(caseId), await pinLocations(dir), pinAt(fingerprint, state.lines, true), env);
   if (plainSigningOf(caseJson) === undefined) {
     if (hasSigningField(caseJson)) throw new PlainSignError('damaged', join(dir, CASE_FILE));
-    await refuseLostKey(state.info.caseId, env);
-    // A key made now must not bless register lines nobody could sign.
-    if (state.events.some((e) => e.action === 'device-added' || e.action === 'device-revoked')) throw new CaseError('broken', 'the case has device register lines without a signing key; only the case they came from can confirm them');
-    secretKey = (await createPlainSigningKey(dir, state.info.caseId, passphrase)).secretKey;
-    created = true;
-    caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
-    state = await readCase(dir);
-  } else {
-    secretKey = await openPlainSigningKey(dir, state.info.caseId, caseJson, passphrase);
-    await keyholderPreflight(dir, state, caseJson, env);
+    const keyholderSeqs = registerSeqs(state.events);
+    const found = await checkPlainSignatures(dir, caseId, state.lines, caseJson, keyholderSeqs);
+    if (found.problems.length > 0) {
+      const fingerprint = await finishSigningKey(dir, { source: dir, caseId, lines: state.lines, caseJson, keyholderSeqs }, passphrase, hooks, async (key) => refuseOtherState(caseId, dir, key.fingerprint, state.lines, env), remember);
+      return { fingerprint, seq: state.lines.length, created: false, finished: true };
+    }
+    await refuseNewKey(caseId, keyholderSeqs, env);
+    const key = await newPlainSigningKey(caseId, caseJson, passphrase);
+    await giveSigningKey(
+      dir,
+      caseJson,
+      key,
+      'key',
+      hooks,
+      async (made, stored) => {
+        await hooks.pause?.('sign-statement-made');
+        await signLogState(dir, caseId, state.lines, made.caseJson, made.secretKey, iso(now), 'state', stored);
+      },
+      () => remember(key.fingerprint),
+    );
+    return { fingerprint: key.fingerprint, seq: state.lines.length, created: true };
   }
+  const secretKey = await openPlainSigningKey(dir, caseId, caseJson, passphrase);
+  await keyholderPreflight(dir, state, caseJson, env);
   const signing = plainSigningOf(caseJson) as NonNullable<ReturnType<typeof plainSigningOf>>;
   if (!(await hasStatementFor(dir, state.info.caseId, state.lines, signing.publicKey))) await signLogState(dir, state.info.caseId, state.lines, caseJson, secretKey, iso(now), 'state');
-  const fingerprint = fingerprintOf(state.info.caseId, signing);
-  await writePin(plainPinId(state.info.caseId), await pinLocations(dir), pinAt(fingerprint, state.lines, true), env);
-  return { fingerprint, seq: state.lines.length, created };
+  const fingerprint = fingerprintOf(caseId, signing);
+  await remember(fingerprint);
+  return { fingerprint, seq: state.lines.length, created: false };
+}
+
+/**
+ * What: Refuses to give a case its first signing key if it has device
+ *   register lines, or this device knows it as signed.
+ * Why: Everything that speaks against a key is found before its first file
+ *   is written. A key made now must not bless register lines nobody could
+ *   sign.
+ * Security/quality: Reads only. Used for both layouts.
+ */
+export async function refuseNewKey(caseId: string, keyholderSeqs: readonly number[], env: NodeJS.ProcessEnv): Promise<void> {
+  await refuseLostKey(caseId, env);
+  if (keyholderSeqs.length > 0) throw new CaseError('broken', 'the case has device register lines without a signing key; only the case they came from can confirm them');
+}
+
+/**
+ * What: Refuses to finish a signing key if this device remembers another
+ *   state of the case.
+ * Why: After a run that was really stopped nothing is remembered yet, or
+ *   exactly this key and a state the log continues.
+ * Security/quality: Called before anything is written; a damaged pin store
+ *   refuses, too (readPin). A state that does not fit is one of the
+ *   conditions for finishing, so the reason is the same as for the others.
+ *   Used for both layouts.
+ */
+export async function refuseOtherState(caseId: string, dir: string, fingerprint: string, lines: readonly string[], env: NodeJS.ProcessEnv): Promise<void> {
+  const pin = (await readPin(plainPinId(caseId), await pinLocations(dir), env)).pin;
+  if (pin !== undefined && (pin.fingerprint !== fingerprint || !continuesPin(pin, lines))) throw new PlainSignError('key-field-removed', `${dir}: the case does not continue the state this device saw last (rolled back, replaced or other key)`);
 }
 
 /**
@@ -284,6 +353,20 @@ export async function pinHolderLine(dir: string, caseId: string, caseJson: Uint8
 }
 
 /**
+ * What: The error that refuses a step because of the case's signature.
+ * Why: The log itself is whole then, so the user must not read that it is
+ *   damaged; and if making the key was only cut short, "case sign" finishes
+ *   it ("sign-first").
+ * Security/quality: Before encrypting ("compareOnly") the reason is the case
+ *   itself, not a refused step. The findings stay in English here; whoever
+ *   shows them translates.
+ */
+export function signatureError(sig: PlainSignatureCheck, dir: string, compareOnly = false): CaseError {
+  if (sig.canFinish === true) return new CaseError('sign-first', dir);
+  return compareOnly ? new CaseError('not-intact', sig.problems.join('; ')) : new CaseError('broken', `${SIGNATURE_WRONG}${sig.problems.join('; ')}`);
+}
+
+/**
  * What: Checks a signed plain case before a key holder signs anything in
  *   it.
  * Why: Signing over a forged register line or a rolled-back log would make
@@ -294,7 +377,7 @@ export async function pinHolderLine(dir: string, caseId: string, caseJson: Uint8
  */
 export async function keyholderPreflight(dir: string, state: Awaited<ReturnType<typeof readCase>>, caseJson: Uint8Array, env: NodeJS.ProcessEnv): Promise<void> {
   const sig = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, registerSeqs(state.events));
-  if (sig.problems.length > 0) throw new CaseError('broken', sig.problems.join('; '));
+  if (sig.problems.length > 0) throw signatureError(sig, dir);
   const pin = (await readPin(plainPinId(state.info.caseId), await pinLocations(dir), env)).pin;
   if (pin !== undefined && (pin.fingerprint !== sig.fingerprint || !continuesPin(pin, state.lines))) throw new CaseError('broken', 'the case does not continue the state this device saw last (rolled back, replaced, other key, or the old case that stayed after "case migrate")');
 }
@@ -335,7 +418,9 @@ export async function caseDevice(
   options: DeviceOptions & { passphrase: string; now?: Date; stamp?: LineStamper; env?: NodeJS.ProcessEnv },
 ): Promise<{ event: CaseEvent; stampedAt?: Date; stampFailed?: true; fingerprint?: string; pinFailed?: string }> {
   const state = await readCase(dir);
-  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  const caseJson = await readPlainFile(join(dir, CASE_FILE));
+  // Traces of a key that was taken out are named, not answered with "no key".
+  if (!hasSigningField(caseJson)) await keyholderPreflight(dir, state, caseJson, options.env ?? process.env);
   const secretKey = await openPlainSigningKey(dir, state.info.caseId, caseJson, options.passphrase);
   await keyholderPreflight(dir, state, caseJson, options.env ?? process.env);
   const { input, fingerprint } = deviceInput(state.events, action, options);
@@ -402,7 +487,8 @@ export interface GuardResult {
  *   - Fails closed on a damaged pin store or bad signatures.
  *   - A case this device pinned as signed must still be signed: taking
  *     the key out of case.json (or breaking its form) is refused, as is a
- *     given fingerprint for a case without a key.
+ *     given fingerprint for a case without a key. Any other trace of a key
+ *     (its file, a statement) in a case that names none is refused as well.
  *   - First contact without a given fingerprint pins it (trust on first
  *     use); at the high-risk level the fingerprint must be given; a new
  *     pin (--replace-pin) needs the fingerprint.
@@ -416,7 +502,7 @@ export interface GuardResult {
 export async function guardPlainCase(dir: string, options: { expectedFingerprint?: string; replacePin?: boolean; highRisk?: boolean; env?: NodeJS.ProcessEnv; copyOf?: string; compareOnly?: boolean } = {}): Promise<GuardResult> {
   const env = options.env ?? process.env;
   const state = await readCase(dir);
-  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  const caseJson = await readPlainFile(join(dir, CASE_FILE));
   const locations = await pinLocations(options.copyOf ?? dir);
   // The pin is read whether or not the case still names a key: removing
   // the key from case.json must not switch the checks off.
@@ -428,9 +514,11 @@ export async function guardPlainCase(dir: string, options: { expectedFingerprint
     if (hasSigningField(caseJson)) throw new CaseError('broken', 'case.json names a signing key of the wrong form');
     if (given !== undefined) throw new CaseError('broken', 'a case fingerprint was given, but the case has no signing key');
     if (known.pin !== undefined) throw new CaseError('broken', 'this device knows the case as signed, but it has no signing key now');
+    const traces = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, registerSeqs(state.events));
+    if (traces.problems.length > 0) throw signatureError(traces, options.copyOf ?? dir, options.compareOnly);
   } else {
     const sig = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, registerSeqs(state.events));
-    if (sig.problems.length > 0) throw new CaseError('broken', sig.problems.join('; '));
+    if (sig.problems.length > 0) throw signatureError(sig, options.copyOf ?? dir, options.compareOnly);
     const fingerprint = sig.fingerprint as string;
     if (given !== undefined && given !== fingerprint) throw new CaseError('broken', `fingerprint ${fingerprint}, expected ${given}`);
     const pin = countingPin(known.pin, given, options.replacePin);
@@ -533,7 +621,7 @@ export async function proveRegister(
  *   (the ones that will be locked), not against a second reading.
  */
 export async function proveFolderRegister(dir: string, state: Pick<Awaited<ReturnType<typeof readCase>>, 'info' | 'lines' | 'events'>, anchor: { readonly caseFingerprint?: string; readonly replacePin?: boolean }, env: NodeJS.ProcessEnv): Promise<RegisterProof> {
-  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
+  const caseJson = await readPlainFile(join(dir, CASE_FILE));
   const signatures = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, registerSeqs(state.events));
   return proveRegister({ caseId: state.info.caseId, lines: state.lines, events: state.events, signatures }, anchor, env);
 }
@@ -564,12 +652,13 @@ function normaliseDeviceFingerprint(text: string): string {
 /**
  * What: Reads identifier and manifest hash of a capture folder.
  * Why: These two values form the capture's leaf in the Merkle tree.
- * Security/quality: Untrusted file; only the two values are used.
+ * Security/quality: Untrusted file; only the two values are used. "read" is
+ *   changed only for a capture outside a case, which may hold links.
  */
-export async function memberOf(folder: string): Promise<CaseMember> {
+export async function memberOf(folder: string, read: (path: string) => Promise<Uint8Array> = readPlainFile): Promise<CaseMember> {
   let manifest: Buffer;
   try {
-    manifest = await readFile(join(folder, MANIFEST_NAME));
+    manifest = Buffer.from(await read(join(folder, MANIFEST_NAME)));
   } catch {
     throw new CaseError('bad-capture', folder);
   }
@@ -641,12 +730,12 @@ export async function addToCase(dir: string, capture: string, options: { actor?:
  */
 async function continueCopiedChain(dir: string, name: string, member: CaseMember, caseId: string, now: Date, options: { actor?: string; performerRole?: PerformerRole; stamp?: LineStamper }): Promise<{ head: LineRef; stampFailed?: true } | { missing: 'none' | 'broken'; stampFailed?: undefined }> {
   const file = join(dir, custodyFileName(name));
-  const text = await readFile(file, 'utf8').catch(() => undefined);
+  const text = await readPlainText(file).catch(() => undefined);
   if (text === undefined) return { missing: 'none' };
   const check = await checkCustody(text, { captureId: member.captureId });
   if (!check.ok) return { missing: 'broken' };
   const lines = text.split('\n').filter((l) => l !== '');
-  const tsr = await readFile(join(dir, name, TIMESTAMP_NAME)).catch(() => undefined);
+  const tsr = await readPlainFile(join(dir, name, TIMESTAMP_NAME)).catch(() => undefined);
   const line = await nextCustodyLine(lines[lines.length - 1], {
     at: iso(now),
     captureId: member.captureId,
@@ -748,6 +837,40 @@ export async function removeOrNote(dir: string, action: 'removed' | 'note', opti
   return append(dir, state, { action, ...(member === undefined ? {} : { member }), ...who(options), ...(options.note === undefined ? {} : { note: options.note }) }, options.now ?? new Date(), options.stamp);
 }
 
+/**
+ * A place where a stopped run left a step begun:
+ *   - "log": the case log; line "seq" is already saved.
+ *   - "custody": the chain of a capture in the case; line "seq" is saved.
+ *   - "capture": a capture that is not in the log: taking it in was cut
+ *     short, or the log is older than the capture. "complete" is set if all
+ *     its files are in the storage unchanged; "stored" is then its folder
+ *     there, unless two files share one stored copy. "empty" is the topmost
+ *     folder that holds nothing but the empty place made for it.
+ */
+export type BegunPart =
+  | { readonly part: 'log'; readonly seq?: number; readonly action?: string }
+  | { readonly part: 'custody'; readonly captureId: string; readonly seq?: number; readonly action?: string }
+  | { readonly part: 'capture'; readonly captureId: string; readonly complete?: true; readonly stored?: string; readonly empty?: string };
+
+/** Details of the "broken" error for a case without any event; the words shown for them say what to do. */
+export const LOG_MISSING = 'the case log is missing or empty';
+/** The same if a signing key file lies there that case.json does not name. */
+export const LOG_MISSING_KEY = `${LOG_MISSING}; ${KEY_WITHOUT_EVENT}`;
+
+/**
+ * What: The error that refuses a step on a case without any event.
+ * Why: Every case has at least "opened". What is missing may have been
+ *   deleted, so the user is sent to a backup first.
+ * Security/quality: Says the same as the check. That making the case was cut
+ *   short is named as one possible cause only, never as the cause.
+ */
+export function logMissingError(dir: string, caseJson: Uint8Array): CaseError {
+  return new CaseError('broken', plainSigningOf(caseJson) === undefined && hasKeyFile(dir) ? LOG_MISSING_KEY : LOG_MISSING);
+}
+
+/** A step a stopped run left begun that the running command has finished. */
+export type FinishedStep = { readonly part: 'log' | 'custody' | 'capture'; readonly captureId?: string; readonly seq?: number; readonly action?: string };
+
 /** Result of checking a case. */
 export interface CaseCheck {
   readonly ok: boolean;
@@ -775,19 +898,84 @@ export interface CaseCheck {
   readonly roleHints?: readonly RoleHint[];
   /** Device signatures against the device register, if any device is involved. */
   readonly devices?: CaseDeviceReport;
-  /** For a case stored in OCFL: what the check of the storage root found. */
   /**
    * Storage root findings (OCFL): all problems (English, for JSON), and
    * among them files this tool would not have written (strange) and files
    * for lines that do not exist (orphans), named for localised output.
    */
   readonly storage?: { readonly objects: number; readonly problems: readonly string[]; readonly strange?: readonly string[]; readonly orphans?: readonly string[] };
+  /** Set when a stopped run left a step begun: the next command that writes finishes it. */
+  readonly begunStep?: true;
+  /** Set when the case log has no event: every case has at least "opened". */
+  readonly logMissing?: true;
+  /** Where, and what is already saved. */
+  readonly begunIn?: readonly BegunPart[];
+  /** Steps that are only partly saved, or were changed since (with their path): they can never be finished. */
+  readonly damagedStep?: readonly string[];
+  /** Entries that should be real files or folders of the case, but are links or special files (full paths). */
+  readonly notReal?: readonly string[];
+  /** Files and folders of the storage that could not be read. */
+  readonly unreadable?: readonly string[];
+  /** Folders of captures that were not compared with the log, because a file of theirs could not be read. */
+  readonly partlyChecked?: readonly string[];
+  /** Folders of objects that hold newer versions than their root inventory names (an unfinished sync or copy). */
+  readonly newerSteps?: readonly string[];
+  /** Identifiers of captures the log took in whose place in the storage holds no version any more. */
+  readonly filesLost?: readonly string[];
+  /** Set when the log cannot be read, so nothing else of the case was checked. */
+  readonly restUnchecked?: true;
   /** Set when the case carries the ".incomplete" marker (not written completely). */
   readonly incomplete?: true;
   /** Signing key and statements of the case, if it has a key (or problems). */
   readonly signatures?: PlainSignatureCheck;
+  /** What shows, without its passphrase, to be wrong with the signing key file (a warning: the case itself is unchanged). Without a signing key only "no-folder" is named. */
+  readonly signingKeyFile?: SigningKeyFileState;
+  /** Set if the folder of the signing key is a link to a real folder (a note: signing still works while that folder can be reached). */
+  readonly signingKeyFolderLinked?: true;
+  /** Shares of a case key in the case folder, or places not searched for them (a warning). */
+  readonly keyShares?: ShareSearch;
   /** Set when a fingerprint was given and the case's does not match. */
   readonly fingerprintMismatch?: { readonly expected: string; readonly found: string };
+}
+
+/**
+ * What: Searches a case folder for shares of a case key; nothing if there is
+ *   nothing to say.
+ * Why: Both layouts report them the same way.
+ * Security/quality: A warning, never an error: the evidence is unchanged.
+ *   Places that could not be searched are reported, too.
+ */
+export async function sharesToReport(dir: string): Promise<ShareSearch | undefined> {
+  const search = await findKeyShares(dir);
+  return foundNoShares(search) && search.unsearched.length === 0 ? undefined : search;
+}
+
+/**
+ * What: The same search for a case that cannot be read, as a field of its
+ *   check.
+ * Why: Shares open another case, whatever is wrong with this one.
+ * Security/quality: Only if case.json is there as an ordinary file: a folder
+ *   named by mistake is never searched.
+ */
+export async function sharesOfUnread(dir: string): Promise<Pick<CaseCheck, 'keyShares'>> {
+  if (!((await lstat(join(dir, CASE_FILE)).catch(() => undefined))?.isFile() ?? false)) return {};
+  const keyShares = await sharesToReport(dir);
+  return keyShares === undefined ? {} : { keyShares };
+}
+
+/**
+ * What: What a check says of the signing key file; nothing if all is well.
+ * Why: Both layouts ask the same.
+ * Security/quality: In a case without a signing key only something in the
+ *   way of the key folder is named; a missing file is right there. A link to
+ *   a real folder is in the way there, too, as no key is ever put through one;
+ *   a key that is behind one already can still be used.
+ */
+export async function keyFileToReport(dir: string, caseId: string, caseJson: Uint8Array): Promise<Pick<CaseCheck, 'signingKeyFile' | 'signingKeyFolderLinked'>> {
+  const signed = plainSigningOf(caseJson) !== undefined;
+  const linked = signed && (await keyFolderLinked(dir));
+  const state = linked ? await keyFileShape(dir, caseId) : signed ? await signingKeyFileState(dir, caseId) : (await keyFolderBlocked(dir)) ? 'no-folder' : undefined;
+  return { ...(state === undefined ? {} : { signingKeyFile: state }), ...(linked ? { signingKeyFolderLinked: true as const } : {}) };
 }
 
 /**
@@ -799,11 +987,15 @@ export interface CaseCheck {
  */
 export async function checkCase(dir: string, lists?: TrustedLists, expectedFingerprint?: string): Promise<CaseCheck> {
   const empty = { events: 0, members: 0, missing: [], unlisted: [], changed: [], invalid: [], stamps: { valid: 0, invalid: 0 } };
+  const found = await notRealEntries(dir);
+  const notReal = found.length === 0 ? {} : { notReal: found };
+  // Without case.json or the log itself nothing else can be judged.
+  if (lies(found, join(dir, CASE_FILE)) || lies(found, join(dir, CASE_LOG_FILE))) return { ...empty, ok: false, ...notReal, restUnchecked: true, ...(await sharesOfUnread(dir)) };
   let state: Awaited<ReturnType<typeof readCase>>;
   try {
-    state = await readCase(dir);
+    state = await readCase(dir, { emptyLog: true, evenNotReal: true });
   } catch (error) {
-    return { ...empty, ok: false, problem: error instanceof CaseError ? `${error.reason}: ${error.message}` : (error as Error).message };
+    return { ...empty, ok: false, ...notReal, problem: error instanceof CaseError ? `${error.reason}: ${error.message}` : (error as Error).message, ...(error instanceof CaseError && error.reason === 'not-a-case' ? {} : { restUnchecked: true as const }), ...(await sharesOfUnread(dir)) };
   }
   const names = await readdir(dir);
   const folders = names.filter(isBundleFolderName);
@@ -816,14 +1008,17 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
   const logStampAt = new Map<number, Date>();
   const deviceProblems: string[] = [];
   let chainInvalid = 0;
+  // What lies partly behind a link is named as that only: nobody can say
+  // whether the case holds it whole.
+  const partlyChecked = state.members.map((m) => m.folder).filter((f) => [f, custodyFileName(f), custodyStampFolder(f), `${f}_private.json`].some((name) => touches(found, join(dir, name))));
   for (const m of state.members) {
-    if (missing.includes(m.folder)) continue;
+    if (missing.includes(m.folder) || partlyChecked.includes(m.folder)) continue;
     const now = await memberOf(join(dir, m.folder)).catch(() => undefined);
     if (now === undefined || now.captureId !== m.captureId || now.manifestSha256 !== m.manifestSha256) {
       changed.push(m.folder);
       continue;
     }
-    const folderCheck = await checkFolder(join(dir, m.folder), undefined, lists);
+    const folderCheck = await checkFolder({ label: join(dir, m.folder), source: await openCapture(join(dir, m.folder), true) }, undefined, lists);
     if (!folderCheck.ok) invalid.push(m.folder);
     // Further and later stamps of chain lines that do not fit their line,
     // counted as in a case stored in OCFL (encrypting writes the number
@@ -831,6 +1026,21 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
     chainInvalid += (folderCheck.custody?.extraInvalid ?? 0) + (folderCheck.custody?.lateInvalid ?? 0);
     for (const l of folderCheck.custody?.signedLines ?? []) signed.push({ ...l, where: m.folder });
   }
+  const unreadable: string[] = [];
+  // Only "not there" may stay unsaid. All else is a finding, even if nobody
+  // else saw it; a locked folder is named once, not each file in it.
+  const unread = async (path: string, error: unknown): Promise<void> => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || lies(found, path) || lies(unreadable, path)) return;
+    if (error instanceof UnreadableError) unreadable.push(path);
+    else (isReadFault(error) ? unreadable : found).push(await lstat(path).then(() => path, () => dirname(path)));
+  };
+  const stampOf = async (name: string): Promise<Uint8Array | undefined> => {
+    const path = join(dir, CASE_STAMP_FOLDER, name);
+    return readPlainFile(path).catch(async (error: unknown) => {
+      await unread(path, error);
+      return undefined;
+    });
+  };
   let valid = 0;
   let bad = 0;
   let extraInvalid = 0;
@@ -838,7 +1048,7 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
   const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
   for (const [i, line] of state.lines.entries()) {
     const digest = createHash('sha256').update(line, 'utf8').digest();
-    const tsr = await readFile(join(dir, CASE_STAMP_FOLDER, custodyStampName(i + 1))).catch(() => undefined);
+    const tsr = await stampOf(custodyStampName(i + 1));
     let provenAt: Date | undefined;
     if (tsr !== undefined) {
       try {
@@ -855,12 +1065,17 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
     }
     if (provenAt !== undefined) logStampAt.set(i + 1, provenAt);
     const lineDevice = await lineDeviceProblem(join(dir, CASE_SIGNATURE_FOLDER), i + 1, line);
-    if (lineDevice.problem !== undefined) deviceProblems.push(`case log ${lineDevice.problem}`);
+    // Something else in the place of a signature or a device record is named
+    // as that, not as missing. A signature that is not valid is always named.
+    const device = state.events[i]?.device;
+    const missing = lineDevice.why === 'missing' ? lineSignatureName(i + 1) : lineDevice.why === 'unknown-device' && device !== undefined && isDeviceId(device) ? deviceRecordName(device) : undefined;
+    const notRealThere = missing !== undefined && lies(found, join(dir, CASE_SIGNATURE_FOLDER, missing));
+    if (lineDevice.problem !== undefined && !notRealThere) deviceProblems.push(`case log ${lineDevice.problem}`);
     else if (lineDevice.record !== undefined) signed.push({ seq: i + 1, deviceId: lineDevice.record.deviceId, fingerprint: deviceFingerprint(lineDevice.record), publicKey: lineDevice.record.publicKey, ...(provenAt === undefined ? {} : { provenAt }), where: 'case log' });
     // Further stamps from other authorities: each must fit the line; a bad
     // one is reported, the main stamp still decides the order.
     for (let n = 2; n <= MAX_EVENT_STAMPS; n += 1) {
-      const more = await readFile(join(dir, CASE_STAMP_FOLDER, custodyStampName(i + 1, n))).catch(() => undefined);
+      const more = await stampOf(custodyStampName(i + 1, n));
       if (more === undefined) continue;
       await verifyTimeStamp(new Uint8Array(more), digest, undefined, anchors).catch(() => {
         extraInvalid += 1;
@@ -872,7 +1087,8 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
   const custodyMismatch = new Set<string>();
   const chains: { captureId: string; events: readonly CustodyEvent[] }[] = [];
   for (const m of state.members) {
-    const text = await readFile(join(dir, custodyFileName(m.folder)), 'utf8').catch(() => undefined);
+    if (partlyChecked.includes(m.folder)) continue;
+    const text = await readPlainText(join(dir, custodyFileName(m.folder))).catch(() => undefined);
     const checked = text === undefined ? undefined : await checkCustody(text, { captureId: m.captureId });
     if (checked?.ok === true) chains.push({ captureId: m.captureId, events: checked.events });
     for (const e of state.events) {
@@ -884,17 +1100,30 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
   const pairs = await checkCaseLog(state.lines.join('\n'), state.info.caseId);
   const hints = roleHints(state.events, chains);
   const devices = deviceReport(state.events, signed, deviceProblems, logStampAt);
-  const caseJson = new Uint8Array(await readFile(join(dir, CASE_FILE)));
-  const signatures = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, state.events.filter((e) => e.action === 'device-added' || e.action === 'device-revoked').map((e) => e.seq));
+  const caseJson = await readPlainFile(join(dir, CASE_FILE));
+  // Each statement nobody could look at must show up as a finding, whoever
+  // else looks at the folder; otherwise the case would pass unsigned.
+  const unreadStatements: Array<{ readonly path: string; readonly error: unknown }> = [];
+  const signatures = await checkPlainSignatures(dir, state.info.caseId, state.lines, caseJson, registerSeqs(state.events), {
+    unread: (name, error) => {
+      unreadStatements.push({ path: join(dir, SIGNATURES, name), error });
+    },
+  });
+  for (const { path, error } of unreadStatements) await unread(path, error);
   const fingerprintProblem = expectedFingerprint !== undefined && signatures.fingerprint !== normaliseFingerprint(expectedFingerprint);
+  const keyShares = await sharesToReport(dir);
   const lastEvent = state.events[state.events.length - 1];
-  const ok = missing.length === 0 && unlisted.length === 0 && changed.length === 0 && invalid.length === 0 && bad === 0 && custodyMismatch.size === 0 && devices.problems.length === 0 && signatures.problems.length === 0 && !fingerprintProblem;
+  const logMissing = state.lines.length === 0;
+  const ok = found.length === 0 && unreadable.length === 0 && !logMissing && missing.length === 0 && unlisted.length === 0 && changed.length === 0 && invalid.length === 0 && bad === 0 && custodyMismatch.size === 0 && devices.problems.length === 0 && signatures.problems.length === 0 && !fingerprintProblem;
   return {
     ok,
     caseId: state.info.caseId,
     events: state.events.length,
     members: state.members.length,
     ...(lastEvent === undefined ? {} : { root: lastEvent.root }),
+    ...(found.length === 0 ? {} : { notReal: found }),
+    ...(unreadable.length === 0 ? {} : { unreadable }),
+    ...(partlyChecked.length === 0 ? {} : { partlyChecked }),
     missing,
     unlisted,
     changed,
@@ -905,6 +1134,9 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
     ...(hints.length === 0 ? {} : { roleHints: hints }),
     ...(devices.signedLines === 0 && devices.registered === 0 && devices.problems.length === 0 ? {} : { devices }),
     ...(signatures.fingerprint === undefined && signatures.problems.length === 0 && signatures.unconfirmedRegister === undefined ? {} : { signatures }),
+    ...(logMissing ? { logMissing } : {}),
+    ...(await keyFileToReport(dir, state.info.caseId, caseJson)),
+    ...(keyShares === undefined ? {} : { keyShares }),
     ...(fingerprintProblem ? { fingerprintMismatch: { expected: normaliseFingerprint(expectedFingerprint ?? ''), found: signatures.fingerprint ?? '' } } : {}),
   };
 }
@@ -1005,7 +1237,7 @@ export async function proveInCase(dir: string, which: string, seq?: number): Pro
   for (const e of state.events) if (e.captureId !== undefined && e.folder !== undefined) everyMember.set(e.folder, e.captureId);
   const captureId = everyMember.get(which) ?? which;
   const at = seq ?? state.events.length;
-  const tsr = await readFile(join(dir, CASE_STAMP_FOLDER, `${at}.tsr`)).catch(() => undefined);
+  const tsr = await readPlainFile(join(dir, CASE_STAMP_FOLDER, `${at}.tsr`)).catch(() => undefined);
   return buildCaseProof(state.lines.join('\n'), captureId, at, tsr === undefined ? undefined : new Uint8Array(tsr));
 }
 
@@ -1014,6 +1246,10 @@ export async function proveInCase(dir: string, which: string, seq?: number): Pro
  * Why: The receiver checks without the rest of the case.
  * Security/quality: Path, event hash and root (core); the event's stamp;
  *   and, with a folder, that its manifest has the hash named in the proof.
+ *   The user's own copy of a capture may hold links. A capture in a case of
+ *   the older folder layout, named by its place there, is refused if anything
+ *   of that case lies behind one. In the current storage it is not looked for;
+ *   the hash of the manifest is compared all the same.
  */
 export async function checkProof(proof: CaseProof, capture?: string, lists?: TrustedLists): Promise<{ ok: boolean; problem?: CaseProofProblem; detail?: string; stampedAt?: Date; manifest?: 'matches' | 'differs' }> {
   const core = await verifyCaseProof(proof);
@@ -1029,7 +1265,8 @@ export async function checkProof(proof: CaseProof, capture?: string, lists?: Tru
   }
   let manifest: 'matches' | 'differs' | undefined;
   if (capture !== undefined) {
-    const m = await memberOf(capture).catch(() => undefined);
+    await refuseNotReal(dirname(resolve(capture)));
+    const m = await memberOf(capture, readFollowed).catch(() => undefined);
     manifest = m !== undefined && m.captureId === proof.captureId && m.manifestSha256 === proof.manifestSha256 ? 'matches' : 'differs';
   }
   return { ok: manifest !== 'differs', ...(manifest === 'differs' ? { problem: 'folder' as const } : {}), ...(stampedAt === undefined ? {} : { stampedAt }), ...(manifest === undefined ? {} : { manifest }) };

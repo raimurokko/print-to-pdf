@@ -14,7 +14,8 @@ import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { checkAnyCase } from '../src/caseops.ts';
 import { initOcflCase, ocflRemoveOrNote, readOcflCase } from '../src/ocflcase.ts';
-import { createPlainSigningKey, statementBytes, statementFits } from '../src/plainsign.ts';
+import { statementBytes, statementFits } from '../src/plainsign.ts';
+import { keyWithoutStatement } from './support/plainkey.ts';
 
 let root = '';
 before(async () => {
@@ -32,7 +33,7 @@ describe('a signed statement', () => {
     await cp(join(d, 'case.json'), join(work, 'case.json'));
     const first = await readOcflCase(d);
     const caseId = first.store.info.caseId;
-    const key = await createPlainSigningKey(work, caseId, 'signatur-passwort-456');
+    const key = await keyWithoutStatement(work, caseId, 'signatur-passwort-456');
     const caseJson = new Uint8Array(await readFile(join(work, 'case.json')));
     await writeFile(join(d, 'case.json'), caseJson);
     const sign = (lines: readonly string[]): Uint8Array => statementBytes(caseId, lines, caseJson, key.secretKey, new Date().toISOString(), 'state');

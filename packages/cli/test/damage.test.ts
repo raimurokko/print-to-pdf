@@ -8,9 +8,9 @@
  *   never pass as "complete and unchanged". Single examples do not show
  *   which files nobody looks at.
  * Security/quality: The files are listed from the disk, so new kinds of
- *   files are included. The few files that are not reported today stand in
- *   a list with the reason and the exact answer; an entry that is no longer
- *   needed fails the test. The samples do not hold everything a case can:
+ *   files are included. The few files that are not reported as a finding
+ *   today stand in a list with the reason and the exact answer, also whether
+ *   a remark comes with it; an entry that is no longer needed fails the test. The samples do not hold everything a case can:
  *   no time-stamps, device signatures or device records, private records,
  *   saved search terms, key shares, captures added without a key, removed
  *   captures or a destruction. Three checks can be reached alone only by a
@@ -33,11 +33,16 @@ const PASSED = /^OK .*complete and unchanged/mu;
 /** The words that introduce a finding; an error while reading a file does not have them. */
 const FINDING = /^(?:ERROR   The case is not complete or not unchanged:|The case is not intact: )/mu;
 
+/** The remark about the file with the signing key; the case itself still passes. */
+const KEY_REMARK = /^NOTE .*signing key.*`casekey\/signing\.age`/mu;
+
 /**
  * What: Damage that "case check" does not report as a finding today.
  * Why: The gap must be visible, with its reason, instead of being skipped.
  * Security/quality: Names one file and the exact answer, so an entry can
- *   neither hide another file nor outlive the gap.
+ *   neither hide another file nor outlive the gap. "warns" is the remark that
+ *   must come with the answer and must not be there for the whole case, or
+ *   false if the answer must be the same as for the whole case.
  */
 interface Exception {
   readonly layout: Layout;
@@ -45,13 +50,18 @@ interface Exception {
   readonly damages: readonly Damage[];
   readonly code: number;
   readonly says: RegExp;
+  readonly warns?: RegExp | false;
   readonly reason: string;
 }
 
 const EXCEPTIONS: readonly Exception[] = [
   {
-    layout: 'open', file: 'casekey/signing.age', damages: DAMAGES, code: 0, says: PASSED,
-    reason: 'The check does not look at the locked signing key. The evidence is whole, but nobody can sign the case any more, and that shows only at the next signature.',
+    layout: 'open', file: 'casekey/signing.age', damages: ['half', 'empty', 'missing'], code: 0, says: PASSED, warns: KEY_REMARK,
+    reason: 'No finding, but a remark: the evidence is whole, but nobody can sign the case any more.',
+  },
+  {
+    layout: 'open', file: 'casekey/signing.age', damages: ['flipped'], code: 0, says: PASSED, warns: false,
+    reason: 'The middle byte is in the encrypted part. Without the passphrase nobody can tell that it changed; it shows only at the next signature.',
   },
   {
     layout: 'open', file: 'AKTE.txt', damages: DAMAGES, code: 0, says: PASSED,
@@ -60,14 +70,6 @@ const EXCEPTIONS: readonly Exception[] = [
   {
     layout: 'open', file: 'ocfl/ocfl_layout.json', damages: ['flipped'], code: 0, says: PASSED,
     reason: 'The middle byte is in the description, which is only for people. The name of the layout is compared.',
-  },
-  {
-    layout: 'open', file: '<log>/v1/content/signatures/1.json', damages: ['flipped', 'half', 'empty'], code: 2, says: /^Cannot read the file "<case>": <log id>: signatures\/1\.json changed \(digest does not match the inventory\)$/mu,
-    reason: 'The check stops with an error instead of a finding. The damage shows, but other findings are not listed.',
-  },
-  {
-    layout: 'open', file: '<log>/v1/content/signatures/1.json', damages: ['missing'], code: 2, says: /^Cannot read the file "<case>": ENOENT: .*'<case>\/<log>\/v1\/content\/signatures\/1\.json'$/mu,
-    reason: 'As above: an error instead of a finding.',
   },
   {
     layout: 'encrypted', file: 'signatures/5.json', damages: ['half', 'empty'], code: 2, says: /^Cannot read the file "<case>": .*JSON/mu,
@@ -95,6 +97,9 @@ interface Expected {
 //   changed message fails the tests.
 const state = (how: Damage): string => (how === 'missing' ? 'missing' : 'changed');
 const inventoryState = (file: string, how: Damage): string => (how === 'missing' && file.endsWith('inventory.json') ? 'inventory.json missing' : 'inventory.json.sha256 does not match');
+// Without its hash file, the newest inventory is what a stopped run leaves: it
+// is checked against its version and read, so only the storage is reported.
+const likeStopped = (file: string, how: Damage): boolean => how === 'missing' && file.endsWith('.sha256');
 const inObject = (file: string): string => file.replace(/^<\w+>\//u, '');
 const parent = (file: string): string => file.slice(0, file.lastIndexOf('/'));
 
@@ -107,8 +112,9 @@ const MESSAGES: Readonly<Record<Layout, readonly Expected[]>> = {
       what: 'line of the case log', files: /^<log>\/v\d+\/content\/log\//u,
       says: (f, how) => [how === 'missing' ? new RegExp(`log: broken: ENOENT: .*'<case>/${f.replaceAll('.', '\\.')}'`, 'u') : `log: broken: <log id>: ${f.replace(/^.*\/content\//u, '')} changed (digest does not match the inventory)`],
     },
-    { what: 'newest inventory of the log', files: /^<log>\/inventory\.json(?:\.sha256)?$/u, says: (f, how) => [`log: broken: <case>/<log>: ${inventoryState(f, how)}`] },
-    { what: 'newest inventory of a capture', files: /^<capture>\/inventory\.json(?:\.sha256)?$/u, says: (f, how) => ['missing (no removal recorded): <folder>\n', `storage (OCFL): <case>/<capture>: ${inventoryState(f, how)}\n`] },
+    { what: 'signed statement', files: /^<log>\/v\d+\/content\/signatures\//u, says: (f, how) => [`storage (OCFL): <log id>: ${inObject(f)} ${state(how)}\n`] },
+    { what: 'newest inventory of the log', files: /^<log>\/inventory\.json(?:\.sha256)?$/u, says: (f, how) => [likeStopped(f, how) ? `storage (OCFL): <case>/<log>: ${inventoryState(f, how)}\n` : `log: broken: <case>/<log>: ${inventoryState(f, how)}`] },
+    { what: 'newest inventory of a capture', files: /^<capture>\/inventory\.json(?:\.sha256)?$/u, says: (f, how) => [...(likeStopped(f, how) ? [] : ['missing (no removal recorded): <folder>\n']), `storage (OCFL): <case>/<capture>: ${inventoryState(f, how)}\n`] },
     { what: 'inventory of an earlier version', files: /^(?:<log>\/v[123]|<capture>\/v1)\/inventory\.json$/u, says: (f, how) => [`storage (OCFL): <case>/${parent(f)}: ${inventoryState(f, how)}\n`] },
     { what: 'inventory of the last version of the log', files: /^<log>\/v4\/inventory\.json$/u, says: () => ['log: broken: <case>/<log>: root inventory differs from v4'] },
     { what: 'inventory of the last version of a capture', files: /^<capture>\/v2\/inventory\.json$/u, says: (f, how) => ['missing (no removal recorded): <folder>\n', `storage (OCFL): <case>/<capture>/v2: ${inventoryState(f, how)}\n`] },
@@ -214,6 +220,11 @@ for (const layout of ['open', 'encrypted'] as const) {
           assert.ok(r !== undefined, `${e.file}: there is no such file any more; remove the exception`);
           assert.equal(r.code, e.code, `${e.file} ${how}: the answer is another one now; is the exception still needed? ${r.text}`);
           assert.match(r.text, e.says, `${e.file} ${how}: the answer is another one now; is the exception still needed?`);
+          if (e.warns === false) assert.equal(r.text, whole.text, `${e.file} ${how}: the same answer as for the whole case`);
+          else if (e.warns !== undefined) {
+            assert.match(r.text, e.warns, `${e.file} ${how}: the remark is missing`);
+            assert.doesNotMatch(whole.text, e.warns, `${e.file} ${how}: a whole case gets this remark, too`);
+          }
         }
       }
     });

@@ -81,9 +81,12 @@ describe('OCFL storage root', () => {
     // As if the run stopped after moving v2 in: the root still says v1.
     await writeFile(join(folder, 'inventory.json'), await readFile(join(folder, 'v1', 'inventory.json')));
     await writeFile(join(folder, 'inventory.json.sha256'), await readFile(join(folder, 'v1', 'inventory.json.sha256')));
-    // Readers report the leftover and change nothing; a writer finishes it.
-    assert.equal((await readObject(join(base, 'ocfl'), id, join(base, '.st')))?.head, 'v1');
+    // Readers take the whole new version, the check reports the leftover, and
+    // both change nothing; a writer finishes it.
+    const untouched = await hashes(base);
+    assert.equal((await readObject(join(base, 'ocfl'), id, join(base, '.st')))?.head, 'v2');
     assert.match((await checkStorageRoot(join(base, 'ocfl'))).problems.join(), /v2: does not belong/u);
+    assert.deepEqual(await hashes(base), untouched, 'readers change nothing');
     assert.equal((await readObject(join(base, 'ocfl'), id, join(base, '.st'), true))?.head, 'v2');
     assert.equal((await checkStorageRoot(join(base, 'ocfl'))).ok, true);
   });

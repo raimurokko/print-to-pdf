@@ -28,6 +28,7 @@ import {
   selectorsToJson,
   type Selector,
 } from '@print-to-pdf/core';
+import { notRealEntries } from './caseentries.ts';
 import { readAnyCase } from './caseops.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
 import { readCaseSelectors, SearchError } from './search.ts';
@@ -39,6 +40,8 @@ import { readCaseSelectors, SearchError } from './search.ts';
  */
 async function current(dir: string): Promise<{ caseId: string; selectors: Selector[] }> {
   if ((await isEncryptedCase(dir)) || (await hasEncryptedFiles(dir))) throw new SearchError('encrypted', dir);
+  const found = await notRealEntries(dir);
+  if (found.length > 0) throw new SearchError('not-real', found.join(', '));
   let caseId: string;
   try {
     caseId = (await readAnyCase(dir)).caseId;

@@ -13,7 +13,7 @@ import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import fs, { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import fs, { constants, cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -279,32 +279,50 @@ describe('encrypted case of version 0.18.0', () => {
   it('a case.json lost or broken once the check is done does not hide its result', async (t) => {
     const { dir } = await sample();
     const file = join(dir, 'case.json');
-    const real = fs.readFile;
+    const real = { readFile: fs.readFile, open: fs.open };
+    const cut = await fresh();
+    await writeFile(cut, '{');
     let reads = 0;
     let failFrom = Infinity;
-    let answer = (): Promise<string> => Promise.resolve('{');
+    let lost = false;
     // Only the reads after the check itself fail: the two that choose the
-    // wording of the note are the last ones.
-    const watched = t.mock.method(fs, 'readFile', (async (...args: Parameters<typeof real>) => {
-      if (args[0] !== file) return real(...args);
+    // wording of the note, and then the search for key shares. The tool may read the file by its
+    // path or through an open file; one opened to be written is no read.
+    const onlyReads = (flags: unknown): boolean => (typeof flags === 'number' ? (flags & (constants.O_WRONLY | constants.O_RDWR)) === 0 : flags === undefined || flags === 'r' || flags === 'rs');
+    /** The path to read instead of the one asked for (test helper). */
+    const instead = (path: unknown): unknown => {
+      if (path !== file) return path;
       reads += 1;
-      return reads >= failFrom ? answer() : real(...args);
-    }) as typeof real);
+      if (reads < failFrom) return path;
+      if (lost) throw Object.assign(new Error('ENOENT: injected'), { code: 'ENOENT' });
+      return cut;
+    };
+    const watched = [
+      t.mock.method(fs, 'readFile', (async (path: never, ...rest: never[]) => real.readFile(instead(path) as never, ...rest)) as typeof real.readFile),
+      t.mock.method(fs, 'open', (async (path: never, flags: never, ...rest: never[]) => real.open((onlyReads(flags) ? instead(path) : path) as never, flags, ...rest)) as typeof real.open),
+    ];
     syncBuiltinESMExports();
     try {
-      assert.equal((await cli(['case', 'check', dir])).code, 0);
+      /** The line about the missing signature (test helper). */
+      const note = (text: string): string | undefined => text.split('\n').find((l) => /this case (?:is not signed|has no signature)/u.test(l));
+      const whole = await cli(['case', 'check', dir]);
+      assert.equal(whole.code, 0);
       const all = reads;
-      for (const [name, how] of Object.entries({ broken: () => Promise.resolve('{'), lost: () => Promise.reject(new Error('ENOENT')) })) {
-        for (const last of [2, 1]) {
-          [reads, failFrom, answer] = [0, all - last + 1, how];
+      // Without this, a tool that reads in another way would pass unseen.
+      assert.ok(all >= 3, `the reads of case.json are seen: ${all}`);
+      for (const name of ['broken', 'lost']) {
+        for (const last of [3, 2, 1]) {
+          [reads, failFrom, lost] = [0, all - last + 1, name === 'lost'];
           const r = await cli(['case', 'check', dir]);
           assert.deepEqual([r.code, reads], [0, all], `${name}, ${last}: ${r.text}`);
-          assert.match(r.text, /this case (?:is not signed|has no signature)/u);
+          assert.ok(note(r.text) !== undefined, `the note is there: ${r.text}`);
+          // Other words show that the reads that choose them were the ones that failed.
+          assert.equal(note(r.text) === note(whole.text), last === 1, `${name}, ${last}: ${r.text}`);
           assert.match(r.text, /^OK/mu);
         }
       }
     } finally {
-      watched.mock.restore();
+      for (const w of watched) w.mock.restore();
       syncBuiltinESMExports();
     }
   });
@@ -681,7 +699,7 @@ describe('a case in the second format passed off as the first', () => {
   });
 
   it('undisguised, an unsigned case still gets the advice to add a signing key', async () => {
-    for (const [lang, sign, record] of [['en', /not signed \(made before version 0\.22.*"case sign --add-signing-key"/u, /could not be written into the case log \(not-anchored.*--case-fingerprint it is written/u], ['de', /nicht signiert \(erstellt vor Version 0\.22.*„case sign --add-signing-key“/u, /konnte nicht im Protokoll der Akte vermerkt werden \(not-anchored.*--case-fingerprint wird es vermerkt/u]] as const) {
+    for (const [lang, sign, record] of [['en', /not signed \(made before version 0\.22.*"case sign --add-signing-key"/u, /^WARNING The opening is not in the case log\. This case has no signing key\. Compare its content with a trusted copy first\. Then add a key with "case sign --add-signing-key"/mu], ['de', /nicht signiert \(erstellt vor Version 0\.22.*„case sign --add-signing-key“/u, /^WARNUNG Das Öffnen steht nicht im Protokoll der Akte\. Diese Akte hat keinen Signaturschlüssel\. Vergleichen Sie zuerst ihren Inhalt mit einer vertrauenswürdigen Kopie\. Danach nachrüsten mit „case sign --add-signing-key“/mu]] as const) {
       const dir = await fresh();
       await cp(unsigned, dir, { recursive: true });
       await editInfo(dir, (_e, info) => void (info['tool'] = { name: 'print-to-pdf', version: '0.21.0' }));

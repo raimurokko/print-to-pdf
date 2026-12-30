@@ -5,8 +5,12 @@
  *   as arguments and printed as plain text; nothing is interpreted.
  */
 import type { CaptureNote, CaseProofProblem, Locale, NetworkEvidence, PlannedProtection, ProtectionLevel, TdmEvidence } from '@print-to-pdf/core';
+import { LOG_MISSING, LOG_MISSING_KEY, type BegunPart, type FinishedStep } from './case.ts';
 import type { StepWait } from './casejournal.ts';
 import type { LeftOver } from './caseplace.ts';
+import { KEY_WITHOUT_EVENT, SIGNATURE_WRONG, type SigningKeyFileState } from './plainsign.ts';
+import type { MaybeSavedEntry } from './caseformat.ts';
+import { looseShareFiles, type ShareGroup, type ShareSearch } from './sharesearch.ts';
 
 /** Texts of the command-line tool. */
 /**
@@ -252,8 +256,8 @@ export interface CliMessages {
   readonly casePrivateRecordInPlainCase: string;
   readonly caseStamped: (seq: number, time: string) => string;
   readonly caseStampFailed: (seq: number) => string;
-  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'special-file' | 'storage-findings' | 'move-failed' | 'work-changed' | 'foreign-left' | 'unmarked' | 'marker-unknown', detail: string) => string;
-  readonly plainSignProblem: (reason: 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase', detail: string) => string;
+  readonly caseProblem: (reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'special-file' | 'storage-findings' | 'move-failed' | 'work-changed' | 'foreign-left' | 'unmarked' | 'marker-unknown' | 'key-share' | 'step-damaged' | 'sign-first' | 'moved-already' | 'maybe-saved' | 'not-passed' | 'unreadable' | 'newer-steps' | 'move-encrypted' | 'foreign-entry' | 'not-real' | 'key-share-move', detail: string, entry?: MaybeSavedEntry) => string;
+  readonly plainSignProblem: (reason: 'weak-passphrase' | 'wrong-passphrase' | 'no-key' | 'has-key' | 'damaged' | 'needs-passphrase' | 'cut-short' | 'key-field-removed' | 'finish-later' | 'init-cut-short' | 'init-key-left', detail: string) => string;
   readonly plainSigned: (fingerprint: string, seq: number, created: boolean) => string;
   readonly caseDeviceAdded: (seq: number, fingerprint: string) => string;
   readonly caseDeviceRevoked: (seq: number, deviceId: string) => string;
@@ -296,6 +300,33 @@ export interface CliMessages {
   /** The private folder with a copy of a PDF for the PDF/A check could not be removed. */
   readonly pdfCopyLeft: (folder: string, why: string) => string;
   readonly encryptLeft: (left: LeftOver, stopped: boolean) => string;
+  /** The case log has no event. */
+  readonly caseLogMissing: string;
+  /** A step a stopped run left begun: what is saved, and what to do. */
+  /** "signFirst": the case takes no step before "case sign" has finished its key. "several": more than one capture is stored but not in the log. */
+  readonly caseBegun: (step: BegunPart, about: { readonly signFirst: boolean; readonly several: boolean }) => string;
+  /** The files of a capture the log took in are gone. */
+  readonly caseFilesLost: (captureId: string) => string;
+  /** The log cannot be read, so the check ended there. */
+  readonly caseRestUnchecked: string;
+  readonly casePartlyChecked: (capture: string) => string;
+  /** What to do if making the signing key was cut short. */
+  readonly caseSignFirst: string;
+  /** A working folder that could not be deleted. "stored": the step itself is stored. */
+  readonly workFolderLeft: (folder: string, stored: boolean) => string;
+  /** A step a stopped run left begun, finished by this command. */
+  readonly caseFinishedFirst: (step: FinishedStep) => string;
+  /** The signing key file cannot be used; "unchanged" if nothing else was found. */
+  readonly caseSigningKeyFile: (state: SigningKeyFileState, unchanged: boolean) => string;
+  readonly caseSigningKeyLinked: string;
+  /** Key shares in a case, or places not searched for them: one text per line. */
+  readonly caseKeyShares: (search: ShareSearch) => readonly string[];
+  /** Key shares inside captures of a copy just made by "case open". */
+  readonly openedKeyShares: (search: ShareSearch) => string;
+  /** The command worked, but this device could not remember the case's state. */
+  readonly stateNotRemembered: (dir: string) => string;
+  /** A stop signal while a case was given its signing key. */
+  readonly signStopped: (what: 'taken-back' | 'finish-later' | 'left', making: 'case' | 'key', dir: string) => string;
   readonly caseSignatures: (fingerprint: string, signedUpTo: number, unsignedAfter: number) => string;
   readonly caseSignatureProblem: (text: string) => string;
   /** A storage file finding with its kind, without indentation (for refusals). */
@@ -354,7 +385,8 @@ export interface CliMessages {
   readonly caseDeviceUnregistered: (deviceId: string, fingerprint: string) => string;
   readonly caseDeviceProblem: (text: string) => string;
   readonly caseChainNotContinued: (capture: string, kind: 'none' | 'broken') => string;
-  readonly custodyCaseFailed: (detail: string) => string;
+  /** "maybeSaved": storing failed when the log may already have held the event. */
+  readonly custodyCaseFailed: (detail: string, maybeSaved: boolean, why?: 'unreadable' | 'newer-steps') => string;
   readonly receiptRefused: (file: string) => string;
   readonly custodyLate: (valid: number, invalid: number) => string;
   readonly custodyInfo: (events: number, stamped: number, lastStampedAt: string | undefined) => string;
@@ -418,6 +450,64 @@ function deLabels(detail: string): string {
   return detail.replace(/(^|, )case log: /gu, '$1Akten-Protokoll: ');
 }
 
+/** What a case log line records, as the user reads it. */
+const CASE_ACTIONS: Readonly<Record<'de' | 'en', Readonly<Record<string, string>>>> = {
+  de: { opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt', custody: 'Verwahrkette fortgesetzt', 'handed-over': 'Übergabe vermerkt', received: 'Empfang vermerkt', 'role-assigned': 'Rolle zugewiesen', 'role-revoked': 'Rolle entzogen', 'device-added': 'Gerät eingetragen', 'device-revoked': 'Gerät gesperrt' },
+  en: { opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded', custody: 'chain of custody continued', 'handed-over': 'hand-over recorded', received: 'receipt recorded', 'role-assigned': 'role assigned', 'role-revoked': 'role taken away', 'device-added': 'device registered', 'device-revoked': 'device revoked' },
+};
+
+/** What a line of a chain of custody records, as the user reads it. */
+const CUSTODY_ACTIONS: typeof CASE_ACTIONS = {
+  de: { captured: 'erfasst', validated: 'geprüft', exported: 'exportiert', 'handed-over': 'übergeben', received: 'empfangen', copied: 'kopiert', 'redacted-copy': 'geschwärzte Kopie', deleted: 'gelöscht', note: 'Notiz' },
+  en: { captured: 'captured', validated: 'checked', exported: 'exported', 'handed-over': 'handed over', received: 'received', copied: 'copied', 'redacted-copy': 'redacted copy', deleted: 'deleted', note: 'note' },
+};
+
+/**
+ * What: The kind of a saved line in the user's language.
+ * Why: The check and the writing commands name steps that were cut short.
+ * Security/quality: The kind is text from the case. Only known words are
+ *   shown, so nothing in a case can write to the terminal this way.
+ */
+function kindOf(names: typeof CASE_ACTIONS, lang: 'de' | 'en', action: string | undefined): string {
+  const known = names[lang];
+  return action !== undefined && Object.hasOwn(known, action) ? (known[action] as string) : lang === 'de' ? 'unbekannte Art' : 'unknown type';
+}
+
+/** German words for the findings that a signature or a signing key is missing. */
+const SIGNATURE_FINDINGS_DE: ReadonlyMap<string, string> = new Map([
+  ['the case has a signing key but no valid signature: signatures are missing or were removed', 'Signaturen fehlen oder wurden entfernt. Nicht signieren, bevor Sie mit einer vertrauenswürdigen Kopie verglichen haben.'],
+  ['there is a signing key file, but case.json names no signing key: the key was removed, or giving the case a key was cut short', 'Es gibt eine Schlüsseldatei (casekey/signing.age), aber case.json nennt keinen Signaturschlüssel. Entweder wurde die Signatur entfernt, oder das Anlegen des Schlüssels wurde abgebrochen. Nicht signieren, bevor Sie mit einer vertrauenswürdigen Kopie verglichen haben.'],
+  [KEY_WITHOUT_EVENT, 'Es gibt eine Schlüsseldatei, aber kein Ereignis. Entweder fehlen Dateien der Akte, oder das Anlegen wurde abgebrochen. Nur wenn die Akte sicher nie benutzt wurde: Legen Sie sie in einem neuen Ordner neu an.'],
+]);
+
+/** The same findings in English, with what to do; the recorded ones name the causes only. */
+const SIGNATURE_FINDINGS_EN: ReadonlyMap<string, string> = new Map([
+  ['the case has a signing key but no valid signature: signatures are missing or were removed', 'Signatures are missing or were removed. Do not sign the case before you have compared it with a trusted copy.'],
+  ['there is a signing key file, but case.json names no signing key: the key was removed, or giving the case a key was cut short', 'There is a key file (casekey/signing.age), but case.json names no signing key. Either the signature was removed, or making the key was interrupted. Do not sign the case before you have compared it with a trusted copy.'],
+  [KEY_WITHOUT_EVENT, 'There is a signing key file but no event. Either files of the case are missing, or making the case was cut short. Only if the case was surely never used: make it anew in a new folder.'],
+]);
+
+/**
+ * What: English words for a signature finding.
+ * Why: The recorded finding names the causes only; the user also needs to
+ *   know what to do, and what not to do.
+ * Security/quality: A finding without words of its own stays as recorded.
+ */
+const enSignatureFinding = (text: string): string => SIGNATURE_FINDINGS_EN.get(text) ?? text;
+
+/**
+ * What: The findings behind a refusal, each in the user's words.
+ * Why: A refusal can join several findings in one detail.
+ * Security/quality: Parts that are no known finding stay as they are.
+ */
+const findingsIn = (detail: string, words: (text: string) => string): string => detail.split('; ').map(words).join('; ');
+
+/** What to do if making the signing key may have been cut short. */
+const SIGN_FIRST = {
+  de: 'Haben Sie gerade `case sign` oder `case init` gestartet, und wurde der Befehl abgebrochen? Dann starten Sie zuerst `case sign` mit demselben Passwort noch einmal. Das stellt den Schlüssel fertig. Sonst signieren Sie nicht, bevor Sie die Akte mit einer vertrauenswürdigen Kopie verglichen haben.',
+  en: 'Did you just run `case sign` or `case init`, and was it interrupted? Then first run `case sign` again with the same passphrase. It finishes the key. Otherwise do not sign before you have compared the case with a trusted copy.',
+} as const;
+
 /**
  * What: German words for the signature finding of a plain case that
  *   points to its signing key being taken out.
@@ -430,8 +520,164 @@ function deLabels(detail: string): string {
 function deSignatureFinding(text: string): string {
   const removed = /^case\.json names no signing key, but ([0-9]+) signature statement\(s\) exist \(was the key removed\?\)$/u.exec(text);
   if (removed !== null) return `case.json nennt keinen Signaturschlüssel, aber es gibt ${removed[1]} Signatur-Erklärung${removed[1] === '1' ? '' : 'en'}. Wurde der Schlüssel entfernt?`;
-  return text;
+  return SIGNATURE_FINDINGS_DE.get(text) ?? text;
 }
+
+/** How the reason for a refused step begins if an encrypted case never got a signing key. */
+const NO_SIGNING_KEY = 'this case has no signing key';
+
+/**
+ * What: The advice to give the encrypted cases found new keys, by name.
+ * Why: At once if a share cannot be taken out again ("stored"); otherwise only
+ *   if someone else already got the folder ("loose").
+ * Security/quality: The user may have several cases; rekeying the wrong one
+ *   would leave the exposed one open.
+ */
+const rekeyAdvice = {
+  de: (search: ShareSearch): string => {
+    const cases = caseIdsOf(search);
+    const loose = search.captures.length === 0;
+    if (cases.length > 1) return `${loose ? 'Hat schon jemand anderes diesen Ordner bekommen, bringen' : 'Bringen'} Sie jede dieser verschlüsselten Akten mit case rekey auf neue Schlüssel: ${cases.join(', ')}.`;
+    return `${loose ? 'Hat schon jemand anderes diesen Ordner bekommen, bringen' : 'Bringen'} Sie die verschlüsselte Akte ${cases[0]} mit case rekey auf neue Schlüssel.`;
+  },
+  en: (search: ShareSearch): string => {
+    const cases = caseIdsOf(search);
+    const loose = search.captures.length === 0;
+    if (cases.length > 1) return `${loose ? 'If someone else already got this folder, move' : 'Move'} each of these encrypted cases to new keys with case rekey: ${cases.join(', ')}.`;
+    return `${loose ? 'If someone else already got this folder, move' : 'Move'} the encrypted case ${cases[0]} to new keys with case rekey.`;
+  },
+} as const;
+
+/**
+ * What: The identifiers of the cases a search found shares of, each once.
+ * Why: One case can have shares of several keys.
+ * Security/quality: The search only passes on identifiers of the right form.
+ */
+function caseIdsOf(search: ShareSearch): string[] {
+  return [...new Set(search.groups.map((g) => g.caseId))];
+}
+
+/**
+ * What: Said of files that look like shares but do not name a valid case.
+ * Why: Their value may be good all the same, and only the user can know which
+ *   case they open.
+ * Security/quality: No case is guessed at.
+ */
+const unknownCase = {
+  de: (files: readonly string[]): string => `Zu welcher Akte diese Teile gehören, ist nicht erkennbar: ${files.join(', ')}. Wissen Sie, zu welcher Akte sie gehören, und hat schon jemand anderes diesen Ordner bekommen, bringen Sie diese Akte mit case rekey auf neue Schlüssel.`,
+  en: (files: readonly string[]): string => `It cannot be told which case these shares belong to: ${files.join(', ')}. If you know which case they belong to, and someone else already got this folder, move that case to new keys with case rekey.`,
+} as const;
+
+/**
+ * What: The same as "unknownCase", said when a case is opened.
+ * Why: The folder of the opened case is new and nobody got it yet; what
+ *   someone else may have is the case or the capture.
+ * Security/quality: No case is guessed at.
+ */
+const unknownCaseOpened = {
+  de: (files: readonly string[]): string => `Zu welcher Akte diese Teile gehören, ist nicht erkennbar: ${files.join(', ')}. Wissen Sie, zu welcher Akte sie gehören, und hat schon jemand anderes diese Akte oder den Beleg bekommen, bringen Sie die Akte, zu der die Teile gehören, mit case rekey auf neue Schlüssel.`,
+  en: (files: readonly string[]): string => `It cannot be told which case these shares belong to: ${files.join(', ')}. If you know which case they belong to, and someone else already got this case or the capture, move the case the shares belong to to new keys with case rekey.`,
+} as const;
+
+/**
+ * What: The advice on new keys as one block; nothing if nothing was found.
+ * Why: Shares with details that are not valid may open another case than the
+ *   ones that were recognised, so both kinds get their advice.
+ * Security/quality: Says what the old shares still open, once and last.
+ */
+function rekeyLines(search: ShareSearch, lang: 'de' | 'en'): string[] {
+  const advice = [...(search.groups.length > 0 ? [rekeyAdvice[lang](search)] : []), ...(search.lookalikes.length > 0 ? [unknownCase[lang](search.lookalikes)] : [])];
+  return advice.map((text, i) => `        ${text}${i === advice.length - 1 ? SHARES_REKEY[lang] : ''}`);
+}
+
+/**
+ * What: The place of a damaged step and what is wrong there, in the user's
+ *   language.
+ * Why: The storage names both in English (also for JSON output).
+ * Security/quality: Only the known endings are replaced; anything else stays
+ *   as found rather than being guessed at.
+ */
+function stepDamage(detail: string, lang: 'de' | 'en'): string {
+  const words = { changed: { de: 'verändert', en: 'changed' }, missing: { de: 'fehlt', en: 'missing' } } as const;
+  const whole = detail.replace(/: (inventory\.json) missing$/u, '/$1: missing').replace(/: (inventory\.json\.sha256) does not match$/u, '/$1: changed');
+  const known = /^(.*): (changed|missing)$/su.exec(whole);
+  return known === null ? detail : `${known[1]} (${words[known[2] as 'changed' | 'missing'][lang]})`;
+}
+
+/**
+ * What: Says which line may be saved already, and where to look before the
+ *   command is run again.
+ * Why: "case check" names the lines of the case log; a chain of custody is
+ *   listed by "custody".
+ * Security/quality: The kind of the line is one of the known words only.
+ */
+function maybeSaved(entry: MaybeSavedEntry | undefined, lang: 'de' | 'en'): string {
+  if (entry === undefined) {
+    return lang === 'de'
+      ? 'Der Eintrag ist vielleicht schon gespeichert. Wiederholen Sie den Befehl nicht, sonst steht er vielleicht doppelt da. Starten Sie zuerst case check.'
+      : 'The entry may already be saved. Do not run the command again, or it may be there twice. Run case check first.';
+  }
+  const kind = kindOf(entry.part === 'log' ? CASE_ACTIONS : CUSTODY_ACTIONS, lang, entry.action);
+  if (entry.part === 'log') {
+    return lang === 'de'
+      ? `Ereignis ${entry.seq} (${kind}) ist vielleicht schon gespeichert. Wiederholen Sie den Befehl nicht, sonst steht es vielleicht doppelt im Protokoll. Starten Sie zuerst case check.`
+      : `Event ${entry.seq} (${kind}) may already be saved. Do not run the command again, or it may be in the log twice. Run case check first.`;
+  }
+  return lang === 'de'
+    ? `Zeile ${entry.seq} der Verwahrkette (${kind}) ist vielleicht schon gespeichert. Wiederholen Sie den Befehl nicht, sonst steht sie vielleicht doppelt da. Sehen Sie zuerst nach: custody "${entry.capture ?? ''}" --list`
+    : `Line ${entry.seq} of the chain of custody (${kind}) may already be saved. Do not run the command again, or it may be there twice. Look first: custody "${entry.capture ?? ''}" --list`;
+}
+
+/** Why a signing key that looks removed is not finished; recorded in English. */
+const KEY_REMOVED: ReadonlyArray<{ readonly found: string; readonly de: string; readonly en: string }> = [
+  { found: 'the key file is gone, too', de: 'Auch die Schlüsseldatei fehlt.', en: 'The key file is gone, too.' },
+  { found: 'the statements are not those of a key just made', de: 'Die Erklärungen in der Akte sind nicht die eines gerade angelegten Schlüssels.', en: 'The statements in the case are not those of a key that was just made.' },
+  { found: 'the case has device register lines', de: 'Im Protokoll stehen Zeilen des Geräte-Registers.', en: 'The log has device register lines.' },
+  { found: 'the statement was not made with this key', de: 'Die Erklärung wurde nicht mit diesem Schlüssel gemacht, oder sie ist beschädigt.', en: 'The statement was not made with this key, or it is damaged.' },
+  { found: 'the statement is not about the last line', de: 'Die Erklärung passt nicht zum Stand dieser Akte.', en: 'The statement does not fit the state of this case.' },
+  { found: 'case.json is not the one that was signed', de: 'case.json ist nicht die Fassung, die signiert wurde.', en: 'case.json is not the version that was signed.' },
+  { found: 'the case does not continue the state this device saw last (rolled back, replaced or other key)', de: 'Die Akte passt nicht zu dem Stand, den dieses Gerät zuletzt gesehen hat: Sie wurde zurückgedreht oder ersetzt, oder sie hat einen anderen Schlüssel.', en: 'The case does not continue the state this device saw last: it was rolled back or replaced, or it has another key.' },
+];
+
+/**
+ * What: The case folder and, as a sentence, why its key is not finished.
+ * Why: The reason can be a warning of its own, such as a rolled-back case.
+ * Security/quality: A reason that is not known is passed on unchanged.
+ */
+function keyRemoved(detail: string, lang: 'de' | 'en'): string {
+  const known = KEY_REMOVED.find((k) => detail.endsWith(`: ${k.found}`));
+  if (known === undefined) return detail;
+  return `${detail.slice(0, -known.found.length - 2)}. ${lang === 'de' ? 'Grund' : 'Reason'}: ${known[lang]}`;
+}
+
+/** How many shares were found and how many open the case, with a warning if these are enough. */
+const SHARE_COUNT = {
+  de: (g: ShareGroup): string => `vorhanden: ${g.parts}, nötig: ${g.needed}.${g.enough ? ' Zusammen könnten sie die Akte öffnen.' : ''}`,
+  en: (g: ShareGroup): string => `found: ${g.parts}, needed: ${g.needed}.${g.enough ? ' Together they could open the case.' : ''}`,
+} as const;
+
+/**
+ * What: Says that something else lies in the place of a file or folder of a
+ *   case: a link, a special file, or a folder in place of a file.
+ * Why: Commands on a case and the search in it say the same.
+ * Security/quality: Names paths only.
+ */
+export const NOT_REAL: Readonly<Record<Locale, (detail: string) => string>> = {
+  de: (detail) => `Hier muss eine echte Datei oder ein echter Ordner der Akte liegen. Dort liegt aber etwas anderes, zum Beispiel ein Link oder ein Ordner statt einer Datei: ${detail}. Der Inhalt gehört damit nicht sicher zur Akte. Löschen Sie nichts. Vergleichen Sie die Akte mit einer anderen Kopie, oder holen Sie sie aus einer Sicherung.`,
+  en: (detail) => `There must be a real file or folder of the case here. But there is something else, for example a link, or a folder in place of a file: ${detail}. So the content is not safely part of the case. Delete nothing. Compare the case with another copy, or restore it from a backup.`,
+};
+
+/** Said of a folder whose case.json names no encryption, but which holds entries of the encrypted layout. */
+const CASE_MISMATCH = {
+  de: 'case.json passt nicht zum Ordner: Er enthält Dateien einer verschlüsselten Akte. Jemand könnte case.json geändert haben. Nichts wurde geschrieben.',
+  en: 'case.json does not match the folder: it holds files of an encrypted case. Someone may have changed case.json. Nothing was written.',
+} as const;
+
+/** What new keys do for a case, and what they do not help against. */
+const SHARES_REKEY = {
+  de: ' Die alten Teile öffnen dann die neue Akte nicht. Die alte verschlüsselte Akte und jede Kopie davon öffnen sie weiter: Prüfen Sie die neue Akte, und löschen Sie danach die alte überall (case destroy). Schon weitergegebene Kopien lassen sich so nicht schützen.',
+  en: ' The old shares then do not open the new case. They still open the old encrypted case and every copy of it: check the new case, then delete the old one everywhere (case destroy). Copies you already passed on cannot be protected this way.',
+} as const;
 
 /** German words for device findings; longer phrases come first. */
 const DEVICE_FINDINGS_DE: ReadonlyArray<readonly [RegExp, string]> = [
@@ -748,7 +994,7 @@ const de: CliMessages = {
   workLeft: (folder) => `Im Arbeitsordner der Akte liegen noch Belege, die nicht verschlüsselt werden konnten: ${folder}. Bitte prüfen und danach löschen.`,
   caseFingerprint: (fp) => `Fingerabdruck der Akte: ${fp}\n      Geben Sie ihn auf anderem Weg (Papier, Telefon) an alle Geräte weiter, die in diese Akte erfassen: --case-fingerprint ${fp}`,
   signatureValid: (fp, seq, captures, source) => `OK      Signiert bis Siegelzeile ${seq}${captures > 0 ? `; danach ${captures} Erfassung(en) ohne Schlüssel (mit „case sign“ prüfen und bestätigen)` : ''}. Fingerabdruck ${fp} – ${source === 'given' ? 'stimmt mit dem angegebenen überein.' : source === 'pinned' ? 'stimmt mit dem auf diesem Gerät bestätigten überein.' : source === 'first-contact' ? 'stimmt mit dem beim ersten Kontakt gemerkten überein (nie auf anderem Weg bestätigt).' : 'nicht verglichen: bitte mit dem Fingerabdruck vergleichen, den Sie auf anderem Weg bekommen haben (--case-fingerprint).'}`,
-  signatureNone: (before, oldFormat) => oldFormat ? 'Hinweis: Diese Akte ist nicht signiert. Ihr Format (Version 0.18) kennt keine Signatur. Ob jemand die Akte ausgetauscht hat, ist nicht zu erkennen. Vergleichen Sie zuerst den Inhalt mit einer vertrauenswürdigen Kopie. Danach „case rekey“ nutzen: Das bringt die Akte in das neue Format und signiert, was jetzt darin steht.' : before ? 'Hinweis: Diese Akte ist nicht signiert (erstellt vor Version 0.22; eine neuere Akte ist nie unsigniert). „case sign --add-signing-key“ mit Akten-Schlüssel rüstet die Signatur nach – vorher die Empfängerliste prüfen.' : 'Hinweis: Diese Akte hat keine Signatur. Ob das von Anfang an so war, ist nicht zu erkennen. Bitte den Fingerabdruck prüfen (--case-fingerprint) oder die Akte mit einer vertrauenswürdigen Kopie vergleichen.',
+  signatureNone: (before, oldFormat) => oldFormat ? 'Hinweis: Diese Akte ist nicht signiert. Ihr Format (Version 0.18) kennt keine Signatur. Ob jemand die Akte ausgetauscht hat, ist nicht zu erkennen. Vergleichen Sie zuerst den Inhalt mit einer vertrauenswürdigen Kopie. Danach „case rekey“ nutzen: Das bringt die Akte in das neue Format und signiert, was jetzt darin steht.' : before ? 'Hinweis: Diese Akte ist nicht signiert (erstellt vor Version 0.22; eine neuere Akte ist nie unsigniert). Ob jemand die Akte ausgetauscht hat, ist nicht zu erkennen. Vergleichen Sie zuerst den Inhalt mit einer vertrauenswürdigen Kopie, und prüfen Sie die Empfängerliste. Danach „case sign --add-signing-key“ mit dem Akten-Schlüssel nutzen: Das signiert, was jetzt in der Akte steht.' : 'Hinweis: Diese Akte hat keine Signatur. Ob das von Anfang an so war, ist nicht zu erkennen. Bitte den Fingerabdruck prüfen (--case-fingerprint) oder die Akte mit einer vertrauenswürdigen Kopie vergleichen.',
   signatureProblem: (code, detail) => `FEHLER  ${SIGNATURE_DE[code] ?? code}${detail === undefined ? '' : ` (${deSigningTrace(detail)})`}`,
   caseReplacedAt: 'In diesem Ordner hat dieses Gerät bisher eine andere Akte gesehen (z. B. ein anderer Stick am selben Ort, oder die Akte wurde ausgetauscht). Bitte den Fingerabdruck angeben, den Sie auf anderem Weg bekommen haben: --case-fingerprint …',
   replacePinNeedsFingerprint: '--replace-pin braucht den neuen Fingerabdruck, den Sie auf anderem Weg bekommen haben: --case-fingerprint …',
@@ -795,7 +1041,7 @@ const de: CliMessages = {
   caseNeedsFingerprint: 'Die Stufe high-risk erfasst nur, wenn der Fingerabdruck der Akte auf diesem Gerät bestätigt ist. Bitte den Fingerabdruck angeben, den Sie von der Person bekommen haben, die die Akte angelegt hat (nicht aus einer Ausgabe dieses Werkzeugs kopieren): --case-fingerprint … Nichts wurde erfasst.',
   casePinnedFirst: (fp) => `Erstes Erfassen in diese Akte auf diesem Gerät: Fingerabdruck ${fp} gemerkt, aber NICHT verglichen. Bitte mit dem vergleichen, den Sie auf anderem Weg bekommen haben, und dann --case-fingerprint angeben.`,
   casePinned: (fp) => `Fingerabdruck bestätigt (${fp}); auf diesem Gerät gemerkt.`,
-  caseMismatch: 'case.json passt nicht zum Ordner: Er enthält Dateien einer verschlüsselten Akte. Jemand könnte case.json geändert haben. Nichts wurde geschrieben.',
+  caseMismatch: CASE_MISMATCH.de,
   sharesTogether: (k) => `Achtung: In einem Ordner liegen ${k} oder mehr Teilschlüssel – zusammen öffnen sie die Akte. Bitte sofort verteilen (z. B. je einer auf einen eigenen Stick) und hier löschen. Gelöschte Dateien können in Sicherungen und Schnappschüssen bleiben.`,
   caseRecipientPq: 'Hinweis: Die Programme für Classic McEliece fehlen. Belege, die ohne Schlüssel in diese Akte erfasst werden, sind darum bis zu „case reseal“ nur mit dem gitterbasierten Verfahren (ML-KEM) geschützt.',
   plainLeftovers: (folders) => `Achtung: Von einem früheren, abgebrochenen Lauf liegen noch unverschlüsselte Arbeitsordner: ${folders}. Bitte prüfen und löschen.`,
@@ -821,7 +1067,7 @@ const de: CliMessages = {
       'not-confirmed': `Das Löschen ist endgültig. Bitte zur Bestätigung die Kennung der Akte angeben: --confirm ${detail}`,
       'old-format': `Das geht nur mit Akten im neuen Format. Bitte vorher „case rekey“ nutzen: ${detail}`,
       'needs-shares': `Diese Akte hat Teilschlüssel. Zum Löschen braucht es ${detail} davon (--share).`,
-      'not-anchored': detail.startsWith('this case has no signing key') ? 'Diese Akte hat keinen Signaturschlüssel. Nachrüsten mit „case sign --add-signing-key“ und dem Akten-Schlüssel.' : `Dem Signaturschlüssel der Akte kann nicht vertraut werden (${detail}). Bitte den Fingerabdruck angeben, den Sie auf anderem Weg bekommen haben: --case-fingerprint …`,
+      'not-anchored': detail.startsWith(NO_SIGNING_KEY) ? 'Diese Akte hat keinen Signaturschlüssel. Vergleichen Sie zuerst ihren Inhalt mit einer vertrauenswürdigen Kopie. Danach nachrüsten mit „case sign --add-signing-key“ und dem Akten-Schlüssel: Das signiert, was jetzt in der Akte steht.' : `Dem Signaturschlüssel der Akte kann nicht vertraut werden (${detail}). Bitte den Fingerabdruck angeben, den Sie auf anderem Weg bekommen haben: --case-fingerprint …`,
       'register-unconfirmed': `Die Akte hat keinen Signaturschlüssel, aber Zeilen im Geräte-Register (Ereignis ${detail}), die keine Signatur der Akte bestätigt. Jeder mit Schreibzugriff könnte sie eingefügt haben. Nichts wurde verschlüsselt. Bitte mit einer vertrauenswürdigen Kopie vergleichen. Stammt die Akte aus einer verschlüsselten Akte, diese mit „case rekey“ neu verschlüsseln.`,
       'register-working-copy': `Das ist eine geöffnete Arbeitskopie mit Zeilen im Geräte-Register (Ereignis ${detail}). Nur die verschlüsselte Akte, aus der sie stammt, kann diese Zeilen bestätigen. Nichts wurde verschlüsselt. Die verschlüsselte Akte mit „case rekey“ neu verschlüsseln; Änderungen in der Arbeitskopie gehen dabei nicht mit.`,
       'register-not-anchored': `Die Akte ist signiert und hat ein Geräte-Register, aber dieses Gerät kennt ihren Fingerabdruck nicht als geprüft: ${detail}. Der Schlüssel könnte von jemand anderem stammen. Nichts wurde verschlüsselt. Bitte den Fingerabdruck auf sicherem Weg vergleichen (z. B. am Telefon) und dann angeben: --case-fingerprint …`,
@@ -849,17 +1095,17 @@ const de: CliMessages = {
   directPathRisk: 'Achtung: Netzweg direkt. Die Seiten, Zeitserver und Zeitstempelstellen sehen Ihre IP. Für Hochrisiko: --proxy socks5://127.0.0.1:9050 (Tor).',
   badCase: 'Für case: keygen, init, add, remove, note, hand-over, receive, role, device, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors, report oder migrate, dann die Akte (bzw. die Beweisdatei). add, remove und prove brauchen dazu den Beleg; selectors add und remove mindestens einen Wert. hand-over braucht --to; role braucht --actor und --role (--revoke nur bei role). device braucht add <Datei> oder revoke <Geräte-Kennung>; --device-kind (capture, case-keeping, custody-store, review) und --label nur bei device add, --reason (lost, retired, compromised, other) nur bei device revoke. --to nur bei hand-over und device add, --location nur bei hand-over, receive und open. --signing-passphrase nur bei init, sign, device und migrate. --despite-device-findings nur bei encrypt. --event ist eine Zahl ab 1 und nur bei prove und receive erlaubt. --role nur mit einer dieser Rollen: investigator, examiner, custodian, recipient. --case und --out nicht zusammen.',
   caseDone: (action, seq, members, root) =>
-    `Akte: ${({ opened: 'angelegt', added: 'Beleg aufgenommen', removed: 'Austragen vermerkt', note: 'Notiz vermerkt', custody: 'Verwahrkette fortgesetzt', 'handed-over': 'Übergabe vermerkt', received: 'Empfang vermerkt', 'role-assigned': 'Rolle zugewiesen', 'role-revoked': 'Rolle entzogen', 'device-added': 'Gerät eingetragen', 'device-revoked': 'Gerät gesperrt' } as Record<string, string>)[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
+    `Akte: ${CASE_ACTIONS.de[action] ?? action} (Ereignis ${seq}, ${members} Beleg(e), Wurzel ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `Neue Akte ${id} in ${dir}`,
   casePrivateRecordInPlainCase: 'Achtung: Die Akte ist nicht verschlüsselt. Die private Aufzeichnung (--private-record) liegt dann in der Akte und wird mit ihr weitergegeben. Verschlüsseln Sie die Akte (case encrypt), bevor Sie sie weitergeben.',
   casePrivateRecordLeft: (capture) => `Hinweis: Die private Aufzeichnung von ${capture} wurde nicht in die Akte übernommen. Eine unverschlüsselte Akte wird so weitergegeben, wie sie ist. Wenn Sie sie trotzdem mitnehmen wollen: --private-record. Sie bleibt neben dem Beleg liegen.`,
   caseStamped: (seq, time) => `      Ereignis ${seq} mit Zeitstempel vom ${time}`,
   caseStampFailed: (seq) => `      Ereignis ${seq}: Zeitstempel nicht erhalten. Das Ereignis ist trotzdem vermerkt.`,
-  caseProblem: (reason, detail) =>
+  caseProblem: (reason, detail, entry) =>
     ({
       'not-a-case': `Das ist keine Akte (case.json fehlt oder ist unlesbar): ${detail}`,
       exists: `Der Ordner ist nicht leer. Eine neue Akte braucht einen leeren oder neuen Ordner: ${detail}`,
-      broken: `Das Akten-Protokoll ist beschädigt; es wird nichts angehängt: ${detail}`,
+      broken: detail === LOG_MISSING ? de.caseLogMissing : detail === LOG_MISSING_KEY ? `${de.caseLogMissing} ${deSignatureFinding(KEY_WITHOUT_EVENT)}` : detail.startsWith(SIGNATURE_WRONG) ? `Die Signatur der Akte stimmt nicht; es wird nichts geschrieben: ${findingsIn(detail.slice(SIGNATURE_WRONG.length), deSignatureFinding)}` : `Das Akten-Protokoll ist beschädigt; es wird nichts angehängt: ${detail}`,
       'bad-capture': `Kein gültiger Beleg-Ordner (oder er besteht die Prüfung nicht): ${detail}`,
       'not-found': `Dieser Beleg ist nicht in der Akte: ${detail}`,
       duplicate: `Dieser Beleg ist schon in der Akte: ${detail}`,
@@ -873,8 +1119,20 @@ const de: CliMessages = {
       'foreign-left': `Umzug bzw. Öffnen ist gescheitert. Das Werkzeug hat zurückgenommen, was sicher von ihm stammt. Bei diesen Einträgen ist das nicht sicher (von jemand anderem angelegt, seitdem geändert oder nicht lesbar); sie bleiben deshalb liegen: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen.`,
       unmarked: `Umzug bzw. Öffnen ist gescheitert, und das Zurücknehmen ist nicht ganz gelungen. Achtung: Die Markierung .incomplete fehlt und ließ sich nicht neu anlegen: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Andere Befehle erkennen den Ordner vielleicht nicht als unfertig. Benutzen Sie ihn nicht als Akte, und räumen Sie ihn auf.`,
       'marker-unknown': `Umzug bzw. Öffnen ist gescheitert, und das Zurücknehmen ist nicht ganz gelungen. Achtung: Ob die Markierung .incomplete da ist, konnte nicht geprüft werden: ${detail}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Fehlt sie, erkennen andere Befehle den Ordner nicht als unfertig. Benutzen Sie ihn nicht als Akte, und räumen Sie ihn auf.`,
+      'key-share': `Im Beleg-Ordner liegt mindestens ein Teilschlüssel einer Akte (oder eine Datei, die so aussieht). Der Beleg wurde deshalb nicht aufgenommen, denn aus der Ablage lässt sich nichts mehr löschen. Nehmen Sie die Datei heraus, bewahren Sie sie getrennt auf, und starten Sie noch einmal: ${detail}`,
+      'key-share-move': `In einem Beleg liegt mindestens ein Teilschlüssel einer Akte (oder eine Datei, die so aussieht). Es wurde nichts umgezogen, denn aus der neuen Ablage lässt sich nichts mehr löschen. Nehmen Sie die Datei heraus, bewahren Sie sie getrennt auf, und starten Sie noch einmal: ${detail}`,
       'special-file': `In der Akte liegt ein Link oder eine besondere Datei: ${detail}. Der Inhalt liegt woanders und lässt sich nicht sicher prüfen. Nichts wurde verschlüsselt. Bitte den Eintrag entfernen oder durch die echte Datei ersetzen.`,
-      'not-intact': `Die Akte ist nicht unversehrt (case check fehlgeschlagen); nichts wurde verschlüsselt: ${detail}`,
+      'step-damaged': `Ein Schritt ist in der Akte nur teilweise gespeichert, oder er wurde verändert. Er lässt sich nicht fertigstellen. Holen Sie die Akte aus einer Sicherung. Legen Sie den beschädigten Akten-Ordner vorher beiseite, und kopieren Sie die Sicherung nicht darüber. Betroffen: ${stepDamage(detail, 'de')}`,
+      unreadable: `Ein Teil der Akte ist nicht lesbar. Prüfen Sie die Leserechte und das Laufwerk, und starten Sie den Befehl noch einmal: ${detail}`,
+      'newer-steps': `In der Ablage liegen neuere Versions-Ordner, die im Inhaltsverzeichnis (inventory.json) noch fehlen. Vielleicht ist ein Abgleich oder eine Kopie nicht fertig. Warten Sie, bis alles fertig ist, oder kopieren Sie die Akte noch einmal vollständig. Hilft das nicht, löschen Sie nichts, und vergleichen Sie die Akte mit einer anderen Kopie. Einer älteren Sicherung fehlen vielleicht die neueren Ereignisse. Betroffen: ${detail}`,
+      'foreign-entry': `${CASE_MISMATCH.de} Gefunden: ${detail}`,
+      'not-real': NOT_REAL.de(detail),
+      'move-encrypted': `Diese Akte ist verschlüsselt. Sie braucht keinen Umzug. Es wurde nichts umgezogen: ${detail}`,
+      'sign-first': `Der Signaturschlüssel der Akte ist nicht fertig angelegt, oder er wurde entfernt. Ihr Befehl wurde nicht ausgeführt. ${SIGN_FIRST.de}`,
+      'moved-already': `Diese Akte ist schon in der neuen Ablage. Ein Umzug ist nicht nötig: ${detail}`,
+      'maybe-saved': `Beim Speichern ist ein Fehler aufgetreten (${detail}). ${maybeSaved(entry, 'de')}`,
+      'not-passed': `Die Akte besteht ihre Prüfung nicht. Es wurde nichts umgezogen. Was nicht stimmt, zeigt case check: ${detail}`,
+      'not-intact': `Die Akte ist nicht unversehrt (case check fehlgeschlagen); nichts wurde verschlüsselt: ${findingsIn(detail, deSignatureFinding)}`,
       encrypted: `Diese Akte ist verschlüsselt. Dieser Schritt geht nur in einer geöffneten Kopie (case open) oder, wo vorgesehen, mit dem Schlüssel der Akte: ${detail}`,
       legacy: `Diese Akte hat noch das ältere Ordner-Format. Sie lässt sich prüfen, aber nicht mehr ergänzen. Bitte zuerst in das neue Format umziehen: print-to-pdf case migrate ${detail} <neuer Ordner>`,
       'confirm-device': `Bitte den Fingerabdruck des Geräts mit --confirm bestätigen. Vergleichen Sie ihn vorher auf einem anderen Weg (vorlesen, Papier): ${detail}`,
@@ -882,11 +1140,16 @@ const de: CliMessages = {
   plainSignProblem: (reason, detail) =>
     ({
       'weak-passphrase': `Das Signatur-Passwort ist zu kurz (mindestens ${detail} Zeichen).`,
-      'wrong-passphrase': `Der Signaturschlüssel der Akte lässt sich mit diesem Passwort nicht öffnen: ${detail}`,
+      'wrong-passphrase': `Der Signaturschlüssel der Akte lässt sich mit diesem Passwort nicht öffnen. Das Passwort ist falsch, oder die Datei ist beschädigt: ${detail}`,
       'no-key': `Diese Akte hat keinen Signaturschlüssel. Anlegen mit: print-to-pdf case sign <Akte> --signing-passphrase keychain:<Name> (${detail})`,
       'needs-passphrase': `Diese Akte ist signiert. Zum Umziehen bitte das Passwort ihres Signaturschlüssels angeben: --signing-passphrase keychain:<Name> oder env:<VARIABLE> (${detail})`,
       'has-key': `Diese Akte hat schon einen Signaturschlüssel: ${detail}`,
       damaged: `Der Signaturschlüssel der Akte ist beschädigt oder passt nicht zur Akte: ${detail}`,
+      'cut-short': `Diese Akte hat eine Schlüsseldatei, aber keine Signatur. Entweder wurden Signaturen entfernt, oder das Anlegen des Schlüssels wurde abgebrochen. Nicht signieren, bevor Sie mit einer vertrauenswürdigen Kopie verglichen haben. Nur wenn die Akte sicher nie signiert war: Legen Sie die Datei beiseite und starten Sie case sign noch einmal: ${detail}`,
+      'key-field-removed': `Die Akte hat Signaturen, aber case.json nennt keinen Signaturschlüssel. Er wurde wahrscheinlich entfernt. Es wurde nichts signiert. Bitte mit einer vertrauenswürdigen Kopie vergleichen: ${keyRemoved(detail, 'de')}`,
+      'finish-later': `Der Signaturschlüssel ist noch nicht fertig angelegt. Bitte nichts löschen, auch nicht casekey/signing.age. Starten Sie case sign mit demselben Passwort noch einmal; das stellt den Schlüssel fertig: ${detail}`,
+      'init-cut-short': `Das Anlegen der Akte wurde abgebrochen. Sie hat noch kein Ereignis. Bitte die Akte in einem neuen Ordner neu anlegen: ${detail}`,
+      'init-key-left': de.signStopped('left', 'case', detail),
     })[reason],
   plainSigned: (fp, seq, created) => `${created ? 'Signaturschlüssel angelegt. ' : ''}Stand der Akte bis Ereignis ${seq} signiert.\n        Fingerabdruck der Akte: ${fp}\n        Geben Sie den Fingerabdruck auf einem anderen Weg weiter (Papier, Telefon).`,
   caseDeviceAdded: (seq, fp) => `Gerät eingetragen (Ereignis ${seq}, signiert). Fingerabdruck: ${fp}`,
@@ -902,7 +1165,7 @@ const de: CliMessages = {
   caseStopLeft: (target, left) => `Abgebrochen. Bei diesen Einträgen in ${target} ist nicht sicher, dass sie vom Werkzeug stammen (von jemand anderem angelegt, seitdem geändert oder nicht lesbar); sie bleiben deshalb liegen: ${left.join(', ')}. Dort können Inhalte der Akte aus diesem Lauf liegen, bei case open entschlüsselte. Die Markierung .incomplete bleibt, und jeder Befehl lehnt den Ordner ab, bis Sie ihn aufräumen.`,
   caseOpenMaybeRecorded: (source) => `Abgebrochen. Das Öffnen steht womöglich schon im Protokoll der verschlüsselten Akte; eine offene Kopie wurde nicht angelegt. Prüfen mit: case check ${source}`,
   chainLeftoversSetAside: (files) => `Nicht in die Akte übernommen: Zeitstempel bzw. Signaturen, die zu keiner Zeile der Verwahrkette gehören (Rest eines abgebrochenen Laufs). Sie bleiben, wo sie sind: ${files.join(', ')}`,
-  caseOpenNotRecorded: (why, oldFormat) => oldFormat ? 'WARNUNG Das Öffnen steht nicht im Protokoll der Akte. Das Format der Akte (Version 0.18) nimmt keine Einträge auf. Ob jemand die Akte ausgetauscht hat, ist nicht zu erkennen. Vergleichen Sie zuerst den Inhalt mit einer vertrauenswürdigen Kopie. Danach „case rekey“ nutzen: Das bringt die Akte in das neue Format und signiert, was jetzt darin steht.' : `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
+  caseOpenNotRecorded: (why, oldFormat) => oldFormat ? 'WARNUNG Das Öffnen steht nicht im Protokoll der Akte. Das Format der Akte (Version 0.18) nimmt keine Einträge auf. Ob jemand die Akte ausgetauscht hat, ist nicht zu erkennen. Vergleichen Sie zuerst den Inhalt mit einer vertrauenswürdigen Kopie. Danach „case rekey“ nutzen: Das bringt die Akte in das neue Format und signiert, was jetzt darin steht.' : why.includes(NO_SIGNING_KEY) ? `WARNUNG Das Öffnen steht nicht im Protokoll der Akte. ${de.cryptProblem('not-anchored', NO_SIGNING_KEY)}` : `WARNUNG Das Öffnen konnte nicht im Protokoll der Akte vermerkt werden (${why}). Die Akte wurde trotzdem geöffnet. Mit der Akten-Passphrase, den Anteilen oder --case-fingerprint wird es vermerkt.`,
   caseEventNotStamped: 'HINWEIS Dieses Ereignis einer verschlüsselten Akte hat keinen eigenen Zeitstempel. Es ist durch die Signatur der Akte geschützt; der Zeitstempel des nächsten Belegs liegt danach.',
   rekeyOldNotRecorded: 'HINWEIS Die alte Akte ist älter oder hat keinen Signaturschlüssel; dort steht die Neu-Verschlüsselung nicht im Protokoll. Die neue Akte vermerkt sie.',
   rekeyOldNotWritable: (dir, code) => `HINWEIS Das Original lässt sich nicht beschreiben (${code}): ${dir}. Dort steht die Neu-Verschlüsselung nicht im Protokoll. Die neue Akte ist fertig und vermerkt sie.`,
@@ -927,6 +1190,58 @@ const de: CliMessages = {
         ? `Die Markierung .incomplete bleibt, und die case-Befehle lehnen diesen Ordner ab: ${target}. Entfernen Sie ihn vor einem neuen Versuch selbst (oder nur die Markierung und was das Werkzeug dort angelegt hat), oder nehmen Sie einen neuen Ordner.`
         : `Achtung: ${marker === 'missing' ? 'Die Markierung .incomplete fehlt und ließ sich nicht neu anlegen' : 'Ob die Markierung .incomplete da ist, konnte nicht geprüft werden'}: ${target}. Benutzen Sie diesen Ordner nicht als Akte, und räumen Sie ihn vor einem neuen Versuch selbst auf.`,
     ].join(' '),
+  caseLogMissing: 'Das Protokoll der Akte fehlt oder ist leer. Jede Akte hat mindestens das Ereignis ‚angelegt‘. Vermutlich wurden Dateien gelöscht oder nicht vollständig kopiert. Holen Sie die Akte aus einer Sicherung.',
+  caseBegun: (step, { signFirst, several }) => {
+    const of = step.part === 'log' ? '' : ` Betrifft den Beleg mit der Kennung ${step.captureId}.`;
+    if (step.part === 'capture') {
+      if (step.empty !== undefined) return `HINWEIS Warten Sie eine Minute. Das Hinzufügen eines Belegs wurde abgebrochen, bevor etwas gespeichert war. Wiederholen Sie \`case add\` nur mit diesem Beleg. Haben Sie ihn nicht mehr, können Sie diesen leeren Ordner löschen: ${step.empty}.${of}`;
+      const from = step.stored === undefined ? '' : ` Haben Sie den Beleg-Ordner nicht mehr, geben Sie den Ordner aus der Ablage an: ${step.stored}.`;
+      if (several) return `HINWEIS Warten Sie eine Minute. Mehrere Belege sind gespeichert, stehen aber nicht im Protokoll. Wahrscheinlich ist das Protokoll älter als die Belege. Dann holen Sie die Akte aus einer Sicherung, sonst fehlen Ereignisse. Nur wenn Sie sicher sind, dass die Aufnahme abgebrochen wurde: Wiederholen Sie \`case add\` nur mit diesem Beleg.${from}${of}`;
+      return `HINWEIS Warten Sie eine Minute. Ein Beleg ist gespeichert, steht aber nicht im Protokoll. Entweder wurde die Aufnahme abgebrochen: Dann wiederholen Sie \`case add\` nur mit diesem Beleg.${from} Oder das Protokoll ist älter als der Beleg: Dann holen Sie die Akte aus einer Sicherung, sonst fehlen Ereignisse.${of}`;
+    }
+    const next = signFirst ? 'Was Sie als Nächstes tun, steht bei „Signatur der Akte“.' : 'Der nächste Befehl, der ins Protokoll der Akte schreibt, schließt den Schritt ab.';
+    if (step.seq === undefined) return `HINWEIS Warten Sie eine Minute. Ein Schritt wurde beim Speichern abgebrochen. ${next}${of}`;
+    if (step.part === 'log') return `HINWEIS Warten Sie eine Minute. Ein Schritt wurde beim Speichern abgebrochen. Ereignis ${step.seq} (${kindOf(CASE_ACTIONS, 'de', step.action)}) ist schon gespeichert. Wiederholen Sie diesen Befehl nicht, sonst steht das Ereignis doppelt im Protokoll. ${next}`;
+    return `HINWEIS Warten Sie eine Minute. Zeile ${step.seq} der Verwahrkette (${kindOf(CUSTODY_ACTIONS, 'de', step.action)}) ist schon gespeichert. Wiederholen Sie diesen Befehl nicht.${of}`;
+  },
+  caseFilesLost: (captureId) => `Die Dateien des Belegs mit der Kennung ${captureId} fehlen in der Ablage. Holen Sie die Akte aus einer Sicherung.`,
+  caseRestUnchecked: 'Der Rest der Akte wurde nicht geprüft.',
+  casePartlyChecked: (capture) => `${capture}: Dieser Beleg wurde nicht vollständig geprüft.`,
+  caseSignFirst: SIGN_FIRST.de,
+  workFolderLeft: (folder, stored) => `HINWEIS ${stored ? 'Der Schritt ist gespeichert, aber ein' : 'Ein'} Arbeitsordner ließ sich nicht löschen. Darin können Kopien von Belegen liegen. Löschen Sie ihn, wenn kein anderer Befehl mehr läuft: ${folder}`,
+  caseFinishedFirst: (step) => `Ein abgebrochener Schritt wurde zuerst fertiggestellt: ${step.part === 'log' ? (step.seq === undefined ? 'Protokoll der Akte' : `Ereignis ${step.seq} (${kindOf(CASE_ACTIONS, 'de', step.action)})`) : step.part === 'custody' && step.seq !== undefined ? `Zeile ${step.seq} der Verwahrkette (${kindOf(CUSTODY_ACTIONS, 'de', step.action)}), Beleg ${step.captureId}` : `Beleg ${step.captureId}`}.`,
+  caseSigningKeyLinked: 'HINWEIS `casekey` ist ein Link auf einen anderen Ordner. Der Signaturschlüssel liegt damit nicht in der Akte, und in einer Kopie der Akte kann er fehlen. Signieren geht nur, solange der andere Ordner erreichbar ist. Löschen Sie dort nichts.',
+  caseSigningKeyFile: (state, unchanged) =>
+    state === 'no-folder'
+      ? 'HINWEIS Unter `casekey` liegt etwas, das kein Ordner ist. Dort kann keine Schlüsseldatei liegen, und die Akte lässt sich nicht signieren. Legen Sie es beiseite. Hatte die Akte einen Signaturschlüssel, holen Sie `casekey/signing.age` aus einer Sicherung.'
+      : state === 'unreadable'
+      ? `HINWEIS ${unchanged ? 'Die Akte ist unverändert, aber die' : 'Die'} Schlüsseldatei \`casekey/signing.age\` ist nicht lesbar. Neue Signaturen sind damit nicht möglich. Prüfen Sie die Leserechte, oder holen Sie die Datei aus einer Sicherung.`
+      : `HINWEIS ${unchanged ? 'Die Akte ist unverändert, aber der' : 'Der'} Signaturschlüssel fehlt oder ist beschädigt. Neue Signaturen sind damit nicht möglich. Holen Sie \`casekey/signing.age\` aus einer Sicherung.`,
+  caseKeyShares: (search) => [
+    ...search.groups.map((g) => `ACHTUNG In diesem Ordner liegen offene Teilschlüssel der verschlüsselten Akte ${g.caseId} (Schlüssel ${g.keySha256.slice(0, 8)}…): ${SHARE_COUNT.de(g)} Dateien: ${g.files.join(', ')}`),
+    ...search.lookalikes.map((f) => `ACHTUNG Diese Datei sieht aus wie ein Teilschlüssel, aber ihre Angaben sind ungültig: ${f}`),
+    ...(looseShareFiles(search).length === 0 ? [] : [`        Nehmen Sie diese Dateien aus dem Ordner: ${looseShareFiles(search).join(', ')}. Bewahren Sie die Teile getrennt voneinander auf.`]),
+    ...(search.captures.length === 0 ? [] : [`        Diese Belege in der Akte enthalten Teilschlüssel: ${search.captures.join(', ')}. Löschen Sie dort nichts, das beschädigt die Ablage. Geben Sie diese Akte nicht weiter.`]),
+    ...rekeyLines(search, 'de'),
+    ...(search.unsearched.length === 0 ? [] : [`HINWEIS Nicht nach Teilschlüsseln durchsucht (nicht lesbar): ${search.unsearched.join(', ')}`]),
+  ],
+  openedKeyShares: (search) => [
+    `ACHTUNG Belege in der geöffneten Akte enthalten offene Teilschlüssel: ${search.captures.join(', ')}. Löschen Sie dort nichts, das beschädigt die Ablage. Geben Sie die geöffnete Akte nicht weiter.`,
+    ...search.groups.map((g) => `        Verschlüsselte Akte ${g.caseId} (Schlüssel ${g.keySha256.slice(0, 8)}…): ${SHARE_COUNT.de(g)} Dateien: ${g.files.join(', ')}. Bringen Sie die verschlüsselte Akte ${g.caseId} mit case rekey auf neue Schlüssel.`),
+    ...(search.lookalikes.length === 0 ? [] : [`        ${unknownCaseOpened.de(search.lookalikes)}`]),
+    `       ${SHARES_REKEY.de}`,
+  ].join('\n'),
+  stateNotRemembered: (dir) => `ACHTUNG Der Befehl ist gelungen, aber dieses Gerät hat sich den Stand der Akte nicht gemerkt: case.json oder seal.jsonl fehlt oder ist nicht lesbar (${dir}). Führen Sie case check aus. Das Gerät erkennt sonst vielleicht nicht, wenn jemand eine ältere Fassung zurücklegt.`,
+  signStopped: (what, making, dir) =>
+    what === 'finish-later'
+      ? de.plainSignProblem('finish-later', dir)
+      : making === 'case'
+        ? what === 'left'
+          ? `Das Anlegen der Akte wurde abgebrochen. Sie hat noch kein Ereignis. Die Datei casekey/signing.age ließ sich nicht wieder entfernen. Mit ihr wurde nichts signiert. Bitte die Akte in einem neuen Ordner neu anlegen: ${dir}`
+          : de.plainSignProblem('init-cut-short', dir)
+        : what === 'taken-back'
+          ? `Abgebrochen. Die Akte hat keinen neuen Signaturschlüssel und ist wie vorher: ${dir}`
+          : `Abgebrochen. Die neue Datei casekey/signing.age ließ sich nicht wieder entfernen. Mit ihr wurde nichts signiert. Legen Sie die Datei beiseite, und starten Sie case sign noch einmal: ${dir}`,
   caseSignatures: (fp, upTo, after) => `Signatur der Akte: gültig bis Ereignis ${upTo}${after > 0 ? `; danach ${after} Ereignis(se) ohne Signatur (bestätigen mit case sign)` : ''}. Fingerabdruck ${fp}`,
   caseSignatureProblem: (text) => `FEHLER  Signatur der Akte: ${deSignatureFinding(text)}`,
   storageFinding: (kind, file) => `${kind === 'strange' ? 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt' : 'Ablage (OCFL), Datei, die zu keiner Zeile gehört'}: ${deLabels(file)}`,
@@ -1042,7 +1357,7 @@ const de: CliMessages = {
     kind === 'none'
       ? `Hinweis: ${capture} hat keine Verwahrkette (ältere Version). In der Akte steht nur die Aufnahme.`
       : `Achtung: Die Verwahrkette von ${capture} ist beschädigt. Sie wurde nicht fortgesetzt; case check meldet den Beleg.`,
-  custodyCaseFailed: (detail) => `Achtung: Das Ereignis steht in der Verwahrkette, aber das Akten-Protokoll wurde nicht ergänzt (${detail}). Prüfen Sie die Akte mit case check.`,
+  custodyCaseFailed: (detail, maybeSaved, why) => `Achtung: Das Ereignis steht in der Verwahrkette, aber das Akten-Protokoll wurde ${maybeSaved ? 'vielleicht ' : ''}nicht ergänzt (${why === undefined ? '' : { unreadable: 'nicht lesbar: ', 'newer-steps': 'neuere Schritte vorhanden: ' }[why]}${detail}). Wiederholen Sie den Befehl nicht. Prüfen Sie die Akte mit case check.`,
   receiptRefused: (file) => `Die Quittung wird nicht geschrieben: Die Datei gibt es schon, oder sie läge im Beleg- bzw. Akten-Ordner (${file}). Es wurde nichts angehängt.`,
   custodyLate: (valid, invalid) => `        Nachgeholte Zeitstempel: ${valid} passend${invalid === 0 ? '' : `, ${invalid} UNPASSEND`} (belegen nur, dass die Zeile spätestens dann bestand)`,
   custodyInfo: (events, stamped, last) =>
@@ -1346,7 +1661,7 @@ const en: CliMessages = {
   workLeft: (folder) => `The case's working folder still holds captures that could not be encrypted: ${folder}. Please check and then delete them.`,
   caseFingerprint: (fp) => `Fingerprint of the case: ${fp}\n      Pass it on another channel (paper, phone) to every device that captures into this case: --case-fingerprint ${fp}`,
   signatureValid: (fp, seq, captures, source) => `OK      Signed up to seal line ${seq}${captures > 0 ? `; after that ${captures} capture(s) without a key (check and confirm them with "case sign")` : ''}. Fingerprint ${fp} – ${source === 'given' ? 'matches the one given.' : source === 'pinned' ? 'matches the one confirmed on this device.' : source === 'first-contact' ? 'matches the one stored at first contact (never confirmed on another channel).' : 'not compared: please compare it with the fingerprint you got on another channel (--case-fingerprint).'}`,
-  signatureNone: (before, oldFormat) => oldFormat ? 'Note: this case is not signed. Its format (version 0.18) has no signature. It cannot be told whether someone exchanged the case. Compare its content with a trusted copy first. Then use "case rekey": it moves the case into the new format and signs what is in it now.' : before ? 'Note: this case is not signed (made before version 0.22; a newer case is never unsigned). "case sign --add-signing-key" with the case key adds a signature – check the recipient list first.' : 'Note: this case has no signature. It cannot be told whether it ever had one. Please check the fingerprint (--case-fingerprint) or compare the case with a trusted copy.',
+  signatureNone: (before, oldFormat) => oldFormat ? 'Note: this case is not signed. Its format (version 0.18) has no signature. It cannot be told whether someone exchanged the case. Compare its content with a trusted copy first. Then use "case rekey": it moves the case into the new format and signs what is in it now.' : before ? 'Note: this case is not signed (made before version 0.22; a newer case is never unsigned). It cannot be told whether someone exchanged the case. Compare its content with a trusted copy first, and check the recipient list. Then use "case sign --add-signing-key" with the case key: it signs what is in the case now.' : 'Note: this case has no signature. It cannot be told whether it ever had one. Please check the fingerprint (--case-fingerprint) or compare the case with a trusted copy.',
   signatureProblem: (code, detail) => `ERROR   ${SIGNATURE_EN[code] ?? code}${detail === undefined ? '' : ` (${detail})`}`,
   caseReplacedAt: 'This device has seen another case in this folder before (for example another stick at the same place, or the case was replaced). Please give the fingerprint you got on another channel: --case-fingerprint …',
   replacePinNeedsFingerprint: '--replace-pin needs the new fingerprint you got on another channel: --case-fingerprint …',
@@ -1393,7 +1708,7 @@ const en: CliMessages = {
   caseNeedsFingerprint: 'The level high-risk captures only when the fingerprint of the case is confirmed on this device. Please give the fingerprint you got from the person who made the case (do not copy it from output of this tool): --case-fingerprint … Nothing was captured.',
   casePinnedFirst: (fp) => `First capture into this case on this device: fingerprint ${fp} stored but NOT compared. Please compare it with the one you got on another channel, then pass --case-fingerprint.`,
   casePinned: (fp) => `Fingerprint confirmed (${fp}); stored on this device.`,
-  caseMismatch: 'case.json does not match the folder: it holds files of an encrypted case. Someone may have changed case.json. Nothing was written.',
+  caseMismatch: CASE_MISMATCH.en,
   sharesTogether: (k) => `Warning: one folder holds ${k} or more key shares – together they open the case. Please hand them out right away (for example one per stick) and delete them here. Deleted files can stay in backups and snapshots.`,
   caseRecipientPq: 'Note: the Classic McEliece programs are missing. Captures added to this case without a key are therefore protected only by the lattice-based method (ML-KEM) until "case reseal".',
   plainLeftovers: (folders) => `Warning: unencrypted working folders from an earlier run that was cut short are still there: ${folders}. Please check and delete them.`,
@@ -1419,7 +1734,7 @@ const en: CliMessages = {
       'not-confirmed': `Destroying is final. Please repeat the case identifier to confirm: --confirm ${detail}`,
       'old-format': `This needs a case in the new format. Please run "case rekey" first: ${detail}`,
       'needs-shares': `This case has key shares. Destroying it needs ${detail} of them (--share).`,
-      'not-anchored': detail.startsWith('this case has no signing key') ? 'This case has no signing key. Add one with "case sign --add-signing-key" and the case key.' : `The signing key of the case cannot be trusted (${detail}). Please give the fingerprint you got on another channel: --case-fingerprint …`,
+      'not-anchored': detail.startsWith(NO_SIGNING_KEY) ? 'This case has no signing key. Compare its content with a trusted copy first. Then add a key with "case sign --add-signing-key" and the case key: it signs what is in the case now.' : `The signing key of the case cannot be trusted (${detail}). Please give the fingerprint you got on another channel: --case-fingerprint …`,
       'register-unconfirmed': `The case has no signing key, but device register lines (event ${detail}) that no signature of the case confirms. Anyone with write access could have put them there. Nothing was encrypted. Please compare the case with a trusted copy. If it came from an encrypted case, encrypt that one again with "case rekey".`,
       'register-working-copy': `This is an opened working copy with device register lines (event ${detail}). Only the encrypted case it came from can confirm them. Nothing was encrypted. Encrypt the encrypted case again with "case rekey"; changes made in the working copy do not go along.`,
       'register-not-anchored': `The case is signed and has a device register, but this device does not know its fingerprint as verified: ${detail}. The key could be someone else's. Nothing was encrypted. Please compare the fingerprint over a safe channel (for example by phone) and then give it: --case-fingerprint …`,
@@ -1447,17 +1762,17 @@ const en: CliMessages = {
   directPathRisk: 'Warning: direct network path. Pages, time servers and time-stamp authorities see your IP. For high risk: --proxy socks5://127.0.0.1:9050 (Tor).',
   badCase: 'For case: keygen, init, add, remove, note, hand-over, receive, role, device, check, prove, verify-proof, encrypt, open, reseal, rekey, sign, destroy, selectors, report or migrate, then the case (or the proof file). add, remove and prove also need the capture; selectors add and remove at least one value. hand-over needs --to; role needs --actor and --role (--revoke only with role). device needs add <file> or revoke <device id>; --device-kind (capture, case-keeping, custody-store, review) and --label only with device add, --reason (lost, retired, compromised, other) only with device revoke. --to only with hand-over and device add, --location only with hand-over, receive and open. --signing-passphrase only with init, sign, device and migrate. --despite-device-findings only with encrypt. --event is a number from 1, only with prove and receive. --role only with one of these roles: investigator, examiner, custodian, recipient. Not --case and --out together.',
   caseDone: (action, seq, members, root) =>
-    `Case: ${({ opened: 'opened', added: 'capture taken in', removed: 'removal recorded', note: 'note recorded', custody: 'chain of custody continued', 'handed-over': 'hand-over recorded', received: 'receipt recorded', 'role-assigned': 'role assigned', 'role-revoked': 'role taken away', 'device-added': 'device registered', 'device-revoked': 'device revoked' } as Record<string, string>)[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
+    `Case: ${CASE_ACTIONS.en[action] ?? action} (event ${seq}, ${members} capture(s), root ${root.slice(0, 16)}…)`,
   caseOpened: (dir, id) => `New case ${id} in ${dir}`,
   casePrivateRecordInPlainCase: 'Warning: the case is not encrypted. The private record (--private-record) then lies inside the case and is passed on with it. Encrypt the case (case encrypt) before you pass it on.',
   casePrivateRecordLeft: (capture) => `Note: the private record of ${capture} was not taken into the case. An unencrypted case is passed on as it is. To take it along anyway, add --private-record. It stays next to the capture.`,
   caseStamped: (seq, time) => `      Event ${seq} time-stamped at ${time}`,
   caseStampFailed: (seq) => `      Event ${seq}: no time-stamp received. The event is recorded anyway.`,
-  caseProblem: (reason, detail) =>
+  caseProblem: (reason, detail, entry) =>
     ({
       'not-a-case': `This is not a case (case.json missing or unreadable): ${detail}`,
       exists: `The folder is not empty. A new case needs an empty or new folder: ${detail}`,
-      broken: `The case log is damaged; nothing is added: ${detail}`,
+      broken: detail === LOG_MISSING ? en.caseLogMissing : detail === LOG_MISSING_KEY ? `${en.caseLogMissing} ${enSignatureFinding(KEY_WITHOUT_EVENT)}` : detail.startsWith(SIGNATURE_WRONG) ? `The case signature is not right; nothing is written: ${findingsIn(detail.slice(SIGNATURE_WRONG.length), enSignatureFinding)}` : `The case log is damaged; nothing is added: ${detail}`,
       'bad-capture': `Not a valid capture folder (or it fails the check): ${detail}`,
       'not-found': `This capture is not in the case: ${detail}`,
       duplicate: `This capture is already in the case: ${detail}`,
@@ -1471,8 +1786,20 @@ const en: CliMessages = {
       'foreign-left': `The move or opening failed. The tool took back what is surely its own. For these entries that is not sure (made by someone else, changed since, or not readable), so they stay where they are: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. The marker .incomplete stays, and every command refuses the folder until you clean it up.`,
       unmarked: `The move or opening failed, and taking back did not fully work. Attention: the marker .incomplete is missing and could not be made again: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. Other commands may not see that the folder is unfinished. Do not use it as a case, and clean it up.`,
       'marker-unknown': `The move or opening failed, and taking back did not fully work. Attention: it could not be checked whether the marker .incomplete is there: ${detail}. Contents of the case from this run may be there; with case open they are decrypted. If it is missing, other commands do not see that the folder is unfinished. Do not use it as a case, and clean it up.`,
+      'key-share': `The capture folder holds at least one key share of a case (or a file that looks like one). The capture was therefore not added, because nothing can be deleted from the storage again. Take the file out, keep it in a separate place, and run the command again: ${detail}`,
+      'key-share-move': `A capture holds at least one key share of a case (or a file that looks like one). Nothing was moved, because nothing can be deleted from the new storage again. Take the file out, keep it in a separate place, and run the command again: ${detail}`,
       'special-file': `The case holds a link or a special file: ${detail}. Its content lies elsewhere and cannot be checked safely. Nothing was encrypted. Please remove it or put the real file in its place.`,
-      'not-intact': `The case is not intact (case check failed); nothing was encrypted: ${detail}`,
+      'step-damaged': `A step is only partly saved in the case, or it was changed. It cannot be completed. Restore the case from a backup. Put the damaged case folder aside first, and do not copy the backup over it. Affected: ${stepDamage(detail, 'en')}`,
+      unreadable: `Part of the case cannot be read. Check the read permission and the drive, then run the command again: ${detail}`,
+      'newer-steps': `The storage holds newer version folders that its index (inventory.json) does not name yet. A sync or a copy may not be finished. Wait until it is finished, or copy the case again in full. If that does not help, delete nothing and compare the case with another copy. An older backup may lack the newer events. Affected: ${detail}`,
+      'foreign-entry': `${CASE_MISMATCH.en} Found: ${detail}`,
+      'not-real': NOT_REAL.en(detail),
+      'move-encrypted': `This case is encrypted. It does not need to be moved. Nothing was moved: ${detail}`,
+      'sign-first': `The signing key of the case is not finished, or it was removed. Your command was not carried out. ${SIGN_FIRST.en}`,
+      'moved-already': `This case is already in the new storage. There is no need to move it: ${detail}`,
+      'maybe-saved': `An error occurred while saving (${detail}). ${maybeSaved(entry, 'en')}`,
+      'not-passed': `The case does not pass its check. Nothing was moved. case check shows what is wrong: ${detail}`,
+      'not-intact': `The case is not intact (case check failed); nothing was encrypted: ${findingsIn(detail, enSignatureFinding)}`,
       encrypted: `This case is encrypted. This step works only in an opened copy (case open) or, where provided, with the case's key: ${detail}`,
       legacy: `This case still has the older folder layout. It can be checked but no longer extended. Please move it to the new layout first: print-to-pdf case migrate ${detail} <new folder>`,
       'confirm-device': `Please confirm the device's fingerprint with --confirm. Compare it another way first (read it out, on paper): ${detail}`,
@@ -1480,11 +1807,16 @@ const en: CliMessages = {
   plainSignProblem: (reason, detail) =>
     ({
       'weak-passphrase': `The signing passphrase is too short (at least ${detail} characters).`,
-      'wrong-passphrase': `The case's signing key cannot be opened with this passphrase: ${detail}`,
+      'wrong-passphrase': `The case's signing key cannot be opened with this passphrase. The passphrase is wrong or the file is damaged: ${detail}`,
       'no-key': `This case has no signing key. Make one with: print-to-pdf case sign <case> --signing-passphrase keychain:<name> (${detail})`,
       'needs-passphrase': `This case is signed. To move it, please give the passphrase of its signing key: --signing-passphrase keychain:<name> or env:<VARIABLE> (${detail})`,
       'has-key': `This case already has a signing key: ${detail}`,
       damaged: `The case's signing key is damaged or does not belong to the case: ${detail}`,
+      'cut-short': `This case has a key file but no signature. Either signatures were removed, or making the key was cut short. Do not sign it before you have compared it with a trusted copy. Only if the case was surely never signed: put the file aside and run case sign again: ${detail}`,
+      'key-field-removed': `The case has signatures, but case.json names no signing key. The key was probably removed. Nothing was signed. Please compare the case with a trusted copy: ${keyRemoved(detail, 'en')}`,
+      'finish-later': `The signing key is not finished yet. Please delete nothing, not even casekey/signing.age. Run case sign again with the same passphrase; it finishes the key: ${detail}`,
+      'init-cut-short': `Making the case was cut short. It has no event yet. Please make the case anew in a new folder: ${detail}`,
+      'init-key-left': en.signStopped('left', 'case', detail),
     })[reason],
   plainSigned: (fp, seq, created) => `${created ? 'Signing key made. ' : ''}State of the case up to event ${seq} signed.\n        Fingerprint of the case: ${fp}\n        Pass the fingerprint on another way (paper, phone).`,
   caseDeviceAdded: (seq, fp) => `Device registered (event ${seq}, signed). Fingerprint: ${fp}`,
@@ -1500,7 +1832,7 @@ const en: CliMessages = {
   caseStopLeft: (target, left) => `Stopped. For these entries in ${target} it is not sure that the tool made them (made by someone else, changed since, or not readable), so they stay where they are: ${left.join(', ')}. Contents of the case from this run may be there; with case open they are decrypted. The marker .incomplete stays, and every command refuses the folder until you clean it up.`,
   caseOpenMaybeRecorded: (source) => `Stopped. The opening may already be in the log of the encrypted case; no open copy was made. Check with: case check ${source}`,
   chainLeftoversSetAside: (files) => `Not taken into the case: time-stamps or signatures that belong to no line of the chain of custody (left by a run that was stopped). They stay where they are: ${files.join(', ')}`,
-  caseOpenNotRecorded: (why, oldFormat) => oldFormat ? 'WARNING The opening is not in the case log. The format of the case (version 0.18) takes no entries. It cannot be told whether someone exchanged the case. Compare its content with a trusted copy first. Then use "case rekey": it moves the case into the new format and signs what is in it now.' : `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,
+  caseOpenNotRecorded: (why, oldFormat) => oldFormat ? 'WARNING The opening is not in the case log. The format of the case (version 0.18) takes no entries. It cannot be told whether someone exchanged the case. Compare its content with a trusted copy first. Then use "case rekey": it moves the case into the new format and signs what is in it now.' : why.includes(NO_SIGNING_KEY) ? `WARNING The opening is not in the case log. ${en.cryptProblem('not-anchored', NO_SIGNING_KEY)}` : `WARNING The opening could not be written into the case log (${why}). The case was opened anyway. With the case passphrase, the shares or --case-fingerprint it is written.`,
   caseEventNotStamped: 'NOTE    This event of an encrypted case has no time-stamp of its own. The case signature protects it; the time-stamp of the next capture comes after it.',
   rekeyOldNotRecorded: 'NOTE    The old case is older or has no signing key, so the rekeying is not in its log. The new case records it.',
   rekeyOldNotWritable: (dir, code) => `NOTE    The original cannot be written to (${code}): ${dir}. The rekeying is not in its log. The new case is finished and records it.`,
@@ -1525,10 +1857,62 @@ const en: CliMessages = {
         ? `The marker .incomplete stays, and the case commands refuse this folder: ${target}. Remove it yourself before you try again (or only the marker and what the tool put there), or use a new folder.`
         : `Warning: ${marker === 'missing' ? 'the marker .incomplete is missing and could not be made again' : 'it could not be checked whether the marker .incomplete is there'}: ${target}. Do not use this folder as a case, and clean it up yourself before you try again.`,
     ].join(' '),
+  caseLogMissing: 'The case log is missing or empty. Every case has at least the event ‘opened’. Files were probably deleted or not fully copied. Restore the case from a backup.',
+  caseBegun: (step, { signFirst, several }) => {
+    const of = step.part === 'log' ? '' : ` This is about the capture with the identifier ${step.captureId}.`;
+    if (step.part === 'capture') {
+      if (step.empty !== undefined) return `NOTE    Wait one minute first. Adding a capture was interrupted before anything was saved. Run \`case add\` again with this capture only. If you no longer have it, you can delete this empty folder: ${step.empty}.${of}`;
+      const from = step.stored === undefined ? '' : ` If you no longer have the capture folder, use the folder in the storage: ${step.stored}.`;
+      if (several) return `NOTE    Wait one minute first. Several captures are saved, but they are not in the case log. The case log is probably older than the captures. Then restore the case from a backup, or events will be missing. Only if you are sure that adding was interrupted: run \`case add\` again with this capture only.${from}${of}`;
+      return `NOTE    Wait one minute first. A capture is saved, but it is not in the case log. Either adding it was interrupted: then run \`case add\` again with this capture only.${from} Or the case log is older than the capture: then restore the case from a backup, or events will be missing.${of}`;
+    }
+    const next = signFirst ? 'What to do next is said at "Case signature".' : 'The next command that writes to the case log completes the step.';
+    if (step.seq === undefined) return `NOTE    Wait one minute first. A step was interrupted while saving. ${next}${of}`;
+    if (step.part === 'log') return `NOTE    Wait one minute first. A step was interrupted while saving. Event ${step.seq} (${kindOf(CASE_ACTIONS, 'en', step.action)}) is already saved. Do not run that command again, or the event will be in the log twice. ${next}`;
+    return `NOTE    Wait one minute first. Line ${step.seq} of the chain of custody (${kindOf(CUSTODY_ACTIONS, 'en', step.action)}) is already saved. Do not run that command again.${of}`;
+  },
+  caseFilesLost: (captureId) => `The files of the capture with the identifier ${captureId} are missing in the storage. Restore the case from a backup.`,
+  caseRestUnchecked: 'The rest of the case was not checked.',
+  casePartlyChecked: (capture) => `${capture}: This capture was not checked completely.`,
+  caseSignFirst: SIGN_FIRST.en,
+  workFolderLeft: (folder, stored) => `NOTE    ${stored ? 'The step is saved, but a' : 'A'} working folder could not be deleted. Copies of captures may be in it. Delete it when no other command is running: ${folder}`,
+  caseFinishedFirst: (step) => `An interrupted step was completed first: ${step.part === 'log' ? (step.seq === undefined ? 'case log' : `event ${step.seq} (${kindOf(CASE_ACTIONS, 'en', step.action)})`) : step.part === 'custody' && step.seq !== undefined ? `line ${step.seq} of the chain of custody (${kindOf(CUSTODY_ACTIONS, 'en', step.action)}), capture ${step.captureId}` : `capture ${step.captureId}`}.`,
+  caseSigningKeyLinked: 'NOTE    `casekey` is a link to another folder. So the signing key is not in the case, and a copy of the case may lack it. Signing only works while the other folder can be reached. Delete nothing there.',
+  caseSigningKeyFile: (state, unchanged) =>
+    state === 'no-folder'
+      ? 'NOTE    Something that is not a folder lies at `casekey`. No key file can be there, and the case cannot be signed. Put it aside. If the case had a signing key, restore `casekey/signing.age` from a backup.'
+      : state === 'unreadable'
+      ? `NOTE    ${unchanged ? 'The case is unchanged, but the' : 'The'} key file \`casekey/signing.age\` cannot be read. New signatures are not possible without it. Check the read permission, or restore the file from a backup.`
+      : `NOTE    ${unchanged ? 'The case is unchanged, but the' : 'The'} signing key is missing or damaged. New signatures are not possible without it. Restore \`casekey/signing.age\` from a backup.`,
+  caseKeyShares: (search) => [
+    ...search.groups.map((g) => `WARNING This folder holds plain key shares of the encrypted case ${g.caseId} (key ${g.keySha256.slice(0, 8)}…): ${SHARE_COUNT.en(g)} Files: ${g.files.join(', ')}`),
+    ...search.lookalikes.map((f) => `WARNING This file looks like a key share, but its details are not valid: ${f}`),
+    ...(looseShareFiles(search).length === 0 ? [] : [`        Take these files out of the folder: ${looseShareFiles(search).join(', ')}. Keep the shares apart from each other.`]),
+    ...(search.captures.length === 0 ? [] : [`        These captures in the case hold key shares: ${search.captures.join(', ')}. Delete nothing there, that damages the storage. Do not pass this case on.`]),
+    ...rekeyLines(search, 'en'),
+    ...(search.unsearched.length === 0 ? [] : [`NOTE    Not searched for key shares (cannot be read): ${search.unsearched.join(', ')}`]),
+  ],
+  openedKeyShares: (search) => [
+    `WARNING Captures in the opened case hold plain key shares: ${search.captures.join(', ')}. Delete nothing there, that damages the storage. Do not pass the opened case on.`,
+    ...search.groups.map((g) => `        Encrypted case ${g.caseId} (key ${g.keySha256.slice(0, 8)}…): ${SHARE_COUNT.en(g)} Files: ${g.files.join(', ')}. Move the encrypted case ${g.caseId} to new keys with case rekey.`),
+    ...(search.lookalikes.length === 0 ? [] : [`        ${unknownCaseOpened.en(search.lookalikes)}`]),
+    `       ${SHARES_REKEY.en}`,
+  ].join('\n'),
+  stateNotRemembered: (dir) => `WARNING The command worked, but this device did not remember the state of the case: case.json or seal.jsonl is missing or cannot be read (${dir}). Run case check. Otherwise the device may not notice if someone puts back an older version.`,
+  signStopped: (what, making, dir) =>
+    what === 'finish-later'
+      ? en.plainSignProblem('finish-later', dir)
+      : making === 'case'
+        ? what === 'left'
+          ? `Making the case was cut short. It has no event yet. The file casekey/signing.age could not be removed again. Nothing was signed with it. Please make the case anew in a new folder: ${dir}`
+          : en.plainSignProblem('init-cut-short', dir)
+        : what === 'taken-back'
+          ? `Stopped. The case has no new signing key and is as it was before: ${dir}`
+          : `Stopped. The new file casekey/signing.age could not be removed again. Nothing was signed with it. Put the file aside and run case sign again: ${dir}`,
   caseSignatures: (fp, upTo, after) => `Case signature: valid up to event ${upTo}${after > 0 ? `; after that ${after} event(s) without signature (confirm with case sign)` : ''}. Fingerprint ${fp}`,
-  caseSignatureProblem: (text) => `ERROR   Case signature: ${text}`,
+  caseSignatureProblem: (text) => `ERROR   Case signature: ${enSignatureFinding(text)}`,
   storageFinding: (kind, file) => `${kind === 'strange' ? 'storage (OCFL), a file this tool does not write there' : 'storage (OCFL), a file that belongs to no line'}: ${file}`,
-  signatureFinding: (text) => text,
+  signatureFinding: (text) => enSignatureFinding(text),
   caseCheckFailedHint: 'the case does not pass its check (see case check)',
   caseSignatureLeftovers: (n) => `NOTE    ${n} signature file(s) fit no line (for example left over from a stopped run) and are not taken into account.`,
   caseRegisterUnconfirmed: (seqs) => `NOTE    Device register (event ${seqs.join(', ')}) cannot be confirmed by a signature here: the case has no signing key of its own (for example an opened working copy). It is a statement only; the encrypted case is what counts.`,
@@ -1640,7 +2024,7 @@ const en: CliMessages = {
     kind === 'none'
       ? `Note: ${capture} has no chain of custody (older version). The case records only that it was taken in.`
       : `Warning: the chain of custody of ${capture} is damaged. It was not continued; case check reports the capture.`,
-  custodyCaseFailed: (detail) => `Warning: the event is in the chain of custody, but the case log was not updated (${detail}). Check the case with case check.`,
+  custodyCaseFailed: (detail, maybeSaved, why) => `Warning: the event is in the chain of custody, but the case log ${maybeSaved ? 'may not have been' : 'was not'} updated (${why === undefined ? '' : { unreadable: 'cannot be read: ', 'newer-steps': 'newer steps are there: ' }[why]}${detail}). Do not run the command again. Check the case with case check.`,
   receiptRefused: (file) => `The receipt is not written: the file exists already, or it would lie in the capture or case folder (${file}). Nothing was added.`,
   custodyLate: (valid, invalid) => `        Time-stamps added later: ${valid} fitting${invalid === 0 ? '' : `, ${invalid} NOT FITTING`} (they only show the line existed by then)`,
   custodyInfo: (events, stamped, last) =>

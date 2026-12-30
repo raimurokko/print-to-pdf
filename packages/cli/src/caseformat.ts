@@ -60,11 +60,21 @@ export class CryptError extends Error {
   }
 }
 
+/** The line a failed command may have saved already: in the case log, or in the chain of custody of the capture at "capture". */
+export interface MaybeSavedEntry {
+  readonly part: 'log' | 'custody';
+  readonly seq: number;
+  readonly action: string;
+  readonly capture?: string;
+}
+
 /** Why a case operation failed; the message names files, never content. */
 export class CaseError extends Error {
-  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'special-file' | 'storage-findings' | 'move-failed' | 'work-changed' | 'foreign-left' | 'unmarked' | 'marker-unknown';
+  readonly reason: 'not-a-case' | 'exists' | 'broken' | 'bad-capture' | 'not-found' | 'duplicate' | 'no-handover' | 'which-handover' | 'bad-device' | 'confirm-device' | 'legacy' | 'encrypted' | 'incomplete' | 'not-intact' | 'special-file' | 'storage-findings' | 'move-failed' | 'work-changed' | 'foreign-left' | 'unmarked' | 'marker-unknown' | 'key-share' | 'step-damaged' | 'sign-first' | 'moved-already' | 'maybe-saved' | 'not-passed' | 'unreadable' | 'newer-steps' | 'move-encrypted' | 'foreign-entry' | 'not-real' | 'key-share-move';
   /** What a run that failed could not take back (see placeCase). */
   readonly leftOver?: LeftOver;
+  /** What may be saved already (reason "maybe-saved"). */
+  entry?: MaybeSavedEntry;
   constructor(reason: CaseError['reason'], message: string, leftOver?: LeftOver) {
     super(message);
     this.name = 'CaseError';
