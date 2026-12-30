@@ -3,7 +3,8 @@
  *   time-stamp of the log that is no real file is named by whoever reads it,
  *   also if the search for such entries has found nothing.
  *   The same goes for a statement that can no longer be read when it is its
- *   turn, although it could be when the storage was checked.
+ *   turn, although it could be when the storage was checked. And it goes for
+ *   the folder itself, if something else lies in its place.
  * Why: The search runs before the files are read and can miss an entry: the
  *   drive may show another name, or the entry is exchanged in between. If the
  *   reader then keeps quiet, a case passes whose signature nobody checked.
@@ -17,9 +18,9 @@ import './support/ownhome.ts';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, promises, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { LANGS, PASSED, said } from './support/checksaid.ts';
+import { type Lang, LANGS, PASSED, type Said, said } from './support/checksaid.ts';
 import { entriesOf, eventOf, sampleCase, type Sample, saysNotReal } from './support/notreal.ts';
 import { type Layout, LAYOUTS, newPath, NO_LINKS, NO_LOCKING, removeAll, type TestCase } from './support/signing.ts';
 
@@ -54,6 +55,50 @@ async function withoutSearch<T>(work: () => Promise<T>): Promise<T> {
   } finally {
     Object.assign(promises, { readdir, lstat });
     Error.stackTraceLimit = limit;
+    syncBuiltinESMExports();
+  }
+}
+
+/**
+ * What: Does some work while every entry below a folder that cannot be
+ *   reached is "not there", as Windows calls it if a file lies in the place
+ *   of the folder; elsewhere the system says "not a folder". With "locked"
+ *   nothing below is there, and looking at the folder itself fails, too.
+ * Why: "Not there" may stay unsaid for a time-stamp, so the reader must find
+ *   out by itself whether the folder is a real one. This is tried on every
+ *   system, not only on Windows.
+ * Security/quality: What can be reached is answered truly. The caller learns
+ *   how often an entry below, and the folder itself, was refused, so a test
+ *   whose reader is never met cannot pass. Put back whatever happens.
+ */
+async function notThereBelow<T>(folder: string, work: () => Promise<T>, locked = false): Promise<{ readonly result: T; readonly below: number; readonly itself: number }> {
+  const { open, lstat } = promises;
+  let below = 0;
+  let itself = 0;
+  const failed = (code: string): Error => Object.assign(new Error(`${code}: made by the test`), { code });
+  const asked = async <R>(path: string, real: () => Promise<R>): Promise<R> => {
+    if (locked && path === folder) {
+      itself += 1;
+      throw failed('EIO');
+    }
+    if (!path.startsWith(`${folder}${sep}`)) return real();
+    if (locked) {
+      below += 1;
+      throw failed('ENOENT');
+    }
+    return real().catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOTDIR' && error.code !== 'ENOENT') throw error;
+      below += 1;
+      throw failed('ENOENT');
+    });
+  };
+  promises.open = ((...args: Parameters<typeof open>) => asked(String(args[0]), () => open(...args))) as typeof open;
+  promises.lstat = ((...args: Parameters<typeof lstat>) => asked(String(args[0]), () => lstat(...args))) as typeof lstat;
+  syncBuiltinESMExports();
+  try {
+    return { result: await work(), below, itself };
+  } finally {
+    Object.assign(promises, { open, lstat });
     syncBuiltinESMExports();
   }
 }
@@ -148,6 +193,8 @@ describe('a statement of the signature that is no real file', () => {
       renameSync(folder, newPath('away'));
       writeFileSync(folder, 'x');
       await named(c, [folder], alone);
+      // The folder may be judged before anything in it is asked for.
+      await notThereBelow(folder, () => named(c, [folder], alone));
     }
   });
 
@@ -220,16 +267,30 @@ describe('a time-stamp of the log that is no real file, in the older layout', ()
   /** The further stamp of the sample, and the main one of a line that has none. */
   const STAMPS = ['1.2.tsr', '2.tsr'] as const;
 
-  it('is not missed if there is none', LIMIT, async () => {
-    const c = await samples.folder.c.copy();
-    rmSync(c.path('case-log'), { recursive: true });
-    for (const alone of [true, false]) {
-      const ask = (): Promise<{ code: number; text: string }> => said(['case', 'check', c.dir]);
-      const r = await (alone ? withoutSearch(ask) : ask());
-      assert.equal(r.code, 0, r.text);
-      assert.ok(!r.text.includes(c.path('case-log')), r.text);
-    }
-  });
+  for (const [what, gone] of [['all others of a whole case', undefined], ['this one', 'case-log/1.2.tsr'], ['the whole folder', 'case-log']] as const) {
+    it(`is not missed if it is not there: ${what}`, LIMIT, async () => {
+      const c = await samples.folder.c.copy();
+      if (gone !== undefined) rmSync(c.path(gone), { recursive: true });
+      const folder = c.path('case-log');
+      for (const alone of [true, false]) {
+        const ask = async (json: boolean): Promise<Said> => {
+          const work = (): Promise<Said> => said(['case', 'check', c.dir], { json });
+          return alone ? withoutSearch(work) : work();
+        };
+        const plain = await ask(false);
+        const other = await notThereBelow(folder, () => ask(false));
+        assert.ok(other.below > 0, 'a time-stamp that is not there was asked for');
+        assert.equal(other.result.text, plain.text, 'the same is said');
+        assert.equal(plain.code, 0, plain.text);
+        assert.match(plain.text, PASSED);
+        assert.ok(!plain.text.includes(folder), plain.text);
+        for (const r of [await ask(true), (await notThereBelow(folder, () => ask(true))).result]) {
+          const event = eventOf(r);
+          assert.deepEqual([r.code, event['ok'], Object.hasOwn(event, 'notReal'), Object.hasOwn(event, 'unreadable')], [0, true, false, false], r.text);
+        }
+      }
+    });
+  }
 
   for (const [what, { make, skip }] of Object.entries(WRONG)) for (const name of STAMPS) for (const alone of [true, false]) {
     if (name === '2.tsr' && what === 'a link to the moved original') continue;
@@ -248,6 +309,55 @@ describe('a time-stamp of the log that is no real file, in the older layout', ()
       renameSync(folder, newPath('away'));
       writeFileSync(folder, 'x');
       await named(c, [folder], alone);
+    }
+  });
+
+  it('is named by its folder, once, if that is a file and the system says that nothing is there', LIMIT, async () => {
+    for (const alone of [true, false]) {
+      const c = await samples.folder.c.copy();
+      const folder = c.path('case-log');
+      renameSync(folder, newPath('away'));
+      writeFileSync(folder, 'x');
+      const { below } = await notThereBelow(folder, () => named(c, [folder], alone));
+      assert.ok(below > 0, 'a time-stamp was asked for');
+    }
+  });
+
+  for (const target of ['nowhere', 'the moved original'] as const) {
+    it(`is named by its folder, once, if that is a link to ${target}`, { ...LIMIT, skip: NO_LINKS }, async () => {
+      // Most lines of the sample have no time-stamp, so some are not there
+      // behind the link either.
+      for (const alone of [true, false]) {
+        const c = await samples.folder.c.copy();
+        const folder = c.path('case-log');
+        const away = newPath('away');
+        renameSync(folder, away);
+        symlinkSync(target === 'nowhere' ? newPath('nowhere') : away, folder, 'dir');
+        await named(c, [folder], alone);
+      }
+    });
+  }
+
+  it('is called unreadable by its folder, once, if nobody can look at that', LIMIT, async () => {
+    for (const alone of [true, false]) {
+      const c = await samples.folder.c.copy();
+      const folder = c.path('case-log');
+      const ask = async (how: { json?: boolean; lang?: Lang }): Promise<Said> => {
+        const work = (): Promise<Said> => said(['case', 'check', c.dir], how);
+        const { result, below, itself } = await notThereBelow(folder, () => (alone ? withoutSearch(work) : work()), true);
+        assert.ok(below > 0 && itself > 0, 'a time-stamp was asked for, and then the folder');
+        return result;
+      };
+      const json = await ask({ json: true });
+      const event = eventOf(json);
+      assert.deepEqual([json.code, event['ok'], event['unreadable'], Object.hasOwn(event, 'notReal')], [1, false, [folder], false], json.text);
+      for (const lang of LANGS) {
+        const r = await ask({ lang });
+        assert.equal(r.code, 1, r.text);
+        assert.doesNotMatch(r.text, PASSED);
+        assert.equal(r.text.split(folder).length, 2, `the folder is there once: ${r.text}`);
+      }
+      assert.equal((await said(['case', 'check', c.dir])).code, 0, 'whole once it can be looked at');
     }
   });
 

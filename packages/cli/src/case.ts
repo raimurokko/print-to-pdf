@@ -1028,10 +1028,19 @@ export async function checkCase(dir: string, lists?: TrustedLists, expectedFinge
   }
   const unreadable: string[] = [];
   // Only "not there" may stay unsaid. All else is a finding, even if nobody
-  // else saw it; a locked folder is named once, not each file in it.
+  // else saw it; a locked folder is named once, not each file in it. If a
+  // file or a link lies in the place of the folder, Windows calls the files
+  // in it "not there", too; so the folder itself is looked at first.
   const unread = async (path: string, error: unknown): Promise<void> => {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT' || lies(found, path) || lies(unreadable, path)) return;
-    if (error instanceof UnreadableError) unreadable.push(path);
+    if (lies(found, path) || lies(unreadable, path)) return;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      const folder = dirname(path);
+      try {
+        if (!(await lstat(folder)).isDirectory()) found.push(folder);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') unreadable.push(folder);
+      }
+    } else if (error instanceof UnreadableError) unreadable.push(path);
     else (isReadFault(error) ? unreadable : found).push(await lstat(path).then(() => path, () => dirname(path)));
   };
   const stampOf = async (name: string): Promise<Uint8Array | undefined> => {
