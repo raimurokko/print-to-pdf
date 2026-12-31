@@ -640,10 +640,14 @@ describe('a new step on a case with a journal that waits', () => {
       // The journal cannot be read at first, so it is still there when the
       // run comes to its own step.
       let own = false;
+      let failed = 0;
       const ended = await watched(dir, { fault: (s) => {
         if (s.kind === 'data' && s.path !== LOCK) own = true;
-        return !own && s.path === JOURNAL && s.kind === 'read' ? { at: 'before', code: 'EIO' } : undefined;
+        if (own || s.path !== JOURNAL || s.kind !== 'read') return undefined;
+        failed += 1;
+        return { at: 'before', code: 'EIO' };
       } }, () => doStep('reseal', dir));
+      assert.ok(failed > 0, `${strange}: reading the journal was tried`);
       assert.equal(ended.error, undefined, `${strange}: ${String(ended.error)}`);
       assert.equal(readFileSync(outside, 'utf8'), 'not of this case', strange);
       if (strange === 'link') assert.ok(lstatSync(join(dir, first.from)).isSymbolicLink(), 'the link stays');

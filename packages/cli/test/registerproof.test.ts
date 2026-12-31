@@ -22,8 +22,9 @@ import { checkAnyCase, readAnyCase } from '../src/caseops.ts';
 import { pinAt, SIGNATURES, writePin } from '../src/casesign.ts';
 import { createDevice, deviceFingerprint } from '../src/device.ts';
 import { initOcflCase, proveOcflRegister, readOcflCase } from '../src/ocflcase.ts';
-import { createPlainSigningKey, signLogState } from '../src/plainsign.ts';
+import { signLogState } from '../src/plainsign.ts';
 import { run } from '../src/run.ts';
+import { keyWithoutStatement } from './support/plainkey.ts';
 
 let root = '';
 let env: NodeJS.ProcessEnv = {};
@@ -99,7 +100,7 @@ describe('the device register of a signed case', () => {
     // of their own, and then put into the storage.
     const work = layout === 'folder' ? dir : await mkdtemp(join(root, 'signing-'));
     if (layout === 'ocfl') await cp(join(dir, 'case.json'), join(work, 'case.json'));
-    const key = await createPlainSigningKey(work, before.caseId, SP);
+    const key = await keyWithoutStatement(work, before.caseId, SP);
     const caseJson = new Uint8Array(await readFile(join(work, 'case.json')));
     await signLogState(work, before.caseId, lines, caseJson, key.secretKey, new Date().toISOString(), purpose);
     if (layout === 'folder') await appendFile(join(dir, 'case-log.jsonl'), `${next.line}\n`);

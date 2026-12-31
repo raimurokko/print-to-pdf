@@ -12,9 +12,10 @@
 import { displaySelector, SelectorError, type Locale } from '@print-to-pdf/core';
 import { changeSelectors } from './caseselectors.ts';
 import { writeCaseReport } from './casereport.ts';
-import { collectionMessages } from './collectionmessages.ts';
+import { type CollectionMessages, collectionMessages } from './collectionmessages.ts';
 import type { Proxy } from './netpath.ts';
 import { CollectionIndex, loadCollection, plainMarked, SearchError } from './search.ts';
+import { shownMessages } from './showntext.ts';
 import type { TrustedLists } from './trustedlist.ts';
 import type { Validator } from './validate.ts';
 
@@ -35,8 +36,7 @@ const USAGE = 2;
  * Why: One place for the wording of search, selector and report problems.
  * Security/quality: Only the error's reason and a short detail are shown.
  */
-function known(error: unknown, locale: Locale): string | undefined {
-  const t = collectionMessages(locale);
+function known(error: unknown, t: CollectionMessages): string | undefined {
   if (error instanceof SearchError) return t.problem(error.reason, error.message);
   if (error instanceof SelectorError) return t.badQuery(error.reason, error.message);
   return undefined;
@@ -48,7 +48,7 @@ function known(error: unknown, locale: Locale): string | undefined {
  * Security/quality: The index lives in memory and is always closed.
  */
 export async function runSearch(search: { readonly query: string; readonly paths: readonly string[]; readonly limit: number }, defaultPaths: readonly string[], locale: Locale, io: CommandIo): Promise<number> {
-  const t = collectionMessages(locale);
+  const { messages: t, original } = shownMessages(collectionMessages(locale));
   const paths = search.paths.length > 0 ? search.paths : defaultPaths;
   try {
     const collection = await loadCollection(paths);
@@ -86,10 +86,10 @@ export async function runSearch(search: { readonly query: string; readonly paths
       index.close();
     }
   } catch (error) {
-    const text = known(error, locale);
+    const text = known(error, t);
     if (text === undefined) throw error;
     io.err(text);
-    io.emit('error', { code: 'usage', message: text });
+    io.emit('error', { code: 'usage', message: original(text) });
     return USAGE;
   }
 }
@@ -101,7 +101,7 @@ export async function runSearch(search: { readonly query: string; readonly paths
  *   private file, written in one step).
  */
 export async function runCaseSelectors(dir: string, action: 'list' | 'add' | 'remove', values: readonly string[], locale: Locale, io: CommandIo): Promise<number> {
-  const t = collectionMessages(locale);
+  const { messages: t, original } = shownMessages(collectionMessages(locale));
   try {
     const r = await changeSelectors(dir, action, values);
     if (r.added !== undefined) io.out(t.selectorsAdded(r.added.length));
@@ -121,10 +121,10 @@ export async function runCaseSelectors(dir: string, action: 'list' | 'add' | 're
     });
     return (r.unknown ?? []).length > 0 ? SOME_FAILED : OK;
   } catch (error) {
-    const text = known(error, locale);
+    const text = known(error, t);
     if (text === undefined) throw error;
     io.err(text);
-    io.emit('error', { code: 'usage', message: text });
+    io.emit('error', { code: 'usage', message: original(text) });
     return USAGE;
   }
 }
@@ -136,7 +136,7 @@ export async function runCaseSelectors(dir: string, action: 'list' | 'add' | 're
  *   the findings on the cover), but the exit code says it failed.
  */
 export async function runCaseReport(dir: string, options: { readonly locale: Locale; readonly validator: Validator; readonly out?: string; readonly chromePath?: string; readonly proxy?: Proxy; readonly lists?: TrustedLists }, io: CommandIo): Promise<number> {
-  const t = collectionMessages(options.locale);
+  const { messages: t, original } = shownMessages(collectionMessages(options.locale));
   try {
     const r = await writeCaseReport(dir, options);
     io.out(t.reportWritten(r.file, r.members, r.sha256));
@@ -145,10 +145,10 @@ export async function runCaseReport(dir: string, options: { readonly locale: Loc
     io.emit('case', { action: 'report', file: r.file, sha256: r.sha256, members: r.members, checkOk: r.checkOk, selectorHits: r.selectorHits, pdfa: r.pdfa });
     return r.checkOk ? OK : SOME_FAILED;
   } catch (error) {
-    const text = known(error, options.locale) ?? (/chrome|browser|executable/iu.test((error as Error).message) ? t.reportNeedsChrome((error as Error).message) : undefined);
+    const text = known(error, t) ?? (/chrome|browser|executable/iu.test((error as Error).message) ? collectionMessages(options.locale).reportNeedsChrome((error as Error).message) : undefined);
     if (text === undefined) throw error;
     io.err(text);
-    io.emit('error', { code: 'usage', message: text });
+    io.emit('error', { code: 'usage', message: original(text) });
     return USAGE;
   }
 }

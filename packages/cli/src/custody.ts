@@ -39,10 +39,13 @@ import {
   type LineRef,
   type PerformerRole,
 } from '@print-to-pdf/core';
+import { refuseNotReal } from './caseentries.ts';
 import { openCapture } from './check.ts';
 import { CaseStore, chainLinePath, deviceFiles, isOcflCase, stampFiles } from './casestore.ts';
-import { assertNoStorageOddities, readOcflCase } from './ocflcase.ts';
+import { CaseError } from './caseformat.ts';
+import { assertNoStorageOddities, finishCapture, lineMaybeSaved, readForWriting, readOcflCase } from './ocflcase.ts';
 import { activeDevice, withLineSignature } from './device.ts';
+import { readFollowed, readPlainText } from './plainfile.ts';
 
 /**
  * Gets checked RFC 3161 time-stamps over the bytes of one line: the main
@@ -140,8 +143,10 @@ interface Chain {
  * Security/quality: The chain must belong to this capture and be intact;
  *   anything else is refused before a byte is written.
  */
-async function readChain(capturePath: string): Promise<Chain> {
-  const caseChain = await readCaseChain(capturePath);
+async function readChain(capturePath: string, writing = false): Promise<Chain> {
+  // In a case nothing may lie behind a link; a loose capture is the user's.
+  await refuseNotReal(dirname(capturePath));
+  const caseChain = await readCaseChain(capturePath, writing);
   if (caseChain !== undefined) return caseChain;
   const source = await openCapture(capturePath);
   const id = source.id ?? basename(capturePath);
@@ -149,7 +154,7 @@ async function readChain(capturePath: string): Promise<Chain> {
   const file = join(side, custodyFileName(id));
   const manifest = await source.read(MANIFEST_NAME);
   if (manifest === undefined) throw new CustodyError('no-manifest', MANIFEST_NAME);
-  const text = await readFile(file, 'utf8').catch(() => undefined);
+  const text = await readFollowed(file).then((b) => Buffer.from(b).toString('utf8'), () => undefined);
   if (text === undefined) throw new CustodyError('no-chain', file);
   const parsed = JSON.parse(new TextDecoder().decode(manifest)) as { captureId?: unknown };
   const captureId = typeof parsed.captureId === 'string' ? parsed.captureId : '';
@@ -177,18 +182,22 @@ async function readChain(capturePath: string): Promise<Chain> {
  *   work on captures inside a case without a separate way to name them.
  * Security/quality: Only when the parent folder is a case stored in OCFL
  *   and its log lists the folder as a member; the chain comes from the
- *   member's object (digest-checked) and must be intact.
+ *   member's object (digest-checked) and must be intact. Only before
+ *   writing is a step that a stopped run left begun finished first; one of
+ *   this capture that cannot be finished is refused here, before a time-stamp
+ *   is asked for.
  */
-async function readCaseChain(capturePath: string): Promise<Chain | undefined> {
+async function readCaseChain(capturePath: string, writing: boolean): Promise<Chain | undefined> {
   const side = dirname(capturePath);
   if (!(await isOcflCase(side))) return undefined;
   // Read like any case: one still being written (or a working folder of a
   // move) is refused, also for listing.
-  const store = (await readOcflCase(side)).store;
+  const store = (await (writing ? readForWriting : readOcflCase)(side)).store;
   const log = await store.log();
   const members = (await checkCaseLog(log.lines.join('\n'), store.info.caseId)).members;
   const member = members.find((m) => m.folder === basename(capturePath));
   if (member === undefined) return undefined;
+  if (writing) await finishCapture(store, member.captureId);
   const source = await store.captureSource(member);
   const manifest = await source.read(MANIFEST_NAME);
   if (manifest === undefined) throw new CustodyError('no-manifest', MANIFEST_NAME);
@@ -235,7 +244,7 @@ async function chainFile(chain: Chain, name: string): Promise<Uint8Array | undef
     const source = await chain.inCase.store.captureSource({ captureId: chain.inCase.captureId, folder: chain.id, manifestSha256: chain.manifestSha256 });
     return source.side?.(`${custodyStampFolder(chain.id)}/${name}`);
   }
-  return readFile(join(chain.side, custodyStampFolder(chain.id), name)).then((b) => new Uint8Array(b), () => undefined);
+  return readFollowed(join(chain.side, custodyStampFolder(chain.id), name)).catch(() => undefined);
 }
 
 /**
@@ -257,7 +266,7 @@ async function writeChainLine(chain: Chain, seq: number, line: string, got: Awai
     for (const [k, v] of stampFiles('custody/', seq, got)) files.set(k, v);
     // Only on the version this chain was read at: a run that wrote in
     // between makes this step fail instead of replacing its line.
-    await chain.inCase.store.commitCapture(chain.inCase.captureId, files, now, chain.inCase.cursor.head);
+    await chain.inCase.store.commitCapture(chain.inCase.captureId, files, now, chain.inCase.cursor.head).catch((error: unknown) => lineMaybeSaved(error, { part: 'custody', seq, action: (JSON.parse(line) as CustodyEvent).action, capture: join(chain.side, chain.id) }));
     chain.inCase.cursor.head = followingVersion(chain.inCase.cursor.head);
     return got !== undefined;
   }
@@ -352,6 +361,10 @@ export interface CustodyAdded {
   readonly caseEvent?: { readonly seq: number; readonly stampedAt?: Date; readonly stampFailed?: true };
   /** Set when the capture lies in a case but its log could not be updated. */
   readonly caseFailed?: string;
+  /** Set with "caseFailed" if that is only a path: what is wrong there. No advice to run the command again belongs to it, as the line is saved. */
+  readonly caseFailedWhy?: 'unreadable' | 'newer-steps';
+  /** Set with "caseFailed" if the log may hold the new head after all. */
+  readonly caseMaybeSaved?: true;
 }
 
 /** Hook that records the chain's new head in the case around the capture. */
@@ -366,7 +379,7 @@ export type CaseHeadRecorder = (caseDir: string, captureId: string, head: LineRe
  *   recorded there too (a failure there is reported, the event stays).
  */
 export async function addCustodyEvent(capturePath: string, request: CustodyRequest, now: Date = new Date(), stamp?: LineStamper, recordHead?: CaseHeadRecorder): Promise<CustodyAdded> {
-  const chain = await readChain(capturePath);
+  const chain = await readChain(capturePath, true);
   const answers = request.action === 'received' ? handoverFor(chain, request.answers) : undefined;
   const result = await resultOf(request);
   const line = await nextCustodyLine(chain.lines[chain.lines.length - 1], {
@@ -395,11 +408,15 @@ export async function addCustodyEvent(capturePath: string, request: CustodyReque
   // reported, never hidden.
   let caseEvent: Awaited<ReturnType<CaseHeadRecorder>>;
   let caseFailed: string | undefined;
+  let caseFailedWhy: CustodyAdded['caseFailedWhy'];
+  let caseMaybeSaved = false;
   if (recordHead !== undefined) {
     try {
       caseEvent = await recordHead(chain.side, chain.captureId, { seq: added.seq, sha256: added.sha256 }, now, stamp);
     } catch (error) {
       caseFailed = (error as Error).message;
+      if (error instanceof CaseError && (error.reason === 'unreadable' || error.reason === 'newer-steps')) caseFailedWhy = error.reason;
+      caseMaybeSaved = error instanceof CaseError && error.reason === 'maybe-saved';
     }
   }
   return {
@@ -410,6 +427,8 @@ export async function addCustodyEvent(capturePath: string, request: CustodyReque
     ...(stampFailed ? { stampFailed: true as const } : {}),
     ...(caseEvent === undefined ? {} : { caseEvent }),
     ...(caseFailed === undefined ? {} : { caseFailed }),
+    ...(caseFailedWhy === undefined ? {} : { caseFailedWhy }),
+    ...(caseMaybeSaved ? { caseMaybeSaved } : {}),
   };
 }
 
@@ -420,7 +439,7 @@ export async function addCustodyEvent(capturePath: string, request: CustodyReque
  *   case code checks the log fully before writing.
  */
 export async function isPlainCase(dir: string): Promise<boolean> {
-  const info = await readFile(join(dir, CASE_FILE), 'utf8').then((t) => JSON.parse(t) as { schema?: unknown; encrypted?: unknown }, () => undefined);
+  const info = await readPlainText(join(dir, CASE_FILE)).then((t) => JSON.parse(t) as { schema?: unknown; encrypted?: unknown }, () => undefined);
   if (info?.schema !== 'print-to-pdf/case' || info.encrypted !== undefined) return false;
   return stat(join(dir, CASE_LOG_FILE)).then((s) => s.isFile(), () => false);
 }
@@ -510,7 +529,7 @@ export async function listCustody(capturePath: string): Promise<{ file: string; 
  *   a stamp is later than the event itself.
  */
 export async function stampMissing(capturePath: string, stamp: LineStamper, now: Date = new Date()): Promise<{ stamped: number[]; failed: number[] }> {
-  const chain = await readChain(capturePath);
+  const chain = await readChain(capturePath, true);
   const stamped: number[] = [];
   const failed: number[] = [];
   for (const [i, line] of chain.lines.entries()) {

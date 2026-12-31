@@ -19,12 +19,13 @@
  *     skipped.
  */
 
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { custodyFileName, custodyStampFolder, headFiles, isBundleFolderName, MAX_EVENT_STAMPS, ocflDigest, type CaseMember, type OcflInventory } from '@print-to-pdf/core';
+import { CaseError } from './caseformat.ts';
 import type { CaptureSource, SideReader } from './check.ts';
 import { activeDevice, deviceRecordName, lineSignatureName, signLine } from './device.ts';
-import { addVersion, OCFL_FOLDER, OcflError, readHeadFile, readObject, STAGING_FOLDER } from './ocfl.ts';
+import { addVersion, DamagedStepError, finishVersion, NewerStepsError, OCFL_FOLDER, OcflError, readHeadFile, readObject, STAGING_FOLDER, UnreadableError, type VersionSteps } from './ocfl.ts';
+import { readPlainText } from './plainfile.ts';
 
 /** Value of "layout" in case.json for cases stored in OCFL. */
 export const OCFL_LAYOUT = 'ocfl-1.1';
@@ -77,7 +78,7 @@ export function objectId(uuid: string): string {
  */
 export async function isOcflCase(dir: string): Promise<boolean> {
   try {
-    const info = JSON.parse(await readFile(join(dir, 'case.json'), 'utf8')) as { layout?: unknown };
+    const info = JSON.parse(await readPlainText(join(dir, 'case.json'))) as { layout?: unknown };
     return info.layout === OCFL_LAYOUT;
   } catch {
     return false;
@@ -156,6 +157,24 @@ export function deviceFiles(prefix: string, seq: number, line: string): Map<stri
   return out;
 }
 
+/**
+ * What: Runs a step on the storage and gives three errors the case's own
+ *   reason: a begun step that is not whole ("step-damaged"), a root inventory
+ *   further behind ("newer-steps"), and what cannot be read ("unreadable").
+ * Why: Each needs other advice: a backup, waiting for a sync, or a look at
+ *   the read rights.
+ * Security/quality: Every other error passes unchanged.
+ */
+async function namingDamage<T>(step: Promise<T>): Promise<T> {
+  try {
+    return await step;
+  } catch (error) {
+    if (error instanceof DamagedStepError) throw new CaseError('step-damaged', error.message);
+    if (error instanceof NewerStepsError) throw new CaseError('newer-steps', error.folder);
+    throw error instanceof UnreadableError ? new CaseError('unreadable', error.path) : error;
+  }
+}
+
 /** An opened case store. */
 export class CaseStore {
   readonly dir: string;
@@ -176,7 +195,7 @@ export class CaseStore {
    * Security/quality: case.json must name the OCFL layout and two UUIDs.
    */
   static async open(dir: string): Promise<CaseStore> {
-    const info = JSON.parse(await readFile(join(dir, 'case.json'), 'utf8')) as Partial<StoredCaseInfo>;
+    const info = JSON.parse(await readPlainText(join(dir, 'case.json'))) as Partial<StoredCaseInfo>;
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
     if (info.layout !== OCFL_LAYOUT || typeof info.caseId !== 'string' || !uuid.test(info.caseId) || typeof info.logObject !== 'string' || !uuid.test(info.logObject)) throw new OcflError(`${dir}: not a case stored in OCFL`);
     return new CaseStore(dir, { caseId: info.caseId, layout: OCFL_LAYOUT, logObject: info.logObject });
@@ -212,11 +231,21 @@ export class CaseStore {
    * What: Adds one step to the case log's object.
    * Why: Each case log line, with its stamps, signatures and statement, is
    *   one version, so all of it appears at once.
-   * Security/quality: See addVersion.
+   * Security/quality: See addVersion and VersionSteps.
    */
-  async commitLog(files: ReadonlyMap<string, Uint8Array>, now: Date, expectHead?: string | null): Promise<void> {
+  async commitLog(files: ReadonlyMap<string, Uint8Array>, now: Date, expectHead?: string | null, steps?: VersionSteps): Promise<void> {
     for (const p of files.keys()) if (!isLogObjectPath(p)) throw new OcflError(`not a case log file: ${p}`);
-    await addVersion(this.root, objectId(this.info.logObject), files, now, this.staging, expectHead);
+    await namingDamage(addVersion(this.root, objectId(this.info.logObject), files, now, this.staging, expectHead, steps));
+  }
+
+  /**
+   * What: Finishes what a stopped run left begun in the case log, or in the
+   *   object of a capture.
+   * Why: Every step that writes must see all that is already stored.
+   * Security/quality: See finishVersion; writes nothing if nothing is begun.
+   */
+  async finish(captureId?: string): Promise<boolean> {
+    return namingDamage(finishVersion(this.root, objectId(captureId ?? this.info.logObject), this.staging));
   }
 
   /**
@@ -234,7 +263,7 @@ export class CaseStore {
    * Security/quality: See addVersion.
    */
   async commitCapture(captureId: string, files: ReadonlyMap<string, Uint8Array>, now: Date, expectHead?: string | null): Promise<void> {
-    await addVersion(this.root, objectId(captureId), files, now, this.staging, expectHead);
+    await namingDamage(addVersion(this.root, objectId(captureId), files, now, this.staging, expectHead));
   }
 
   /**

@@ -17,6 +17,7 @@ import { CASE_FILE } from '@print-to-pdf/core';
 import { fileKeyOf, joinKeys, KeyError, openWithKey, parseSecret, type Envelope, type OpeningKeys } from './casekeys.ts';
 import { fingerprintOf, normaliseFingerprint, publicKeyOfSecret, recipientHashes, type SigningInfo, type SigningSecret, type Snapshot } from './casesign.ts';
 import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, CryptError, OWN_KEY_SCHEMA, SHARES, SIGNING_AGE, type Share, envelopeName, sha } from './caseformat.ts';
+import { readPlainText } from './plainfile.ts';
 
 /** Runs the age program to decrypt with a plugin identity file. */
 export async function ageProgram(data: Uint8Array, identityFile: string): Promise<Uint8Array> {
@@ -162,7 +163,7 @@ export async function openingKeysWithOwn(dir: string, caseId: string, keys: Case
     }
   }
   const personal: OpeningKeys = joinKeys({ pqIdentities: keys.identities ?? [], mceSecretKeys: keys.mceSecretKeys ?? [] }, external === undefined ? {} : { pqExternal: external });
-  const info = await readFile(join(dir, CASE_FILE), 'utf8').then((t) => JSON.parse(t) as { encrypted?: { shares?: { k?: number } } }, () => undefined);
+  const info = await readPlainText(join(dir, CASE_FILE)).then((t) => JSON.parse(t) as { encrypted?: { shares?: { k?: number } } }, () => undefined);
   const k = info?.encrypted?.shares?.k;
   const sealed = k === undefined ? [] : await holderShares(dir, personal, env);
   const allShares = [...(keys.shares ?? []), ...sealed];

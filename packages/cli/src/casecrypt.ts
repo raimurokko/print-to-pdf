@@ -48,13 +48,14 @@ import type { TrustedLists } from './trustedlist.ts';
 import { openZip } from './zip.ts';
 import { CASEKEY_PASS, CASE_RECIPIENT, type CaseKeyShare, type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, INFO_AGE, ITEMS, KEYS, KEY_FOLDERS, LOG_AGE, LOG_DIR, LOG_SIGNATURES_AGE, MIN_PASSPHRASE, OWN_KEY_SCHEMA, PASS_AGE, RECIPIENTS, SEAL_FILE, SEAL_STAMPS, SELECTORS_AGE, SELECTORS_PLAIN, SHARES, SIGNING_AGE, type SealLine, envelopeName, isKeyFile, nonce, sealLine, sha, linesOf } from './caseformat.ts';
 import { lookTwice, preparedStep, replaceSeal, signedStep, stagedStep, withCaseLock } from './casejournal.ts';
+import { readPlainText } from './plainfile.ts';
 import { ageProgram, downgradeError, ownKeyOf, resolveKeys, sharedIdentity, trustedSigning } from './casekeyring.ts';
 import { checkSeal, type SealCheck, inspectCase, leftovers, unlistedFiles, type CaseInfo, type Inspected } from './caseseal.ts';
 
 // The public interface stays here; parts live in their own modules.
 export { type CaseKeys, type ConfirmedCapture, CryptError, type EncryptOptions, FORMAT_V2, MIN_PASSPHRASE, SEAL_FILE, SEAL_STAMPS, type SealLine, recipientKind } from './caseformat.ts';
 export { finishInterrupted, lookTwice, type StepReport, type StepWait } from './casejournal.ts';
-export { type SealCheck, checkSeal, hasEncryptedFiles, isEncryptedCase } from './caseseal.ts';
+export { type SealCheck, checkSeal, encryptedFilesIn, hasEncryptedFiles, isEncryptedCase } from './caseseal.ts';
 
 /**
  * What: Checks that a selector list belongs to the given case.
@@ -1954,7 +1955,7 @@ async function destroyUnlocked(
   options: { readonly confirm: string; readonly note?: string; readonly stamp?: (line: Uint8Array) => Promise<{ readonly response: Uint8Array; readonly genTime: Date } | undefined>; readonly lists?: TrustedLists; readonly fingerprint?: string; readonly forceUnsigned?: boolean },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ destroyed: number; seq: number; resumed?: true; stampedAt?: Date; stampFailed?: true; unsigned?: string }> {
-  const info = JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as CaseInfo;
+  const info = JSON.parse(await readPlainText(join(dir, CASE_FILE))) as CaseInfo;
   if (info.encrypted === undefined) throw new CryptError('not-encrypted', dir);
   if (info.encrypted.format !== FORMAT_V2) throw new CryptError('old-format', dir);
   if (options.confirm !== info.caseId) throw new CryptError('not-confirmed', info.caseId);

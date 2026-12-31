@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { CASE_FILE, caseRoot } from '@print-to-pdf/core';
 import { checkSignatures, SIGNATURES, STAMP_NAME, takeSnapshot, type SignatureCheck, type SigningInfo, type Snapshot } from './casesign.ts';
 import { readJournal } from './casepending.ts';
+import { readPlainText } from './plainfile.ts';
 import { refuseIncomplete } from './caseplace.ts';
 import { verifyTimeStamp } from './timestamp.ts';
 import type { TrustedLists } from './trustedlist.ts';
@@ -52,14 +53,31 @@ export interface SealCheck {
  *   folder.
  */
 export async function hasEncryptedFiles(dir: string): Promise<boolean> {
-  for (const name of [SEAL_FILE, INFO_AGE, LOG_AGE, KEYS, RECIPIENTS]) if (await stat(join(dir, name)).then(() => true, () => false)) return true;
-  return false;
+  return (await encryptedFilesIn(dir)).length > 0;
+}
+
+/**
+ * What: The names of the entries that only an encrypted case has, as they
+ *   are written on the disk.
+ * Why: If such an entry lies in a plain case by accident, the user must know
+ *   which one it is. Some disks take "Keys" for "keys".
+ * Security/quality: Read-only. An entry counts even if the folder cannot be
+ *   listed; then the name asked for is given.
+ */
+export async function encryptedFilesIn(dir: string): Promise<string[]> {
+  const onDisk = await readdir(dir).catch((): string[] => []);
+  const found: string[] = [];
+  for (const name of [SEAL_FILE, INFO_AGE, LOG_AGE, KEYS, RECIPIENTS]) {
+    if (!(await stat(join(dir, name)).then(() => true, () => false))) continue;
+    found.push(onDisk.includes(name) ? name : (onDisk.find((n) => n.toLowerCase() === name) ?? name));
+  }
+  return found;
 }
 
 /** True if the folder holds an encrypted case. */
 export async function isEncryptedCase(dir: string): Promise<boolean> {
   try {
-    return (JSON.parse(await readFile(join(dir, CASE_FILE), 'utf8')) as { encrypted?: unknown }).encrypted !== undefined;
+    return (JSON.parse(await readPlainText(join(dir, CASE_FILE))) as { encrypted?: unknown }).encrypted !== undefined;
   } catch {
     return false;
   }
@@ -333,7 +351,7 @@ async function checkSealed(dir: string, lists: TrustedLists | undefined, fingerp
  */
 export async function unlistedFiles(dir: string, files: Readonly<Record<string, string>>): Promise<string[]> {
   const out: string[] = [];
-  for (const folder of [ITEMS, LOG_DIR, KEYS, 'casekey']) {
+  for (const folder of [ITEMS, LOG_DIR, ...KEY_FOLDERS]) {
     for (const n of await readdir(join(dir, folder)).catch(() => [] as string[])) if (!n.startsWith('.') && files[`${folder}/${n}`] === undefined) out.push(`${folder}/${n}`);
   }
   return out;

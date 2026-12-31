@@ -43,9 +43,13 @@ import {
 } from '@print-to-pdf/core';
 import { launchChrome } from './browser.ts';
 import type { Proxy } from './netpath.ts';
+import { notRealEntries } from './caseentries.ts';
 import { checkAnyCase, readAnyCase, type AnyCaseState } from './caseops.ts';
+import { isOcflCase } from './casestore.ts';
 import { deviceFingerprint } from './device.ts';
+import { linesNotReal } from './ocflcase.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
+import { UnreadableError } from './ocfl.ts';
 import { settle } from './pdfa.ts';
 import { CollectionIndex, loadCollection, SearchError } from './search.ts';
 import type { TrustedLists } from './trustedlist.ts';
@@ -53,8 +57,8 @@ import type { Validator } from './validate.ts';
 
 /** Labels of the check findings printed on the cover. */
 const FINDINGS: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
-  de: { incomplete: 'Die Akte wurde nicht fertig geschrieben (Markierung .incomplete); sie zählt nicht als Akte', strange: 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt', orphan: 'Ablage (OCFL), Datei, die zu keiner Zeile gehört', storage: 'Ablage (OCFL)', log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll', extraStamps: 'ungültige weitere Zeitstempel im Protokoll', chainStamps: 'weitere oder nachträgliche Zeitstempel in Verwahrketten passen nicht zu ihrer Zeile', custody: 'Verwahrkette passt nicht mehr zum Protokoll (gekürzt oder geändert)', handover: 'Übergabe ohne Empfang', role: 'Rolle nicht zugewiesen', noActor: 'Rolle ohne genannte Person', device: 'Gerätesignatur zählt nicht', signature: 'Signatur der Akte', fingerprint: 'Fingerabdruck der Akte weicht ab: erwartet', found: 'gefunden', unregistered: 'Gerät signiert, steht aber nicht im Register (Hinweis)', unconfirmed: 'Geräte-Register nicht durch eine Signatur der Akte bestätigt (Hinweis, z. B. geöffnete Arbeitskopie)' },
-  en: { incomplete: 'The case was not written completely (marker .incomplete); it does not count as a case', strange: 'storage (OCFL), a file this tool does not write there', orphan: 'storage (OCFL), a file that belongs to no line', storage: 'storage (OCFL)', log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid', extraStamps: 'further time-stamps in the log not valid', chainStamps: 'extra or later time-stamps in chains of custody do not fit their line', custody: 'chain of custody no longer matches the log (cut back or changed)', handover: 'hand-over not yet received', role: 'role not assigned', noActor: 'role without a named person', device: 'device signature does not count', signature: 'signature of the case', fingerprint: 'fingerprint of the case differs: expected', found: 'found', unregistered: 'device signs but is not in the register (hint)', unconfirmed: 'device register not confirmed by a signature of the case (hint, e.g. an opened working copy)' },
+  de: { notReal: 'Link, Sonderdatei oder falsche Art von Eintrag', logMissing: 'Das Protokoll der Akte fehlt oder ist leer', incomplete: 'Die Akte wurde nicht fertig geschrieben (Markierung .incomplete); sie zählt nicht als Akte', strange: 'Ablage (OCFL), Datei, die dieses Werkzeug dort nicht schreibt', orphan: 'Ablage (OCFL), Datei, die zu keiner Zeile gehört', storage: 'Ablage (OCFL)', log: 'Protokoll', missing: 'fehlt ohne Austragung', unlisted: 'liegt in der Akte, ist aber nicht aufgenommen', changed: 'Manifest geändert', invalid: 'Beleg-Prüfung nicht bestanden', stamps: 'ungültige Zeitstempel im Protokoll', extraStamps: 'ungültige weitere Zeitstempel im Protokoll', chainStamps: 'weitere oder nachträgliche Zeitstempel in Verwahrketten passen nicht zu ihrer Zeile', custody: 'Verwahrkette passt nicht mehr zum Protokoll (gekürzt oder geändert)', handover: 'Übergabe ohne Empfang', role: 'Rolle nicht zugewiesen', noActor: 'Rolle ohne genannte Person', device: 'Gerätesignatur zählt nicht', signature: 'Signatur der Akte', fingerprint: 'Fingerabdruck der Akte weicht ab: erwartet', found: 'gefunden', unregistered: 'Gerät signiert, steht aber nicht im Register (Hinweis)', unconfirmed: 'Geräte-Register nicht durch eine Signatur der Akte bestätigt (Hinweis, z. B. geöffnete Arbeitskopie)' },
+  en: { notReal: 'link, special file or wrong kind of entry', logMissing: 'The case log is missing or empty', incomplete: 'The case was not written completely (marker .incomplete); it does not count as a case', strange: 'storage (OCFL), a file this tool does not write there', orphan: 'storage (OCFL), a file that belongs to no line', storage: 'storage (OCFL)', log: 'log', missing: 'missing without removal', unlisted: 'lies in the case but was never added', changed: 'manifest changed', invalid: 'capture check failed', stamps: 'time-stamps in the log not valid', extraStamps: 'further time-stamps in the log not valid', chainStamps: 'extra or later time-stamps in chains of custody do not fit their line', custody: 'chain of custody no longer matches the log (cut back or changed)', handover: 'hand-over not yet received', role: 'role not assigned', noActor: 'role without a named person', device: 'device signature does not count', signature: 'signature of the case', fingerprint: 'fingerprint of the case differs: expected', found: 'found', unregistered: 'device signs but is not in the register (hint)', unconfirmed: 'device register not confirmed by a signature of the case (hint, e.g. an opened working copy)' },
 };
 
 /** Result of writing a case report. */
@@ -119,16 +123,21 @@ async function printHtml(html: string, frame: { header: string; footer: string }
  */
 export async function caseReportInput(dir: string, options: { readonly locale: Locale; readonly lists?: TrustedLists; readonly now?: Date }): Promise<CaseReportInput> {
   if ((await isEncryptedCase(dir)) || (await hasEncryptedFiles(dir))) throw new SearchError('encrypted', dir);
+  const found = await notRealEntries(dir);
   let state: AnyCaseState;
   try {
-    state = await readAnyCase(dir);
+    state = await readAnyCase(dir, { evenNotReal: true });
   } catch (error) {
+    if (found.length > 0) throw new SearchError('not-real', found.join(', '));
     throw new SearchError('broken-case', (error as Error).message);
   }
   const lists = options.lists;
   const check = await checkAnyCase(dir, lists);
+  // The log itself lies behind a link: there is nothing sure to report.
+  if (found.length > 0 && (await isOcflCase(dir)) && (await linesNotReal(dir, found))) throw new SearchError('not-real', found.join(', '));
+  if (check.notReal !== undefined && check.restUnchecked === true) throw new SearchError('not-real', check.notReal.join(', '));
   const anchors = lists === undefined ? undefined : (chain: Parameters<TrustedLists['anchors']>[0]) => lists.anchors(chain);
-  const collection = await loadCollection([dir], { withStamps: true, ...(anchors === undefined ? {} : { anchors }) });
+  const collection = await loadCollection([dir], { withStamps: true, evenNotReal: true, ...(anchors === undefined ? {} : { anchors }) });
   const label = FINDINGS[options.locale];
   // Folder of each capture by its identifier, so events that name only the
   // identifier (a continued chain of custody) still show which capture.
@@ -144,6 +153,9 @@ export async function caseReportInput(dir: string, options: { readonly locale: L
     if (d !== undefined) deviceNames.set(d.deviceId, `${d.label === undefined ? '' : `${d.label} `}(${deviceFingerprint(d)})`);
   }
   const problems = [
+    ...(check.notReal ?? []).map((p) => `${label['notReal']}: ${p}`),
+    ...(check.storage === undefined ? (check.unreadable ?? []) : []).map((p) => `${label['log']}: ${new UnreadableError(p).message}`),
+    ...(check.logMissing === true ? [label['logMissing'] as string] : []),
     ...(check.problem === undefined ? [] : [`${label['log']}: ${check.problem}`]),
     ...check.missing.map((f) => `${f}: ${label['missing']}`),
     ...check.unlisted.map((f) => `${f}: ${label['unlisted']}`),

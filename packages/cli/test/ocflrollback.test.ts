@@ -400,9 +400,13 @@ describe('a move that fails at one step takes back everything', () => {
     await writeFile(join(broken, member, file), '{"changed":true}');
     for (const userMade of [false, true]) {
       const t = await target(`refused-source-${userMade ? 'user' : 'new'}`, userMade);
-      const claim = await claimCaseTarget(t);
-      await assert.rejects(importLegacyCase(broken, t, { claimed: claim }), (e: unknown) => (e as { reason?: string }).reason === 'broken');
-      await targetAsBefore(t, userMade);
+      // Moving a case points to its check; opening an encrypted one, which
+      // allows key shares, has no case the user could check yet.
+      for (const [allowKeyShares, reason] of [[false, 'not-passed'], [true, 'broken']] as const) {
+        const claim = await claimCaseTarget(t);
+        await assert.rejects(importLegacyCase(broken, t, { claimed: claim, allowKeyShares }), (e: unknown) => (e as { reason?: string }).reason === reason);
+        await targetAsBefore(t, userMade);
+      }
     }
   });
 

@@ -13,14 +13,15 @@
  *   their content lies elsewhere and could change after the check.
  */
 
-import { constants, lstat, mkdir, open, readdir, type FileHandle } from 'node:fs/promises';
+import { constants, lstat, mkdir, open, readdir, writeFile, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { CASE_FILE } from '@print-to-pdf/core';
 import { CaseError } from './case.ts';
 import { CryptError } from './caseformat.ts';
 import { OCFL_ROOT_ENTRIES, SYSTEM_ENTRIES } from './ocflcase.ts';
 import { isOcflCase } from './casestore.ts';
+import { hasKeyFile, PLAIN_SIGNING_FILE } from './plainsign.ts';
 
 /**
  * What: Lists the files and folders of a case as relative names.
@@ -28,7 +29,8 @@ import { isOcflCase } from './casestore.ts';
  * Security/quality: Of a case stored in OCFL only what belongs to the case
  *   is taken (reports next to it are not); of the folder layout everything
  *   except the folders a volume makes by itself. A link or special file is
- *   refused by name.
+ *   refused by name, but passed over in the place of the signing key: the
+ *   encrypted case never takes that key along (see keepKeyTrace).
  */
 async function entriesOf(dir: string, ocfl: boolean): Promise<Map<string, 'file' | 'folder'>> {
   const out = new Map<string, 'file' | 'folder'>();
@@ -42,6 +44,7 @@ async function entriesOf(dir: string, ocfl: boolean): Promise<Map<string, 'file'
         out.set(path, 'folder');
         await walk(path);
       } else if (info.isFile()) out.set(path, 'file');
+      else if (path === KEY_FOLDER || path.startsWith(`${KEY_FOLDER}/`)) continue;
       else throw new CaseError('special-file', path);
     }
   };
@@ -145,11 +148,29 @@ export async function copyCase(dir: string, target: string, create: CreateFile =
       if (kind === 'folder') await writing(mkdir(join(target, rel), { mode: 0o700 }));
       else if (rel !== CASE_FILE) await take(rel);
     }
+    await writing(keepKeyTrace(dir, target));
     return { ocfl };
   } catch (error) {
     if (isMissing(error)) throw new CryptError('changed-meanwhile', dir);
     throw error;
   }
+}
+
+/** Folder of the signing key in an unencrypted case. */
+const KEY_FOLDER = dirname(PLAIN_SIGNING_FILE);
+
+/**
+ * What: Puts an empty key file into the copy if the case has something in its
+ *   place that was not copied, such as a link.
+ * Why: The copy is checked like the case itself. That something lies there is
+ *   the trace of a key taken out of case.json, and must not get lost.
+ * Security/quality: Reads nothing of the key. The file counts as damaged, so
+ *   nobody can take it for one.
+ */
+async function keepKeyTrace(dir: string, target: string): Promise<void> {
+  if (!hasKeyFile(dir) || hasKeyFile(target)) return;
+  await mkdir(join(target, KEY_FOLDER), { recursive: true, mode: 0o700 });
+  await writeFile(join(target, PLAIN_SIGNING_FILE), '', { flag: 'wx', mode: 0o600 });
 }
 
 /** Whether an error says that a file or folder is not there (any more). */
@@ -202,6 +223,8 @@ const systemFile = (path: string): boolean => {
 export async function isUnchanged(dir: string, copy: string, ocfl: boolean): Promise<boolean> {
   try {
     const [now, then] = [await entriesOf(dir, ocfl), await entriesOf(copy, ocfl)];
+    // Only the trace of a key that lies elsewhere is in the copy.
+    if (hasKeyFile(dir) && !now.has(PLAIN_SIGNING_FILE)) for (const all of [now, then]) for (const path of [KEY_FOLDER, PLAIN_SIGNING_FILE]) all.delete(path);
     const names = (all: Map<string, string>): string => JSON.stringify([...all].filter(([path]) => !systemFile(path)));
     if (names(now) !== names(then)) return false;
     for (const [path, kind] of then) {

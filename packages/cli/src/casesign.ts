@@ -32,6 +32,7 @@ import { slh_dsa_sha2_128s as slh } from '@noble/post-quantum/slh-dsa.js';
 import { envelopeName, FORMAT_V1, FORMAT_V2, LOG_SIGNATURES_AGE, SIGNING_AGE } from './caseformat.ts';
 import { syncFolder, writeDurable } from './durable.ts';
 import { freeLock, type LockFs, NODE_LOCK_FS, takeLock, whileBusy } from './filelock.ts';
+import { readPlainFile } from './plainfile.ts';
 
 /** Name of the signature method, as written into case.json. */
 export const SIGNING_ALG = 'slh-dsa-sha2-128s';
@@ -205,7 +206,7 @@ export function normaliseFingerprint(text: string): string {
  *   unknown or missing format is an error.
  */
 export async function takeSnapshot(dir: string): Promise<Snapshot> {
-  const caseJson = new Uint8Array(await readFile(join(dir, 'case.json')));
+  const caseJson = await readPlainFile(join(dir, 'case.json'));
   const info = JSON.parse(new TextDecoder().decode(caseJson)) as { encrypted?: { format?: unknown; recipients?: Array<{ id?: unknown }> } };
   const format = info.encrypted?.format;
   if (info.encrypted !== undefined && format !== FORMAT_V1 && format !== FORMAT_V2) throw new Error('unknown format in case.json');

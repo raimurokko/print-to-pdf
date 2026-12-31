@@ -259,11 +259,12 @@ describe('the private copy of a case', () => {
       const at = n === 0 ? 'linked.txt' : 'ocfl/linked.txt';
       await symlink(outside, join(d, at));
       await assert.rejects(copyCase(d, `${d}-copy`), (e: unknown) => e instanceof CaseError && e.reason === 'special-file' && e.message === at);
+      // One among the case's own files is named before the copy is made.
       const r = await encryptWith(d, `${d}-locked`, env, {});
       assert.notEqual(r.code, 0);
-      assert.ok(r.text.includes(`The case holds a link or a special file: ${at}. `), r.text);
+      assert.ok(r.text.includes(n === 0 ? `The case holds a link or a special file: ${at}. ` : `There must be a real file or folder of the case here. But there is something else, for example a link, or a folder in place of a file: ${join(d, at)}. `), r.text);
       const de = await encryptWith(d, `${d}-locked`, env, {}, [], 'de');
-      assert.ok(de.text.includes(`In der Akte liegt ein Link oder eine besondere Datei: ${at}. `), de.text);
+      assert.ok(de.text.includes(n === 0 ? `In der Akte liegt ein Link oder eine besondere Datei: ${at}. ` : `Dort liegt aber etwas anderes, zum Beispiel ein Link oder ein Ordner statt einer Datei: ${join(d, at)}. `), de.text);
       await unlink(join(d, at));
     }
   });

@@ -23,7 +23,7 @@
  *     removed from the text beforehand, so a page cannot fake a marker.
  */
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
@@ -42,7 +42,9 @@ import {
 } from '@print-to-pdf/core';
 import { readAnyCase, type AnyCaseState } from './caseops.ts';
 import { hasEncryptedFiles, isEncryptedCase } from './casecrypt.ts';
+import { notRealEntries, touches } from './caseentries.ts';
 import { captureFolders, openCapture } from './check.ts';
+import { readPlainText } from './plainfile.ts';
 import type { AnchorSource } from './timestamp.ts';
 import { savedStampTime } from './writer.ts';
 
@@ -54,7 +56,7 @@ export const MAX_LIMIT = 1000;
 
 /** Why loading or searching failed. */
 export class SearchError extends Error {
-  readonly reason: 'encrypted' | 'not-found' | 'no-fts' | 'broken-case' | 'bad-selectors';
+  readonly reason: 'encrypted' | 'not-found' | 'no-fts' | 'broken-case' | 'bad-selectors' | 'not-real';
   constructor(reason: SearchError['reason'], message: string) {
     super(message);
     this.name = 'SearchError';
@@ -199,7 +201,7 @@ async function isCase(dir: string): Promise<boolean> {
  * Security/quality: The file must belong to this case (see core).
  */
 export async function readCaseSelectors(dir: string, caseId: string): Promise<Selector[]> {
-  const text = await readFile(join(dir, SELECTORS_FILE), 'utf8').catch(() => undefined);
+  const text = await readPlainText(join(dir, SELECTORS_FILE)).catch(() => undefined);
   if (text === undefined) return [];
   try {
     return [...parseSelectorsFile(text, caseId).selectors];
@@ -213,9 +215,13 @@ export async function readCaseSelectors(dir: string, caseId: string): Promise<Se
  * Why: "search --case" and the case report work on a case; plain "search"
  *   works on output folders.
  * Security/quality: See module comment (encrypted cases refused, only
- *   listed members of a case, checked files only).
+ *   listed members of a case, checked files only). A case with a link or a
+ *   special file in it is refused; the report, which names them, asks for it
+ *   ("evenNotReal") and leaves out the captures concerned.
  */
-export async function loadCollection(paths: readonly string[], options: { readonly withStamps?: boolean; readonly anchors?: AnchorSource } = {}): Promise<Collection> {
+export async function loadCollection(paths: readonly string[], options: { readonly withStamps?: boolean; readonly anchors?: AnchorSource; readonly evenNotReal?: boolean } = {}): Promise<Collection> {
+  const found = (await Promise.all(paths.map(notRealEntries))).flat();
+  if (found.length > 0 && options.evenNotReal !== true) throw new SearchError('not-real', found.join(', '));
   const captures: CollectedCapture[] = [];
   const skipped: SkippedCapture[] = [];
   const add = (got: CollectedCapture | SkippedCapture): void => {
@@ -227,7 +233,7 @@ export async function loadCollection(paths: readonly string[], options: { readon
   if (onlyCase !== undefined && (await isCase(onlyCase))) {
     let state: AnyCaseState;
     try {
-      state = await readAnyCase(onlyCase);
+      state = await readAnyCase(onlyCase, { evenNotReal: true });
     } catch (error) {
       throw new SearchError('broken-case', (error as Error).message);
     }
@@ -239,7 +245,8 @@ export async function loadCollection(paths: readonly string[], options: { readon
     } else {
       const present = new Set((await captureFolders(onlyCase)).map((p) => basename(p)));
       for (const m of state.members) {
-        if (!present.has(m.folder)) skipped.push({ id: m.folder, reason: 'missing' });
+        if (touches(found, join(onlyCase, m.folder))) skipped.push({ id: m.folder, reason: 'unreadable' });
+        else if (!present.has(m.folder)) skipped.push({ id: m.folder, reason: 'missing' });
         else add(await readOne(join(onlyCase, m.folder), options.anchors, options.withStamps === true));
       }
       const members = new Set(state.members.map((m) => m.folder));
@@ -262,7 +269,7 @@ export async function loadCollection(paths: readonly string[], options: { readon
     if (await isCase(p)) {
       let state: AnyCaseState;
       try {
-        state = await readAnyCase(p);
+        state = await readAnyCase(p, { evenNotReal: true });
       } catch (error) {
         throw new SearchError('broken-case', (error as Error).message);
       }
