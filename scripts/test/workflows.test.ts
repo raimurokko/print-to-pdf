@@ -1,7 +1,9 @@
 /**
  * What: Tests how the workflow files are wired: which job waits for which,
- *   that a release stops for a tag outside main, and that the two test jobs
- *   together run every test file on every system.
+ *   that a release stops for a tag outside main, that the two test jobs
+ *   together run every test file on every system, that a release build has
+ *   time for all tests and says so if it had not, and that the job with
+ *   write and signing rights does only what is listed here.
  * Why: The checks help only if they run before any code of others, and a
  *   single missing line would take that away without any test failing. The
  *   same goes for a test file that neither of the two test jobs runs.
@@ -16,6 +18,8 @@ import { dirname, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gitEnv, gitIn, makeRepo } from './support/repo.ts';
+import { isGone, limitConversions, reportLimits, runReport } from './support/report.ts';
+import type { ReportRun } from './support/report.ts';
 
 /** A workflow without its comments. */
 function withoutComments(file: string): string {
@@ -39,6 +43,9 @@ function waitsFor(all: Map<string, string>, name: string): string[] {
 function conditions(text = ''): string[] {
   return text.split('\n').filter((l) => /^\s*(?:- )?if:/u.test(l)).map((l) => l.trim());
 }
+
+/** Leaves open the commit and version of actions; check-repo.ts lists those. */
+const plain = (text: string): string => text.replace(/@[0-9a-f]{40} # v[\d.]+$/gmu, '@<commit>');
 
 /** The two jobs that share the test files; the first also does the rest. */
 const PARTS = ['test', 'test-part-2'] as const;
@@ -203,7 +210,6 @@ test('Node gives every test file to exactly one of two parts', (t) => {
  *   open; the repository check has the list of those.
  */
 test('the two test jobs are set up alike and nothing changes how the tests run', () => {
-  const plain = (text: string): string => text.replace(/@[0-9a-f]{40} # v[\d.]+$/gmu, '@<commit>');
   const top = withoutComments('ci.yml').split('\n').filter((l) => /^\S/u.test(l));
   assert.deepEqual(top, ['name: CI', 'on:', 'permissions:', 'concurrency:', 'jobs:'], 'ci.yml may have only these keys at the top level; "env" or "defaults" there could keep the tests from running');
   const first = headAndSteps('test');
@@ -273,4 +279,205 @@ test('the test jobs have the names and systems that the required checks expect',
   const hint = 'these names are required checks of the main branch: change the list there, this test and both jobs together';
   assert.deepEqual(names(true).sort(), [...inPullRequests].sort(), hint);
   assert.deepEqual(names(false).sort(), [...inPullRequests, 'macos-26 / Node 24', 'macos-26 / Node 24 / part 2'].sort(), hint);
+});
+
+/**
+ * What: Compares the time limit of the release job "build" with the limits in
+ *   the report script it runs.
+ * Why: If the job ended first, there would be no report that names the
+ *   reason, and the version tag would be used up.
+ * Security/quality: Both numbers come from the files, without comments. A
+ *   number that is missing or there twice is a failure.
+ */
+test('the release build has at least 20 minutes more than the tests in it', () => {
+  const build = jobs('release.yml').get('build') ?? assert.fail('release.yml has no job "build"');
+  assert.match(build, /^ {8}run: mkdir -p out && npm run report -- out\/test-report\.md$/mu, 'the job "build" must run the report script');
+  const lines = build.split('\n').filter((l) => l.includes('timeout-minutes'));
+  assert.equal(lines.length, 1, `the job "build" needs exactly one time limit, and none on a step; found: ${JSON.stringify(lines)}`);
+  const minutes = Number(/^ {4}timeout-minutes: (\d+)$/u.exec(lines[0] ?? '')?.[1] ?? assert.fail(`no time limit of the job "build" found in: ${lines[0]}`));
+  const limits = reportLimits();
+  assert.deepEqual(limits, { TEST_LIMIT_MINUTES: 90, COMMAND_LIMIT_MINUTES: 20 });
+  assert.ok(minutes >= limits.TEST_LIMIT_MINUTES + 20, `the job "build" ends after ${minutes} minutes, but the tests alone may take ${limits.TEST_LIMIT_MINUTES}; it needs at least 20 more`);
+});
+
+/**
+ * What: Checks what every run of the report script must give: a report, the
+ *   exit code that fits it, and exactly the expected limits named in it.
+ * Why: All cases below need the same checks.
+ * Security/quality: An empty list means that no stop may be named, so an
+ *   ordinary failure cannot be passed off as one that was only too slow.
+ */
+function checkReport(run: ReportRun, passed: boolean, stoppedAfter: readonly number[]): void {
+  const all = `code ${run.code}\n${run.printed}\n${run.report}`;
+  assert.notEqual(run.code, null, `the report script did not end by itself in time: ${all}`);
+  assert.notEqual(run.report, '', `no report was written: ${all}`);
+  assert.equal(run.code, passed ? 0 : 1, all);
+  assert.ok(run.report.split('\n').includes(`- Overall: ${passed ? 'all checks passed' : 'NOT all checks passed'}`), all);
+  const named = new Set([...run.report.matchAll(/stopped after (\S+) minutes/gu)].map((m) => Number(m[1])));
+  assert.deepEqual([...named], stoppedAfter, `the report must name exactly these limits in "stopped after <number> minutes": ${all}`);
+}
+
+/**
+ * What: Lets the real report script run commands that take too long, fail,
+ *   are ended by a signal or cannot work, with limits of a few seconds.
+ * Why: A release build that was too slow must say so, and on the console too:
+ *   the file is lost with the machine if the build fails. It must also end if a
+ *   process started by the tests goes on and keeps the output open, or the
+ *   job would hang until its own limit and leave no report.
+ * Security/quality: Only the two numbers are changed in the copy. A limit is
+ *   never a race that a slow machine can lose: commands that must end have
+ *   the full limit, and where a process must have started before the limit,
+ *   a second try has more time. The cases run at the same time, because they
+ *   mostly wait.
+ */
+test('the report tells how the commands ended', {
+  concurrency: true,
+  skip: process.platform === 'win32' ? 'the report script calls npm without a shell, which Windows does not allow; reports are made on Linux and macOS only' : false,
+}, async (t) => {
+  // Powers of two, so the limits are whole milliseconds without rounding.
+  const short = 1 / 32;
+  await Promise.all([
+    t.test('tests that take too long are stopped, and the later checks still run', async (t) => {
+      // The slow type check takes longer than the limit of the tests.
+      const run = await runReport((f) => t.after(f), { TEST_LIMIT_MINUTES: short }, { test: 'hang', typecheck: 'slow' });
+      checkReport(run, false, [short]);
+      assert.ok(run.finished('typecheck'), 'the type check must still run, with its own limit');
+      assert.ok(run.finished('sbom:check'), 'the SBOM check must still run');
+      assert.match(run.report, /^- Type checking: passed$/mu);
+      assert.ok(run.printed.includes(`stopped after ${short} minutes`), `the console must name the stop as well: ${run.printed}`);
+    }),
+    t.test('a limit in minutes lasts that many minutes', async (t) => {
+      assert.equal(limitConversions(), 1, 'scripts/test-report.ts must have "limitMinutes * 60_000" exactly once, as the full time of the timer');
+      // Nothing else in this run takes long, so a limit that is too short
+      // shows. A slow machine only makes the run longer.
+      const limit = 1 / 8;
+      const run = await runReport((f) => t.after(f), { TEST_LIMIT_MINUTES: limit }, { test: 'hang' });
+      checkReport(run, false, [limit]);
+      assert.ok(run.duration >= limit * 60_000, `the tests were stopped too early: the whole run took ${Math.round(run.duration)} ms, the limit is ${limit * 60_000} ms`);
+    }),
+    t.test('a process that ignores the request to end is ended as well', async (t) => {
+      for (const limit of [1 / 16, 1 / 2]) {
+        const run = await runReport((f) => t.after(f), { TEST_LIMIT_MINUTES: limit }, { test: 'hold' });
+        // On a very slow machine the limit can come before that process.
+        if (run.holder === undefined && limit < 1 / 2) continue;
+        assert.ok(run.holder !== undefined, `the process that ignores the request never started: ${run.printed}`);
+        checkReport(run, false, [limit]);
+        assert.ok(await isGone(run, run.holder), 'a process started by the tests is still running after the report');
+        return;
+      }
+    }),
+    ...(['typecheck', 'sbom:check'] as const).map((command) => t.test(`${command} has the limit of the other commands, not that of the tests`, async (t) => {
+      // The slow tests take longer than the limit of the other commands.
+      const run = await runReport((f) => t.after(f), { COMMAND_LIMIT_MINUTES: short }, { test: 'slow', [command]: 'hang' });
+      checkReport(run, false, [short]);
+      assert.ok(run.finished('test'), 'the tests must have their own limit');
+      if (command === 'typecheck') assert.doesNotMatch(run.report, /^- Type checking: passed$/mu);
+    })),
+    t.test('a test that fails is not called stopped', async (t) => {
+      const run = await runReport((f) => t.after(f), {}, { test: 'fail' });
+      checkReport(run, false, []);
+      assert.match(run.report, /^✖ broken on purpose$/mu);
+      assert.match(run.printed, /^✖ broken on purpose$/mu, 'the console must show the failed test as well');
+    }),
+    t.test('tests ended by a signal have not passed, even with good figures', async (t) => {
+      const run = await runReport((f) => t.after(f), {}, {}, { npmKilled: true });
+      checkReport(run, false, []);
+      // The figures show that the tests got as far as the signal.
+      assert.match(run.report, /^\| cli \| 1 \| 1 \| 0 \|$/mu);
+      assert.match(run.report, /^- Type checking: passed$/mu);
+      assert.match(run.report, /^- SBOM: SBOM is up to date\.$/mu);
+    }),
+    t.test('a report without an answer from git has not passed', async (t) => {
+      const run = await runReport((f) => t.after(f), {}, {}, { withoutGit: true });
+      checkReport(run, false, []);
+      const commit = run.report.split('\n').find((l) => l.startsWith('- Commit: ')) ?? '';
+      for (const command of ['git rev-parse --short HEAD', 'git status --porcelain']) assert.ok(commit.includes(`failed (${command})`), `the line with the commit must name "${command}"; found: ${commit}`);
+      assert.match(run.report, /^- Type checking: passed$/mu);
+    }),
+    t.test('a run without any failure gives code 0 and keeps the console short', async (t) => {
+      const run = await runReport((f) => t.after(f), {}, {});
+      checkReport(run, true, []);
+      assert.doesNotMatch(run.printed, /# Test report|- Overall:/u, 'the report belongs on the console only if something failed');
+    }),
+  ]);
+});
+
+/**
+ * What: Compares the release job "publish" with its full text, line by line.
+ * Why: It is the only job that may write releases and sign. One more step,
+ *   command or right there would reach every user of a release.
+ * Security/quality: Everything not listed is a failure, so nothing has to be
+ *   thought of in advance. Only comments, blank lines and the commit and
+ *   version of an action are left open; the repository check has the list of
+ *   those.
+ */
+test('the job that may write and sign does exactly what is listed here', () => {
+  const publish = jobs('release.yml').get('publish') ?? assert.fail('release.yml has no job "publish"');
+  assert.deepEqual(plain(publish).split('\n').filter((l) => l.trim() !== ''), [
+    '    needs: build',
+    '    runs-on: ubuntu-latest',
+    '    timeout-minutes: 15',
+    '    permissions:',
+    '      contents: write',
+    '      id-token: write',
+    '      attestations: write',
+    '    steps:',
+    '      - uses: actions/download-artifact@<commit>',
+    '        with:',
+    '          name: release-files',
+    '          path: out',
+    '      - name: Check the file set against SHA256SUMS.txt',
+    '        shell: bash',
+    '        run: |',
+    '          cd out',
+    '          sha256sum --check --strict SHA256SUMS.txt',
+    `          listed="$(awk '{print $2}' SHA256SUMS.txt | sort)"`,
+    `          present="$(find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\\n' | sort)"`,
+    '          if [ "${listed}" != "${present}" ]; then',
+    '            echo "Release files and SHA256SUMS.txt do not match." >&2',
+    '            exit 1',
+    '          fi',
+    '          if find . -mindepth 1 ! -type f -print -quit | grep -q .; then',
+    '            echo "Unexpected non-file entry in the release files." >&2',
+    '            exit 1',
+    '          fi',
+    '      - uses: actions/attest-build-provenance@<commit>',
+    '        with:',
+    '          subject-path: |',
+    '            out/evidence-pdf-chrome-extension-*.zip',
+    '            out/mceliece-tools-*.tar.gz',
+    '            out/print-to-pdf.cdx.json',
+    '            out/print-to-pdf.spdx.json',
+    '            out/test-report.md',
+    '            out/SHA256SUMS.txt',
+    '      - name: Draft release',
+    '        env:',
+    '          GH_TOKEN: ${{ github.token }}',
+    '        run: |',
+    '          gh release create "${GITHUB_REF_NAME}" out/* --repo "${GITHUB_REPOSITORY}" --draft --verify-tag --title "print-to-pdf ${GITHUB_REF_NAME#v}" --notes "Draft - notes follow."',
+  ], 'the job "publish" may write releases and sign: change it and this list only together, after a review');
+});
+
+/**
+ * What: Checks the rights and the top-level keys of the release workflow
+ *   outside the job "publish".
+ * Why: The other jobs run code of others. With write or signing rights, that
+ *   code could change releases or sign its own files.
+ * Security/quality: Looks at every line that has to do with rights, wherever
+ *   it stands. Keys in quotes are refused, as they could be spelt in a way
+ *   that this search does not see.
+ */
+test('no other part of the release has write or signing rights', () => {
+  const text = withoutComments('release.yml');
+  const lines = text.split('\n');
+  assert.deepEqual(lines.filter((l) => /^\S/u.test(l)), ['name: Release', 'on:', 'permissions:', 'jobs:'], 'release.yml may have only these keys at the top level');
+  assert.ok(text.includes('\npermissions:\n  contents: read\njobs:\n'), 'the workflow itself may only read the repository');
+  assert.deepEqual(lines.filter((l) => /^\s*(?:- )?(?:["'?]|[\w-]+\s+:)/u.test(l)), [], 'write keys without quotes and without a blank before the colon');
+  const publish = jobs('release.yml').get('publish') ?? assert.fail('release.yml has no job "publish"');
+  const others = text.replace(publish, () => '').split('\n');
+  const rights = others.flatMap((l, i) => (/permissions|id-token|attestations|\bwrite\b/iu.test(l) ? [`${l}|${others[i + 1]}|${others[i + 2]}`] : []));
+  assert.deepEqual(rights, [
+    'permissions:|  contents: read|jobs:',
+    '    permissions:|      contents: read|    steps:',
+  ], 'only the job "publish" may have more than the right to read');
 });

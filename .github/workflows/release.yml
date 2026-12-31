@@ -97,7 +97,13 @@ jobs:
     #   before every merge.
     needs: mceliece
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # What: Leaves the whole test suite room on a slow machine.
+    # Why: The report runs all tests one after the other and stops them
+    #   after 90 minutes; this limit must be larger, so the report can
+    #   still say so. A stopped build would use up the version tag.
+    # Security/quality: A build that hangs still ends by itself. The job
+    #   has read-only rights either way.
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
